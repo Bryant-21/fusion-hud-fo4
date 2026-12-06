@@ -8,11 +8,10 @@
 
 namespace fusionhud::config {
     // Color rows store 0-255 channels in `<key>R`, `<key>G` and `<key>B`; their fallback is RRGGBB hex.
-    // Crosshair rows store a fusionui::crosshairs key, empty for the style's own (text to BACUP).
     // ColorSet rows store a file stem from FusionHUD/ColorSets, listed in game (text to BACUP).
     // Link rows point at a setting whose home is another page: `section` / `key` name that home row.
     // Highlight rows store "auto" or RRGGBB hex; drawn with the interface colour pickers, beside the HUD colour (text to BACUP).
-    enum class Kind { Toggle, Choice, Int, Float, Key, Text, Action, Color, Crosshair, ColorSet, Link, Highlight };
+    enum class Kind { Toggle, Choice, Int, Float, Key, Text, Action, Color, ColorSet, Link, Highlight };
     enum class Applies { Live, NextUse, Restart };
 
     // Written as a Text call with literal key and English so `modkit mod translate-ui` collects it; plain English has no key.

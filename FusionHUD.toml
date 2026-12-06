@@ -179,8 +179,10 @@ bRecon = true
 
 # Crosshair.
 [Crosshair]
-# The style's crosshair art, transitions and spread animation; false keeps the game's own reticle.
+# Draw the crosshair (in sStyle's art), its transitions and spread animation; false keeps the game's own reticle.
 bEnabled = true
+# auto|fo76|fo4|fnv|skyrim|starfield: whose crosshairs draw, in any HUD style (auto follows the HUD style; fnv is Fallout 3 / New Vegas).
+sStyle = "auto"
 # Only the centre dot, never the aiming/activate/command crosshairs.
 bAlwaysDot = false
 # No crosshair at all with the weapon put away (activate/command still show).
@@ -197,15 +199,6 @@ bWeaponReticles = false
 sHitMarker = "auto"
 # Show the kill marker on your killing blows; false shows them as plain hits.
 bKillMarker = true
-# A crosshair key per state (picked in MOD SETTINGS, Hud, Crosshair, Crosshair Overrides); empty draws the style's own.
-# Aiming with a weapon drawn.
-sGun = ""
-# The centre dot (weapon holstered, or always with bAlwaysDot).
-sDot = ""
-# Over something you can use, loot or talk to.
-sActivate = ""
-# Commanding a companion or settler.
-sCommand = ""
 
 # Damage Numbers.
 [DamageNumbers]

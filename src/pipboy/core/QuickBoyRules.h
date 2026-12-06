@@ -12,6 +12,13 @@ constexpr float kMinScale = 0.75F, kMaxScale = 1.5F;
 // The flat view's Interface3D renderer, which the Pip-Boy menus (and the CursorMenu over them) draw into.
 constexpr auto kFlatRenderer = "FusionHUDQuickBoy";
 
+// A Pip-Boy terminal takes the wrist renderer's name as it opens (TerminalMenu::InitMenu blanks the PipboyMenu's), and the
+// PipboyMenu takes the name back when the terminal closes; Interface3D draws a menu only into the renderer it names.
+inline bool MovesToFlatView(bool quick, std::string_view renderer)
+{
+    return quick && renderer == "PipboyMenu";
+}
+
 struct ScreenTransform { float x, y, z, scale; };
 
 // GFx Event/MouseEvent layout from the FO4 PDB (UDTs 1c8d5/1c8df).

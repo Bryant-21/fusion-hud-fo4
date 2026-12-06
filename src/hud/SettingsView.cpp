@@ -4,7 +4,6 @@
 #include "hud/Style.h"
 #include "hud/UiText.h"
 #include "pipboy/core/Keys.h"
-#include "fusionui/Crosshairs.h"
 #include "fusionui/Settings.h"
 #include "fusionui/modern/Theme.h"
 #include "fusionui/modern/Widgets.h"
@@ -192,34 +191,6 @@ namespace fusionhud::settingsview {
             w::Muted(row.help.Shown());
         }
 
-        void CrosshairRow(const Host& host, const Document& document, const config::Setting& row, const std::string& label) {
-            const std::string key(row.key), section(row.section);
-            const auto current = document.GetString(section, key, "");
-            const auto styleDefault = fusionhud::i18n::Text("$FusionHUD_OptStyleDefault", "Style default");
-            std::string shown = current.empty() ? styleDefault : fusionhud::i18n::Text("$FusionHUD_OptUnavailableStyleDefault", "Unavailable (style default)");
-            for (const auto& entry : fusionui::crosshairs::Entries())
-                if (entry.key == current) shown = entry.game + " / " + entry.label;
-            w::Wrapped(label);
-            ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, theme::Px(480)));
-            if (ImGui::BeginCombo("##crosshair", shown.c_str())) {
-                if (ImGui::Selectable(styleDefault.c_str(), current.empty())) Write(host, row, key, "");
-                for (const auto& entry : fusionui::crosshairs::Entries()) {
-                    if (!fusionui::crosshairs::Pickable(entry)) continue;
-                    ImGui::PushID(entry.key.c_str());
-                    if (ImGui::Selectable((entry.game + " / " + entry.label).c_str(), entry.key == current)) Write(host, row, key, entry.key);
-                    ImGui::PopID();
-                }
-                ImGui::EndCombo();
-            }
-            if (current.empty()) return;
-            const auto pos = ImGui::GetCursorScreenPos();
-            const ImVec2 size{theme::Px(58), theme::Px(58)};
-            auto* list = ImGui::GetWindowDrawList();
-            list->AddRectFilled(pos, {pos.x + size.x, pos.y + size.y}, theme::Surface, theme::Round(4));
-            fusionui::crosshairs::Draw(list, {pos.x + size.x / 2, pos.y + size.y / 2}, theme::Px(36), 0, current);
-            ImGui::Dummy(size);
-        }
-
         void ColorSetRow(const Host& host, const Document& document, const config::Setting& row, const std::string& label) {
             const std::string key(row.key), section(row.section);
             const auto current = document.GetString(section, key, Fallback(row));
@@ -230,16 +201,6 @@ namespace fusionhud::settingsview {
                     if (ImGui::Selectable(name.c_str(), name == current)) Write(host, row, key, name);
                 ImGui::EndCombo();
             }
-        }
-
-        void CrosshairFolder() {
-            static bool failed{};
-            if (w::Button(fusionhud::i18n::Text("$FusionHUD_OptOpenCrosshairFolder", "Open Crosshair Folder").c_str()))
-                failed = !fusionui::crosshairs::OpenDirectory();
-            ImGui::SameLine();
-            if (w::Button(fusionhud::i18n::Text("$FusionHUD_OptRefresh", "Refresh").c_str())) fusionui::crosshairs::Reload();
-            if (failed) w::Wrapped(fusionhud::i18n::Text("$FusionHUD_OptCrosshairFolderFailed", "Could not open the crosshair folder."), theme::Warn);
-            for (const auto& warning : fusionui::crosshairs::Diagnostics()) w::Wrapped(warning, theme::Warn);
         }
 
         void SetFeature(const Host& host, const config::Feature& feature, bool on) {
@@ -568,9 +529,6 @@ namespace fusionhud::settingsview {
                 Write(host, row, key, std::format("{:.2f}", value));
             break;
         }
-        case config::Kind::Crosshair:
-            CrosshairRow(host, document, row, label);
-            break;
         case config::Kind::ColorSet:
             ColorSetRow(host, document, row, label);
             break;
@@ -607,8 +565,7 @@ namespace fusionhud::settingsview {
             // has already closed.
             const bool blocked = row.key == "hud.layout" && host.layoutBlocked();
             ImGui::BeginDisabled(blocked);
-            if (row.key == "crosshair.folder") CrosshairFolder();
-            else if (w::Button(label.c_str()) && row.key == "hud.layout") host.openLayout();
+            if (w::Button(label.c_str()) && row.key == "hud.layout") host.openLayout();
             ImGui::EndDisabled();
             if (blocked) w::Muted(fusionhud::i18n::Text("$FusionHUD_OptLoadSaveForLayout", "Load a save to edit the layout."));
             break;

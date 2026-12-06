@@ -71,7 +71,7 @@ namespace fusionhud::itemicons {
         transfer::Preview models;
         std::deque<Request> pending;
         std::optional<RasterJob> rasterJob;
-        std::chrono::steady_clock::time_point started, deferred;
+        std::chrono::steady_clock::time_point started;
         std::atomic<std::uint64_t> loadEpoch{};
         std::uint64_t revision{};
         RenderedIcons rendered;
@@ -341,21 +341,15 @@ namespace fusionhud::itemicons {
 
     void Tick() {
         const std::lock_guard lock(mutex);
-        if (pending.empty()) return;
-        // The front request's load timeout counts from when it may run.
-        if (const auto now = std::chrono::steady_clock::now(); now < deferred) {
-            started = now;
-            return;
-        }
-        if (!Generate(pending.front())) return;
+        if (pending.empty() || !Generate(pending.front())) return;
         pending.pop_front();
         started = std::chrono::steady_clock::now();
         if (pending.empty()) models.Close();
     }
 
-    void Defer(std::chrono::steady_clock::time_point until) {
+    bool Rendering() {
         const std::lock_guard lock(mutex);
-        deferred = until;
+        return !pending.empty();
     }
 
     void BeforeLoad() {

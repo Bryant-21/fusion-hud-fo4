@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "transfer/Transfer.h"
 #include "transfer/Preview.h"
-#include "transfer/core/PreviewRules.h"
 #include "transfer/core/TransferRules.h"
 #include "fnvui/FnvUi.h"
 #include "GameIDs.h"
@@ -108,7 +107,6 @@ namespace fusionhud::transfer {
 
         Preview g_preview;
         RE::BSTSmartPointer<RE::ExtraDataList> g_previewExtra;
-        Clock::time_point g_previewIdle;
         std::array<Order, 2> g_remembered{};
         std::array<bool, 2> g_rememberedValid{};
 
@@ -1188,6 +1186,10 @@ namespace fusionhud::transfer {
         }
 
         void UpdatePreview(RE::ContainerMenuBase& menu) {
+            if (itemicons::Rendering()) {
+                ClosePreview();
+                return;
+            }
             PreviewRequest request;
             {
                 std::lock_guard lock(g_mutex);
@@ -1265,9 +1267,6 @@ namespace fusionhud::transfer {
             }
             Lease(menu);
             WrapShow3D(menu);
-            const bool loading = g_preview.Loading();
-            if (!loading) g_previewIdle = Clock::now();
-            itemicons::Defer(preview::IconsWaitUntil(loading, g_previewIdle));
             itemicons::Tick();
             if (g_state.bulk && g_state.code.IsObject()) StepBulk(menu, g_state.code);
             Build(menu, barter);

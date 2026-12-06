@@ -38,8 +38,8 @@ namespace fusionhud::exchange {
         Shared g_shared;
 
         // Main thread.
+        // One per window: a new selection swaps the model in the live preview, as the trade window's does.
         transfer::Preview g_preview;
-        const void* g_previewObject{};
 
         Tab CategoryOf(const RE::TESBoundObject* object) {
             if (!object) return Tab::Misc;
@@ -65,11 +65,6 @@ namespace fusionhud::exchange {
             });
         }
 
-        void ClosePreview() {
-            g_preview.Close();
-            g_previewObject = nullptr;
-        }
-
         // Main thread, each frame the window asks: the focused row's model at the window's preview slot.
         void ShowPreview(std::uint64_t session, const void* object, screens::PreviewSlot slot) {
             {
@@ -77,12 +72,12 @@ namespace fusionhud::exchange {
                 if (!g_shared.open || g_shared.session != session) object = nullptr;
             }
             if (!object || !std::isfinite(slot.x) || !std::isfinite(slot.y) || slot.size <= 0 || slot.size > 1) {
-                ClosePreview();
+                g_preview.Hide();
                 return;
             }
-            if (object != g_previewObject) {
-                ClosePreview();
-                g_previewObject = object;
+            if (itemicons::Rendering()) {
+                g_preview.Close();
+                return;
             }
             auto* item = static_cast<RE::TESBoundObject*>(const_cast<void*>(object));
             g_preview.Show(item, nullptr, slot.x, slot.y, kRenderer, RE::UI_DEPTH_PRIORITY::kStandard3DModel, slot.size);
@@ -378,7 +373,7 @@ namespace fusionhud::exchange {
                 g_shared.owner.clear();
             }
             fusionui::Close(g_window);
-            ClosePreview();
+            g_preview.Close();
             if (notify) Send(std::move(owner), revision, "closed", 0);
         }
 

@@ -1,7 +1,6 @@
 #pragma once
 #include "fusionframework/icons/Raster.h"
 #include "fusionui/screens/IconRun.h"
-#include <chrono>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -37,8 +36,9 @@ namespace fusionhud::itemicons {
     std::uint64_t Revision();
     // Main thread, each HUD or list frame.
     void Tick();
-    // No render step until then: another model load on screen goes first.
-    void Defer(std::chrono::steady_clock::time_point until);
+    // Any thread. While true the icon renderer drives the engine's inventory 3D: a 3D preview on screen meanwhile
+    // flickered with each render and lost its model when the renderer closed, so previews wait for it.
+    bool Rendering();
     // kPreLoadGame: created forms' IDs name other forms in the next save.
     void BeforeLoad();
 }

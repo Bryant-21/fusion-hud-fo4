@@ -77,6 +77,15 @@ namespace fusionhud::menus {
         return movieType == 0 ? OptionKind::Slider : movieType == 1 ? OptionKind::Stepper : movieType == 2 ? OptionKind::Toggle : OptionKind::Unknown;
     }
 
+    // A Scaleform number of any type. StartMenuBase::SendGameplayOptions sends the difficulty row's value as a UInt and
+    // AS3 int properties (TextField.scrollV) arrive as Int, so reading only Number showed them as 0.
+    template <class Value>
+    double NumberOf(const Value& value) {
+        if (value.IsInt()) return value.GetInt();
+        if (value.IsUInt()) return value.GetUInt();
+        return value.IsNumber() ? value.GetNumber() : 0.0;
+    }
+
     // The Display page's HUD Color R / G / B sliders (their untranslated text): greyed out while [General] sColorScheme
     // "fo76" ignores the HUD colour.
     constexpr bool HudColorOption(std::string_view text) { return text == "$HUDColorR" || text == "$HUDColorG" || text == "$HUDColorB"; }

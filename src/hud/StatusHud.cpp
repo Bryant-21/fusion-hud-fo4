@@ -71,12 +71,11 @@ Advance originalAdvance{};
 constexpr auto kState = "B21_StatusHUDState";
 std::atomic_bool loaded{}, queued{}, tracking{}, healthEnabled{true}, objectivePopups{};
 std::atomic_bool quickLootEnabled{true}, quickLootStats{}, crosshairEnabled{true}, alwaysDot{}, hideHolsteredDot{}, hideCrosshair{}, hideDot{}, weaponReticles{};
-std::atomic_int hitMarkerStyle{};
+std::atomic_int hitMarkerStyle{}, crosshairSet{};
 std::atomic_bool killMarkers{true};
 // [WorldMarkers] per hudrules::WorldMarkerGroup; a hidden group is still leased, so it shows nowhere.
 std::array<std::atomic_bool, hudrules::kWorldMarkerSettings.size()> worldMarkersShown{true, true, true, true, true, true, true};
 std::mutex crosshairMutex;
-std::array<std::string, 5> crosshairOverrides;
 std::string weaponReticle;
 std::atomic_bool itemHoverDetails{true}, itemHoverStats{};
 std::atomic_bool advancedCompass{};
@@ -1152,16 +1151,10 @@ void Sample(std::uint64_t token)
         crosshairNoBloom = ini->GetBool("Crosshair", "bNoBloom", false);
         weaponReticles = ini->GetBool("Crosshair", "bWeaponReticles", false);
         hitMarkerStyle = static_cast<int>(fusionui::core::hud::ParseHitMarkerStyle(ini->GetString("Crosshair", "sHitMarker", "auto")));
+        crosshairSet = static_cast<int>(fusionui::core::hud::ParseCrosshairSet(ini->GetString("Crosshair", "sStyle", "auto")));
         killMarkers = ini->GetBool("Crosshair", "bKillMarker", true);
         for (std::size_t i = 0; i < worldMarkersShown.size(); ++i)
             worldMarkersShown[i] = ini->GetBool("WorldMarkers", hudrules::kWorldMarkerSettings[i], true);
-        {
-            using fusionui::screens::hud::Reticle;
-            std::scoped_lock lock(crosshairMutex);
-            for (const auto [state, key] : {std::pair{Reticle::Standard, "sGun"}, {Reticle::Dot, "sDot"},
-                                            {Reticle::Activate, "sActivate"}, {Reticle::Command, "sCommand"}})
-                crosshairOverrides[static_cast<std::size_t>(state)] = ini->GetString("Crosshair", key, "");
-        }
         const bool dots = advancedCompass && healthEnabled;
         compass::Configure({dots && ini->GetBool("Compass", "bFollowers", false), dots && ini->GetBool("Compass", "bNeutrals", false),
                             dots && ini->GetBool("Compass", "bTeam", false), ini->GetString("Compass", "sNeutralFilter", "all") == "notable"});
@@ -1882,23 +1875,27 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
     static float explosiveAge{}, pulseAge{};
     explosiveAge = stock.explosives && !stock.explosives->empty() ? explosiveAge + delta : 0.0F;
     pulseAge = std::fmod(pulseAge + delta, 60.0F);
-    auto [overrides, weaponKind] = [] {
+    auto weaponKind = [] {
         std::scoped_lock lock(crosshairMutex);
-        return std::pair{crosshairOverrides, weaponReticle};
+        return weaponReticle;
     }();
+    const int set = crosshairSet;
+    // FO4's holstered ticks belong to its crosshairs, so they follow the set, not the HUD style.
+    const bool fo4Crosshair = fusionui::core::hud::CrosshairPack(static_cast<fusionui::core::hud::CrosshairSet>(set),
+                                                                 fusionui::modern::theme::FamilyPack(style::Family())) == "fo4";
     crosshairBusy = false;
     // Riding with no gun in hand (a car, which draws its own reticle) FO4's crosshair stays hidden and none is drawn; a
     // vertibird's door gun keeps one.
     leases.crosshair = crosshairEnabled && stock.crosshairState && riding && !weaponOut;
     if (crosshairEnabled && stock.crosshairState && !leases.crosshair)
         if (const auto reticle = hudrules::ReticleFor(*stock.crosshairState)) {
-            const auto shown = hudrules::ShownReticle(*reticle, weaponOut, alwaysDot, style::Fo4(), hideHolsteredDot,
+            const auto shown = hudrules::ShownReticle(*reticle, weaponOut, alwaysDot, fo4Crosshair, hideHolsteredDot,
                                                      hideCrosshair, hideDot);
             extras.crosshair = hud::Crosshair{shown, hudrules::CrosshairSpread(stock.crosshairRadius, stock.crosshairScale),
                                               crosshairHostile};
-            extras.crosshair->overrides = std::move(overrides);
             extras.crosshair->weapon = std::move(weaponKind);
             extras.crosshair->hitStyle = hitMarkerStyle;
+            extras.crosshair->set = set;
             const auto ages = hits::Ages(killMarkers);
             extras.crosshair->strikeAge = ages.hit;
             extras.crosshair->killAge = ages.kill;

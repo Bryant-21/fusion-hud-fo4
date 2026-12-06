@@ -1,15 +1,6 @@
 #pragma once
-#include <chrono>
 
 namespace fusionhud::transfer::preview {
-// The icon renderer's model loads share the IO queue and the frame with the selected item's, which goes first; capped so
-// steady scrolling, one load after another, cannot hold the icons back for long.
-inline constexpr std::chrono::milliseconds kPreviewFirst{750};
-constexpr std::chrono::steady_clock::time_point IconsWaitUntil(bool previewLoading, std::chrono::steady_clock::time_point loadingSince)
-{
-    return previewLoading ? loadingSince + kPreviewFirst : std::chrono::steady_clock::time_point{};
-}
-
 // What BSGraphics::CreateTriShapeDataAccess reads of one of a shape's buffers.
 struct BufferCopy {
     bool exists{};

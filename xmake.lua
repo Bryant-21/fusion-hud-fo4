@@ -17,7 +17,7 @@ if os.scriptdir() == os.projectdir() then
     local minhook = fusionframework_minhook_dir()
 
     set_project("FusionHUD")
-    set_version("1.3.1")
+    set_version("1.4.0")
     set_languages("c++23")
     set_warnings("allextra")
 

@@ -76,6 +76,41 @@ namespace fusionui::core::hud {
         return HitMarkerStyle::Default;
     }
 
+    CrosshairSet ParseCrosshairSet(std::string_view key) {
+        if (key == "fo76") return CrosshairSet::Fallout76;
+        if (key == "fo4") return CrosshairSet::Fallout4;
+        if (key == "fnv") return CrosshairSet::PipBoy;
+        if (key == "skyrim") return CrosshairSet::Skyrim;
+        if (key == "starfield") return CrosshairSet::Starfield;
+        return CrosshairSet::Default;
+    }
+
+    std::string_view CrosshairPack(CrosshairSet set, std::string_view stylePack) {
+        switch (set) {
+        case CrosshairSet::Fallout76: return "fo76";
+        case CrosshairSet::Fallout4: return "fo4";
+        case CrosshairSet::PipBoy: return "fnv";
+        case CrosshairSet::Skyrim: return "skyrim";
+        case CrosshairSet::Starfield: return "starfield";
+        default: return stylePack;
+        }
+    }
+
+    std::string_view CrosshairSetFromStateKeys(std::span<const std::string> keys) {
+        std::string_view found;
+        for (const std::string_view key : keys) {
+            if (key.empty()) continue;
+            const auto dot = key.find(".crosshair.");
+            if (dot == std::string_view::npos) return "auto";
+            auto game = key.substr(0, dot);
+            // The Pip-Boy 3000 style draws Fallout 3 and New Vegas with one set.
+            if (game == "fo3") game = "fnv";
+            if (ParseCrosshairSet(game) == CrosshairSet::Default || (!found.empty() && found != game)) return "auto";
+            found = game;
+        }
+        return found.empty() ? "auto" : CrosshairPack(ParseCrosshairSet(found), "auto");
+    }
+
     void HitClock::Hit(double at, bool critical, bool weakSpot) {
         hit_ = at;
         heavy_ = weakSpot;

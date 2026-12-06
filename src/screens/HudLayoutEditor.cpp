@@ -117,7 +117,7 @@ namespace fusionui::screens::hudlayout {
         if (!opened_ || family_ != fo4hud::layout::CurrentFamily()) Open();
         auto result = Result::Editing;
         const auto& io = ImGui::GetIO();
-        const float base = io.DisplaySize.y / fo4::kFo76Stage.h;
+        const float base = hl::StageScale(io.DisplaySize.x, io.DisplaySize.y, fo4::kFo76Stage.w, fo4::kFo76Stage.h);
 
         std::erase_if(selected_, [&](hl::Id id) { return editorHidden_[static_cast<std::size_t>(id)]; });
         const auto shown = fusionhud::layouteditor::Shown(working_, editorHidden_);
