@@ -189,6 +189,7 @@ namespace fusionhud::transfer {
         if (key == "$InventoryCategoryArmorMine") return fusionhud::i18n::Text("$FusionHUD_MyArmor", "My Armor");
         if (key == "$InventoryCategoryFoodWater") return fusionhud::i18n::Text("$FusionHUD_FoodWater", "Food/Water");
         if (key == "$InventoryCategoryFoodWaterMine") return fusionhud::i18n::Text("$FusionHUD_MyFoodWater", "My Food/Water");
+        if (key == "$LOCK") return fusionhud::i18n::Text("$FusionHUD_Lock", "Lock");
         if (key == "$UNLOCK") return fusionhud::i18n::Text("$FusionHUD_Unlock", "Unlock");
         if (key == "$SETQUANTITY") return fusionhud::i18n::Text("$FusionHUD_SetQuantity", "Set Quantity");
         if (key == "$CONFIRMPURCHASE") return fusionhud::i18n::Text("$FusionHUD_ConfirmPurchase", "Confirm Purchase");
