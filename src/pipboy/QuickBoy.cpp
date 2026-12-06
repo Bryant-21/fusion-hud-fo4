@@ -969,7 +969,7 @@ ViewHint UpdateViewHint(bool allowed)
     // Pip-Boy constraint each time the hint hid (tab-switch and screen FX animations) clamped the cursor to a corner.
     const bool visible = allowed && Focus() && movieReady && options.enabled && !state.raising;
     if (!visible) return {};
-    return {true, state.quick ? fusionhud::i18n::Text("$PIPBOY", "PIP-BOY") : fusionhud::i18n::Text("$FusionHUD_QuickBoyTitle", "QUICK-BOY"), KeyName(options.key), options.controller ? "Xenon_Select" : "", DisplayColor()};
+    return {true, state.quick ? fusionhud::i18n::Text("$FusionHUD_PipBoyTitle", "PIP-BOY") : fusionhud::i18n::Text("$FusionHUD_QuickBoyTitle", "QUICK-BOY"), KeyName(options.key), options.controller ? "Xenon_Select" : "", DisplayColor()};
 }
 
 bool ToggleView()
