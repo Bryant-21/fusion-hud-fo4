@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "hud/Settings.h"
 #include "hud/ConfigRules.h"
+#include "hud/ConfigMigration.h"
 #include "core/HudLayoutEditorRules.h"
 #include "fusionframework/Paths.h"
 #include "fusionui/fo4/Hud.h"
@@ -22,6 +23,13 @@ namespace fusionhud::settings {
             static fusionframework::config::Store store(fusionframework::paths::GameRoot() / "Data" / "F4SE" / "Plugins" / "FusionHUD.toml",
                                                         {reinterpret_cast<const char*>(kShipped), sizeof(kShipped)});
             return store;
+        }
+
+        void MigrateOnce() {
+            static std::once_flag migrated;
+            std::call_once(migrated, [] {
+                if (auto doc = Store().Load(); MigrateCrosshairStates(doc)) Store().Update([](auto& file) { MigrateCrosshairStates(file); });
+            });
         }
     }
 
@@ -52,7 +60,10 @@ namespace fusionhud::settings {
     }
 
     std::filesystem::path Path() { return Store().Path(); }
-    fusionframework::config::Document Load() { return WithSharedStyle(Store().Load()); }
+    fusionframework::config::Document Load() {
+        MigrateOnce();
+        return WithSharedStyle(Store().Load());
+    }
     namespace {
         std::mutex effectiveMutex;
         std::shared_ptr<const fusionframework::config::Document> effectiveCache;
@@ -84,6 +95,7 @@ namespace fusionhud::settings {
     bool HintsOnly() { return Elements() == config::Elements::Hints; }
     bool Standby() { return Elements() != config::Elements::On; }
     bool Update(const std::function<void(fusionframework::config::Document&)>& edit) {
+        MigrateOnce();
         std::optional<gamestyle::Choice> style;
         std::optional<std::string> colorblind;
         const bool written = Store().Update([&](fusionframework::config::Document& doc) {

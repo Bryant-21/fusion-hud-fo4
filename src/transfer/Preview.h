@@ -29,7 +29,6 @@ namespace fusionhud::transfer {
         void Display();
         void Hide();
         void Close();
-        bool Loading() const;
         // The item's loaded model for the icon renderer, never drawn; null until it has loaded.
         RE::NiAVObject* PollModel(RE::TESBoundObject* item, const RE::ExtraDataList* extra, const char* rendererName);
         // Drops the polled model but keeps the renderer: building one per icon stuttered large containers.

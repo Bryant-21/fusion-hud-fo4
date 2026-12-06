@@ -28,6 +28,15 @@ namespace fusionui::core::hud {
     enum class HitMarkerStyle { Default, Fallout76, Fallout4, PipBoy, Skyrim, Starfield };
     HitMarkerStyle ParseHitMarkerStyle(std::string_view key);
 
+    // [Crosshair] sStyle: whose crosshairs draw; Default follows the HUD style.
+    enum class CrosshairSet { Default, Fallout76, Fallout4, PipBoy, Skyrim, Starfield };
+    CrosshairSet ParseCrosshairSet(std::string_view key);
+    // The art pack the crosshair draws from: the set's, else `stylePack`, the HUD style's ("" for Modern).
+    std::string_view CrosshairPack(CrosshairSet set, std::string_view stylePack);
+    // 1.2.0's per-state crosshair keys ([Crosshair] sGun, sDot, sActivate, sCommand) as an sStyle value: the game every
+    // named built-in crosshair comes from, else "auto" (none named, custom art or games mixed).
+    std::string_view CrosshairSetFromStateKeys(std::span<const std::string> keys);
+
     struct HitAges {
         float hit = -1.0F, kill = -1.0F, crit = -1.0F;  // seconds; < 0 none
         bool heavy = false, critical = false;           // the hit struck a weak spot (Starfield's Hit_HighDmg) / was a critical

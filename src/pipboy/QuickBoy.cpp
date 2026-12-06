@@ -795,9 +795,23 @@ RE::UI_MESSAGE_RESULTS RouteMouse(RE::IMenu* menu, RE::UIMessage& message, Messa
     data->scaleformEvent = originalEvent;
     return result;
 }
-RE::UI_MESSAGE_RESULTS ProcessMessage(RE::IMenu* menu, RE::UIMessage& message) { return RouteMouse(menu, message, originalMessage); }
+// Runs after the stock handlers that rename: TerminalMenu's kShow and the PipboyMenu's TerminalRenderOverride update.
+RE::UI_MESSAGE_RESULTS Reclaim(RE::IMenu* menu, RE::UI_MESSAGE_RESULTS result)
+{
+    if (!MovesToFlatView(state.quick, menu->customRendererName.c_str())) return result;
+    auto& game = static_cast<RE::GameMenuBase&>(*menu);
+    Present(game);
+    // TerminalMenu stretches its stage over the whole viewport (ExactFit), and the flat view's viewport is far wider than
+    // the Pip-Boy canvas the PipboyMenu letterboxes into.
+    if (game.uiMovie) game.uiMovie->SetViewScaleMode(RE::BSScaleformManager::ScaleModeType::kShowAll);
+    PlaceMovie(game, MovieViewport());
+    // The wrist renderer's Pip-Boy post effect colours a terminal; the flat view's has none.
+    Tint(game);
+    return result;
+}
+RE::UI_MESSAGE_RESULTS ProcessMessage(RE::IMenu* menu, RE::UIMessage& message) { return Reclaim(menu, RouteMouse(menu, message, originalMessage)); }
 RE::UI_MESSAGE_RESULTS HolotapeMessage(RE::IMenu* menu, RE::UIMessage& message) { return RouteMouse(menu, message, originalHolotapeMessage); }
-RE::UI_MESSAGE_RESULTS TerminalMessage(RE::IMenu* menu, RE::UIMessage& message) { return RouteMouse(menu, message, originalTerminalMessage); }
+RE::UI_MESSAGE_RESULTS TerminalMessage(RE::IMenu* menu, RE::UIMessage& message) { return Reclaim(menu, RouteMouse(menu, message, originalTerminalMessage)); }
 
 void Button(RE::BSInputEventUser* menu, const RE::ButtonEvent* event)
 {

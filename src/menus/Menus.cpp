@@ -373,7 +373,7 @@ namespace fusionhud::menus {
 
         double Number(const Value& object, const char* name) {
             Value value;
-            return object.IsObject() && object.GetMember(name, &value) && value.IsNumber() ? value.GetNumber() : 0.0;
+            return object.IsObject() && object.GetMember(name, &value) ? NumberOf(value) : 0.0;
         }
 
         std::string Text(const Value& object, const char* name) {
@@ -652,6 +652,8 @@ namespace fusionhud::menus {
                             std::string text = option.IsString() ? option.GetString() : "";
                             row.options.push_back(text.starts_with('$') ? Translate(text) : text);
                         }
+                    // Option_OptionStepper.index clamps to the last entry: Survival is difficulty 6 on the six-entry list.
+                    if (!row.options.empty()) row.value = std::min(row.value, static_cast<int>(row.options.size()) - 1);
                     break;
                 }
                 case OptionKind::Unknown:

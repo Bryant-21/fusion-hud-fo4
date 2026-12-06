@@ -82,6 +82,8 @@ namespace fusionui::screens::hud {
         // [Crosshair] sHitMarker in core::hud::HitMarkerStyle's order (0 = the HUD style's game): whose hit, critical and kill
         // markers draw from the player's last hit, kill and critical (seconds; < 0 none).
         int hitStyle = 0;
+        // [Crosshair] sStyle in core::hud::CrosshairSet's order (0 = the HUD style's game): whose crosshairs draw.
+        int set = 0;
         float strikeAge = -1.0F, killAge = -1.0F, critAge = -1.0F;
         bool heavy = false, critical = false;  // the last hit struck a weak spot / was a critical
         // A fusionui::crosshairs key per Reticle state; empty draws the style's own.

@@ -379,5 +379,4 @@ void Preview::Unload()
     impl_->shownExtra = nullptr;
 }
 void Preview::Hide() { if (impl_ && impl_->renderer) impl_->renderer->Disable(); }
-bool Preview::Loading() const { return impl_ && impl_->manager && static_cast<bool>(impl_->manager->loadTask); }
 }

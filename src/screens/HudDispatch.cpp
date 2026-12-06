@@ -214,17 +214,12 @@ namespace fusionui::screens::hud {
     }
 
     namespace {
-        void StyleCrosshair(const Crosshair& crosshair, const Palette& palette, float alpha) {
-        if (modern::theme::CurrentAppearance().family == modern::theme::Family::Fallout4)
-            return fusionui::styles::fo4::CrosshairGroup(crosshair, palette, alpha);
-        if (modern::theme::CurrentAppearance().family == modern::theme::Family::Skyrim)
-            return fusionui::styles::skyrim::CrosshairGroup(crosshair, palette, alpha);
-        if (modern::theme::CurrentAppearance().family == modern::theme::Family::Starfield)
-            return fusionui::styles::starfield::CrosshairGroup(crosshair, palette, alpha);
-        if (const auto family = modern::theme::CurrentAppearance().family;
-            family == modern::theme::Family::Fallout3 || family == modern::theme::Family::NewVegas)
-            return fusionui::styles::pipboy3000::CrosshairGroup(crosshair, palette, alpha);
-        Fallback("Crosshair");
+        void StyleCrosshair(const Crosshair& crosshair, const Palette& palette, float alpha, std::string_view pack) {
+        if (pack == "fo4") return fusionui::styles::fo4::CrosshairGroup(crosshair, palette, alpha);
+        if (pack == "skyrim") return fusionui::styles::skyrim::CrosshairGroup(crosshair, palette, alpha);
+        if (pack == "starfield") return fusionui::styles::starfield::CrosshairGroup(crosshair, palette, alpha);
+        if (pack == "fnv") return fusionui::styles::pipboy3000::CrosshairGroup(crosshair, palette, alpha);
+        if (pack.empty()) Fallback("Crosshair");
         fusionui::fo76::hud::CrosshairGroup(crosshair, palette, alpha);
         }
     }
@@ -232,16 +227,17 @@ namespace fusionui::screens::hud {
     void CrosshairGroup(const Crosshair& crosshair, const Palette& palette, float alpha) {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Crosshair);
         constexpr auto kStandard = static_cast<std::size_t>(Reticle::Standard);
-        // The weapon's crosshair in this style's art stands in for Standard unless the player named one; styles without
-        // art of their own (Modern) use the fo76 art.
-        const auto pack = modern::theme::FamilyPack(modern::theme::CurrentAppearance().family);
+        const auto pack = core::hud::CrosshairPack(static_cast<core::hud::CrosshairSet>(crosshair.set),
+                                                   modern::theme::FamilyPack(modern::theme::CurrentAppearance().family));
+        // The weapon's crosshair in the set's art stands in for Standard unless one is named; the Modern style has no
+        // art of its own and uses the fo76 art.
         if (const auto key = core::hud::WeaponReticleKey(crosshair.weapon, pack.empty() ? "fo76" : pack);
             !key.empty() && crosshair.overrides[kStandard].empty()) {
             auto armed = crosshair;
             armed.overrides[kStandard] = key;
-            StyleCrosshair(armed, palette, alpha);
+            StyleCrosshair(armed, palette, alpha, pack);
         } else {
-            StyleCrosshair(crosshair, palette, alpha);
+            StyleCrosshair(crosshair, palette, alpha, pack);
         }
         styles::hudDraw::HitMarkers(crosshair, palette, alpha);
     }

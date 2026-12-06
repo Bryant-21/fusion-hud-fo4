@@ -34,9 +34,6 @@ namespace fusionhud::config {
                                 std::string_view fallback) {
             return {section, key, label, help, Kind::Key, fallback, 0, 0, 0, {}, Applies::Live, {}, true};
         }
-        constexpr Setting Reticle(std::string_view key, Words label, Words help) {
-            return {"Crosshair", key, label, help, Kind::Crosshair, ""};
-        }
         constexpr Setting Action(std::string_view id, Words label, Words help) {
             return {"", id, label, help, Kind::Action};
         }
@@ -234,12 +231,17 @@ namespace fusionhud::config {
         };
 
         constexpr std::array crosshairMaster{
-            Toggle("Crosshair", "bEnabled", Text("$FusionHUD_OptNativeCrosshair", "Native Crosshair"), Text("$FusionHUD_OptCrosshair_bEnabled_Help", "Use the style's crosshair art, transitions and spread animation."), true),
+            Toggle("Crosshair", "bEnabled", Text("$FusionHUD_OptNativeCrosshair", "Native Crosshair"), Text("$FusionHUD_OptCrosshair_bEnabled_Help", "Draw the crosshair in the Crosshair Style below, with its transitions and spread animation. Off, Fallout 4 or a crosshair mod draws its own."), true),
         };
+        // Keys follow core::hud::ParseCrosshairSet; Auto is the HUD style's own.
+        constexpr std::array crosshairSets{Choice{"auto", Text("$FusionHUD_OptAuto", "Auto")}, Choice{"fo76", Text("$FusionHUD_OptFallout76", "Fallout 76")}, Choice{"fo4", Text("$FusionHUD_OptFallout4", "Fallout 4")},
+                                           Choice{"fnv", Text("$FusionHUD_OptFallout3NewVegas", "Fallout 3 / New Vegas")}, Choice{"skyrim", Text("$FusionHUD_OptSkyrim", "Skyrim")},
+                                           Choice{"starfield", Text("$FusionHUD_OptStarfield", "Starfield")}};
         constexpr std::array hitMarkers{Choice{"auto", Text("$FusionHUD_OptAuto", "Auto")}, Choice{"fo76", Text("$FusionHUD_OptFallout76", "Fallout 76")}, Choice{"fo4", Text("$FusionHUD_OptFallout4", "Fallout 4")},
                                         Choice{"fo3nv", Text("$FusionHUD_OptFallout3NewVegas", "Fallout 3 / New Vegas")}, Choice{"skyrim", Text("$FusionHUD_OptSkyrim", "Skyrim")},
                                         Choice{"starfield", Text("$FusionHUD_OptStarfield", "Starfield")}};
         constexpr std::array crosshair{
+            Pick("Crosshair", "sStyle", Text("$FusionHUD_OptCrosshairStyle", "Crosshair Style"), Text("$FusionHUD_OptCrosshair_sStyle_Help", "Whose crosshairs show. Auto follows the HUD style; a game keeps its crosshairs in every style, so New Vegas crosshairs can go with the Fallout 4 style."), "auto", crosshairSets),
             Toggle("Crosshair", "bAlwaysDot", Text("$FusionHUD_OptAlwaysUseDotCrosshair", "Always Use Dot Crosshair"), Text("$FusionHUD_OptCrosshair_bAlwaysDot_Help", "Show only the small centre dot, never the other crosshairs."), false),
             Toggle("Crosshair", "bHideHolsteredDot", Text("$FusionHUD_OptHideDotWhenHolstered", "Hide Dot When Holstered"), Text("$FusionHUD_OptCrosshair_bHideHolsteredDot_Help", "With the weapon put away, show no crosshair instead of the centre dot."), false),
             Toggle("Crosshair", "bHideCrosshair", Text("$FusionHUD_OptHideCrosshair", "Hide Crosshair"), Text("$FusionHUD_OptCrosshair_bHideCrosshair_Help", "Hide the aiming crosshair and its spread."), false),
@@ -249,14 +251,7 @@ namespace fusionhud::config {
             Pick("Crosshair", "sHitMarker", Text("$FusionHUD_OptHitMarkerStyle", "Hit Marker Style"), Text("$FusionHUD_OptCrosshair_sHitMarker_Help", "Whose hit, crit and kill markers show. Auto follows the HUD style; a game overrides it."), "auto", hitMarkers),
             Toggle("Crosshair", "bKillMarker", Text("$FusionHUD_OptKillMarkers", "Kill Markers"), Text("$FusionHUD_OptCrosshair_bKillMarker_Help", "Mark your killing blows. Off, a kill shows as a plain hit."), true),
         };
-        constexpr std::array crosshairOverrides{
-            Reticle("sGun", Text("$FusionHUD_OptGun", "Gun"), Text("$FusionHUD_OptCrosshair_sGun_Help", "The aiming crosshair with a weapon drawn. Needs Native Crosshair.")),
-            Reticle("sDot", Text("$FusionHUD_OptDot", "Dot"), Text("$FusionHUD_OptCrosshair_sDot_Help", "The centre dot with the weapon holstered, or always with Always Use Dot Crosshair.")),
-            Reticle("sActivate", Text("$FusionHUD_OptActivate", "Activate"), Text("$FusionHUD_OptCrosshair_sActivate_Help", "Over something you can use, loot or talk to.")),
-            Reticle("sCommand", Text("$FusionHUD_OptCommand", "Command"), Text("$FusionHUD_OptCrosshair_sCommand_Help", "Commanding a companion or settler.")),
-            Action("crosshair.folder", Text("$FusionHUD_OptOpenCrosshairFolder", "Open Crosshair Folder"), Text("$FusionHUD_OptCrosshairFolder_Help", "Add white transparent PNG or DDS files to a game's folder, then Refresh.")),
-        };
-        constexpr std::array crosshairGroups{Group{Text("$FusionHUD_OptCrosshair", "Crosshair"), crosshair}, Group{Text("$FusionHUD_OptCrosshairOverrides", "Crosshair Overrides"), crosshairOverrides}};
+        constexpr std::array crosshairGroups{Group{Text("$FusionHUD_OptCrosshair", "Crosshair"), crosshair}};
         constexpr std::array damageMaster{
             Toggle("DamageNumbers", "bEnabled", Text("$FusionHUD_OptFloatingDamageNumbers", "Floating Damage Numbers"), Text("$FusionHUD_OptDamageNumbers_bEnabled_Help", "Show the health damage of each hit as a number."), true),
         };
@@ -663,7 +658,7 @@ namespace fusionhud::config {
             Feature{"advanced-compass", "Compass", Text("$FusionHUD_OptAdvancedCompass", "Advanced Compass"), Text("$FusionHUD_OptCompass_Summary", "Distances, labels, height arrows, coloured dots and lootable corpses."), "compass", advancedCompassMaster, advancedCompassGroups},
             Feature{"world-markers", "WorldMarkers", Text("$FusionHUD_OptWorldMarkers", "World Markers"), Text("$FusionHUD_OptWorldMarkers_Summary", "Quest, location, companion and enemy markers in the world."), "compass", worldMarkers, {}},
 
-            Feature{"crosshair", "Crosshair", Text("$FusionHUD_OptCrosshair", "Crosshair"), Text("$FusionHUD_OptCrosshair_Summary", "The style's crosshair, a dot-only mode and per-state overrides."), "combat", crosshairMaster, crosshairGroups},
+            Feature{"crosshair", "Crosshair", Text("$FusionHUD_OptCrosshair", "Crosshair"), Text("$FusionHUD_OptCrosshair_Summary", "Any game's crosshairs in any style, a dot-only mode and hit markers."), "combat", crosshairMaster, crosshairGroups},
             Feature{"damage-numbers", "DamageNumbers", Text("$FusionHUD_OptDamageNumbers", "Damage Numbers"), Text("$FusionHUD_OptDamageNumbers_Summary", "Floating numbers at your hits."), "combat", damageMaster, damageGroups},
             Feature{"floating-healthbars", "Healthbars", Text("$FusionHUD_OptFloatingHealthbars", "Floating Healthbars"), Text("$FusionHUD_OptHealthbars_Summary", "Health, name and level over enemies, allies or neutrals."), "combat", floatingHealthbars, healthbarGroups},
             Feature{"target-panel", "TargetPanel", Text("$FusionHUD_OptTargetDetailsPanel", "Target Details Panel"), Text("$FusionHUD_OptTargetPanel_Summary", "Health numbers and resistances under the target's bar."), "combat", targetPanelMaster, targetPanelGroups},
