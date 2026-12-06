@@ -1,0 +1,44 @@
+#pragma once
+#include "fusionframework/icons/Raster.h"
+#include "fusionui/screens/IconRun.h"
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace RE { class TESBoundObject; class ExtraDataList; }
+
+namespace fusionhud::itemicons {
+    using Runs = std::vector<fusionui::screens::hud::IconRun>;
+
+    // kGameDataReady.
+    void Load();
+    // `weapons` also answers from fallback_forms: base-form icons of weapons the runtime renderer would draw with their
+    // attachments.
+    const fusionframework::icons::Icon* ForForm(std::uint32_t formID, bool weapons = true);
+    Runs ListRuns(std::uint32_t formID, bool weapons = true);
+    // `request` queues the render the key needs. Any thread.
+    std::string Key(RE::TESBoundObject& item, const RE::ExtraDataList* extra, bool request = true);
+    struct Lookup {
+        bool known{};
+        bool pending{};
+        Runs runs;
+    };
+    std::string GlyphKey(std::string_view name);
+    // Any thread.
+    Lookup Find(std::string_view key, int grid = fusionframework::icons::kListIconSize);
+    // Queued once per Key() render key. Not known: grenades, mines and anything that is no rendered weapon.
+    Lookup Side(RE::TESBoundObject& item, const RE::ExtraDataList* extra);
+    // Unlike Key() it renders forms the catalog knows too. Known and not pending with no runs: the render failed, so the
+    // caller falls back.
+    Lookup Thrown(RE::TESBoundObject& item);
+    Runs StackRuns(RE::TESBoundObject& item, const RE::ExtraDataList* extra);
+    std::uint64_t Revision();
+    // Main thread, each HUD or list frame.
+    void Tick();
+    // No render step until then: another model load on screen goes first.
+    void Defer(std::chrono::steady_clock::time_point until);
+    // kPreLoadGame: created forms' IDs name other forms in the next save.
+    void BeforeLoad();
+}

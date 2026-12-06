@@ -1,0 +1,2405 @@
+#include "pch.h"
+#include <filesystem>
+#include <fstream>
+#include "hud/StatusHud.h"
+#include "fusionui/Icons.h"
+#include "core/StockNotices.h"
+#include "core/Ba2Names.h"
+#include "core/ItemMark.h"
+#include "core/HoverCardRules.h"
+#include "hud/Crosshair.h"
+#include "hud/CrosshairTargetRules.h"
+#include "hud/CompassRelations.h"
+#include "hud/Currency.h"
+#include "lists/Corpses.h"
+#include "lists/CorpseHighlight.h"
+#include "hud/DamageNumbers.h"
+#include "hud/HitEvents.h"
+#include "hud/HealHotkey.h"
+#include "hud/PowerArmorHud.h"
+#include "core/FusionCoreRules.h"
+#include "core/HealRules.h"
+#include "hud/HudCapture.h"
+#include "hud/HudLayoutMenu.h"
+#include "core/ItemIconCatalogs.h"
+#include "hud/HudRules.h"
+#include "hud/HoverItem.h"
+#include "hud/ItemIcons.h"
+#include "hud/ItemTint.h"
+#include "hud/Magicka.h"
+#include "hud/Nameplates.h"
+#include "hud/Overlay.h"
+#include "hud/Pickups.h"
+#include "hud/Pull.h"
+#include "hud/Rewards.h"
+#include "hud/ButtonBar.h"
+#include "hud/QuestTrackerRules.h"
+#include "hud/Settings.h"
+#include "hud/Style.h"
+#include "lists/ItemSorter.h"
+#include "lists/Parts.h"
+#include "fnvui/FnvGameData.h"
+#include "fnvui/core/FnvGameRules.h"
+#include "GameIDs.h"
+#include "fusionframework/FormLookup.h"
+#include "fusionui/fo4/Hud.h"
+#include "fusionui/fo4/HudGame.h"
+#include "fusionui/fo4/MenuRefs.h"
+#include "fusionui/screens/Style.h"
+#include <RE/B/BGSQuestInstanceText.h>
+#include <RE/P/PowerArmor.h>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <map>
+#include <mutex>
+#include <numbers>
+#include <optional>
+#include <unordered_set>
+
+namespace fusionhud::statushud {
+namespace {
+namespace menurefs = fusionui::fo4::menurefs;
+using Value = Scaleform::GFx::Value;
+using Movie = Scaleform::GFx::Movie;
+using Advance = void (*)(RE::IMenu*, float, std::uint64_t);
+using Clock = std::chrono::steady_clock;
+Advance originalAdvance{};
+constexpr auto kState = "B21_StatusHUDState";
+std::atomic_bool loaded{}, queued{}, tracking{}, healthEnabled{true}, objectivePopups{};
+std::atomic_bool quickLootEnabled{true}, quickLootStats{}, crosshairEnabled{true}, alwaysDot{}, hideHolsteredDot{}, hideCrosshair{}, hideDot{}, weaponReticles{};
+std::atomic_int hitMarkerStyle{};
+std::atomic_bool killMarkers{true};
+// [WorldMarkers] per hudrules::WorldMarkerGroup; a hidden group is still leased, so it shows nowhere.
+std::array<std::atomic_bool, hudrules::kWorldMarkerSettings.size()> worldMarkersShown{true, true, true, true, true, true, true};
+std::mutex crosshairMutex;
+std::array<std::string, 5> crosshairOverrides;
+std::string weaponReticle;
+std::atomic_bool itemHoverDetails{true}, itemHoverStats{};
+std::atomic_bool advancedCompass{};
+// Main thread: the Contextual HUD settings and the triggers it samples.
+std::mutex contextualMutex;
+contextual::Settings contextualSettings;
+std::atomic_bool playerReloading{}, playerAttacking{}, playerSprinting{}, playerInCombat{};
+std::atomic_uint32_t equippedWeaponId{};
+std::atomic_bool hpFull{true}, apFull{true};
+std::atomic<float> crosshairAlpha{1}, hintBarAlpha{1};  // UI thread writes, any thread reads
+std::atomic_bool hideAmmo{}, hideGrenades{}, hideNeeds{}, dynamicGrenadeIcon{true}, quickLootHidden{};
+std::atomic_bool questDetails{true}, dotIcons{true}, edgeHitFlash{true}, healPopup{true}, stockWidgets{true}, powerArmorNormalHud{};
+std::mutex dotMutex;
+std::vector<std::string> playerDots, targetDots;
+std::uint32_t targetDotsId{};
+std::atomic_bool compassPowerArmor{}, compassLocationNames{}, compassQuestLabels{}, compassEnemyDistance{}, compassEnemyNames{}, compassEnemyLevels{}, compassChevrons{}, locationIcons{};
+std::atomic<hudrules::HeightArrows> compassHeightArrows{hudrules::HeightArrows::kOff};
+std::atomic<hudrules::DistanceUnits> distanceUnits{hudrules::DistanceUnits::kMetric};
+std::atomic<ImU32> compassTeamColor{}, compassAllyColor{}, compassNeutralColor{};
+std::atomic<float> shadowOpacity{1};
+std::atomic_bool redDamageNumbers{};
+std::atomic_bool notificationsEnabled{true}, locationEnabled{true};
+std::atomic_bool subtitlesEnabled{true}, generalSubtitles{true}, dialogueSubtitles{true};
+std::atomic_bool experienceEnabled{true};
+struct PlayerExperience { int level = -1; float xp{}; int base = 200, bump = 75; };
+std::mutex experienceMutex;
+PlayerExperience playerExperience;  // main thread
+notices::Prefixes noticePrefixes;
+notices::StockNotice questNotice;  // UI thread
+notices::MoviePairing moviePairing;  // UI thread
+notices::ProviderWording providerWording;  // UI thread
+std::atomic_bool crosshairHostile{}, weaponOut{};
+std::array<std::string, 4> stealthTexts;
+using PreDisplay = void (*)(RE::IMenu*);
+PreDisplay originalPreDisplay{};
+std::atomic<float> carryWeight{-1}, maxCarryWeight{-1};
+std::atomic_bool hudReady{};
+std::atomic_bool rewardsShown{};
+std::atomic_bool stockQuestNotices{};
+std::atomic_bool messagesDrawn{};
+std::atomic_uint64_t epoch{};
+std::atomic<float> durability{-1};
+std::atomic<float> leftDurability{-1};
+std::atomic_bool ammoDrawn{};
+std::atomic_int explosiveCount{-1};
+std::atomic_bool explosiveMine{};
+struct EffectIcon { std::string icon; bool negative; float remaining; };
+std::mutex effectMutex;
+std::vector<EffectIcon> effectIcons;
+std::vector<int> effectStacks;
+std::vector<std::string> replacedEffectCategories;
+struct IconKeyword { std::uint32_t id; const char* icon; const RE::BGSKeyword* keyword; };
+std::array<IconKeyword, 2> iconKeywords{{{0x249F30, "DrinkSodaIcon", nullptr}, {0x0F4AED, "DrinkGenericIcon", nullptr}}};
+std::mutex weaponIconMutex;
+std::vector<fusionui::screens::hud::IconRun> weaponRuns;
+int weaponRunsGrid{};
+std::vector<fusionui::screens::hud::IconRun> conditionArt;
+std::vector<fusionui::screens::hud::IconRun> leftConditionArt;
+std::optional<hudrules::LeftGun> leftGun;
+std::vector<fusionui::screens::hud::IconRun> explosiveRuns;
+std::atomic<float> feral{-1};
+std::atomic<float> glow{};
+std::atomic<float> hunger{-1}, thirst{-1};
+std::atomic_bool needsActive{};
+std::atomic<float> hpPercent{-1}, radsPercent{-1}, apPercent{-1};
+std::atomic<float> coreCharge{-1};
+std::atomic<int> coreCount{};
+std::atomic_bool insideArea{};
+Clock::time_point nextSample{};
+std::mutex questMutex;
+questtracker::Tracker questTracker;
+std::vector<questtracker::Quest> questRows;
+std::map<std::uint32_t, std::string> floatingObjectiveTexts;
+std::map<std::uint32_t, CompassObjective> compassObjectives;
+struct Encounter { RE::TESFormID id; std::string name; float health; };
+struct CombatMeters {
+    bool enemyHostile{true}, enemyBoss{};
+    int enemyLevel{-1}, enemyRank{};
+    std::uint32_t enemyId{};
+    std::vector<Encounter> encounters;
+    std::optional<overlay::WorldPoint> enemyWorld;
+};
+std::mutex combatMutex;
+CombatMeters combatMeters;
+
+double Number(const Value& object, const char* name, double fallback = 0)
+{
+    Value value;
+    if (object.GetMember(name, &value)) {
+        if (value.IsNumber()) return value.GetNumber();
+        if (value.IsInt()) return value.GetInt();
+        if (value.IsUInt()) return value.GetUInt();
+    }
+    return fallback;
+}
+
+bool Boolean(const Value& object, const char* name)
+{
+    Value value;
+    return object.GetMember(name, &value) && value.IsBoolean() && value.GetBoolean();
+}
+
+void Restore(Value& state)
+{
+    Value leases;
+    if (!state.GetMember("leases", &leases) || !leases.IsArray()) return;
+    for (std::uint32_t i = 0; i < leases.GetArraySize(); ++i) {
+        Value lease, clip;
+        if (leases.GetElement(i, &lease) && lease.GetMember("clip", &clip) && clip.IsDisplayObject())
+            clip.SetMember("alpha", Value{Number(lease, "alpha", 1)});
+    }
+    state.SetMember("leases", Value{});
+}
+
+bool Lease(Movie& movie, Value& state, const std::vector<Value>& clips)
+{
+    for (const auto& clip : clips) if (!clip.IsDisplayObject()) return false;
+    Value leases;
+    movie.CreateArray(&leases);
+    for (auto clip : clips) {
+        Value lease;
+        movie.CreateObject(&lease);
+        lease.SetMember("clip", clip);
+        lease.SetMember("alpha", Value{Number(clip, "alpha", 1)});
+        leases.PushBack(lease);
+    }
+    state.SetMember("leases", leases);
+    for (auto clip : clips) {
+        if (!clip.SetMember("alpha", Value{0.0})) { Restore(state); return false; }
+    }
+    return true;
+}
+
+struct Leases {
+    bool frame{}, hold{}, objectivePopup{};
+    bool rollover{}, quickLoot{}, crosshair{}, explosives{}, floating{}, rewardNotice{}, enemyMeter{};
+    bool messages{}, objectives{}, location{}, subtitles{}, vaultBoys{}, experience{}, levelUpMovie{}, perkVaultBoy{};
+    bool fatigue{}, flashlight{}, tutorial{}, powerArmorWarning{};
+    bool powerArmor{};
+};
+
+// The stock parts the native HUD replaces, hidden only while it draws. The frame's meters are leased together or
+// not at all; each extra part's clip is optional, so a HUD mod that renamed one keeps FO4's for that part only
+// (HudCapture logs it).
+bool Suppress(Movie& movie, Value& root, Value& state, const Leases& leases)
+{
+    Value left, right, bottom, compass, top, center;
+    if (!root.GetMember("LeftMeters_mc", &left) || !root.GetMember("RightMeters_mc", &right) ||
+        !root.GetMember("BottomCenterGroup_mc", &bottom) || !bottom.GetMember("CompassWidget_mc", &compass) ||
+        !root.GetMember("TopCenterGroup_mc", &top) || !root.GetMember("CenterGroup_mc", &center)) return false;
+    std::vector<Value> clips;
+    if (leases.frame) {
+        // The widgets' children, not the widgets: HUDComponentBase fades a widget by stepping its own alpha
+        // (ModifyAlpha), which a lease on it would freeze, and the FO4 style follows those fades. The compass widget's
+        // children are the four named holders.
+        for (auto& [parent, names] : {std::pair{&left, std::vector{"HPMeter_mc", "RadsMeter_mc"}},
+                 std::pair{&right, hudrules::RightFrameClips(leases.powerArmor)},
+                 std::pair{&compass, std::vector{"CompassBar_mc", "CompassBGHolder_mc", "OtherMarkerHolder_mc", "QuestMarkerHolder_mc"}},
+                 std::pair{&top, std::vector{"EnemyHealthMeter_mc", "StealthMeter_mc"}}, std::pair{&bottom, std::vector{"CritMeter_mc"}}})
+            for (const char* name : names) {
+                Value clip;
+                if (!parent->GetMember(name, &clip) || !clip.IsDisplayObject()) return false;
+                if (parent == &compass) {
+                    if (std::string_view{name} == "CompassBar_mc") hudcapture::StockParts(clip, 1, clips);
+                    else clips.push_back(clip);
+                    continue;
+                }
+                for (std::uint32_t i = 0, count = static_cast<std::uint32_t>(Number(clip, "numChildren")); i < count; ++i) {
+                    Value child;
+                    const Value index{i};
+                    if (clip.Invoke("getChildAt", &child, &index, 1) && child.IsDisplayObject()) clips.push_back(child);
+                }
+            }
+        Value optional;
+        if (!leases.powerArmor && right.GetMember("OverheatMeter_mc", &optional) && optional.IsDisplayObject()) clips.push_back(optional);
+        if (leases.hold) {
+            // Its children too, so FO4's fade of the rollover keeps running for the FO4 style.
+            if (!center.GetMember("RolloverWidget_mc", &optional) || !optional.IsDisplayObject()) return false;
+            for (std::uint32_t i = 0, count = static_cast<std::uint32_t>(Number(optional, "numChildren")); i < count; ++i) {
+                Value child;
+                const Value index{i};
+                if (optional.Invoke("getChildAt", &child, &index, 1) && child.IsDisplayObject()) clips.push_back(child);
+            }
+        }
+        // The quest tracker shows an objective change, so the objective popup is leased too. Optional, so a HUD without
+        // the clip keeps the rest of the replacement.
+        Value notifications;
+        if (leases.objectivePopup && root.GetMember("HUDNotificationsGroup_mc", &notifications) &&
+            notifications.GetMember("ObjectiveUpdates_mc", &optional) && optional.IsDisplayObject())
+            clips.push_back(optional);
+    }
+    const auto add = [&](Value& parent, const char* name) {
+        Value clip;
+        if (parent.GetMember(name, &clip) && clip.IsDisplayObject()) clips.push_back(clip);
+    };
+    if (leases.rollover && !leases.hold) add(center, "RolloverWidget_mc");
+    if (leases.quickLoot) add(center, "QuickContainerWidget_mc");
+    if (leases.crosshair) {
+        // HUDFramework sets root.HUDFramework and, in power armor, parents its widgets under the crosshair.
+        Value framework, crosshair;
+        if (root.GetMember("HUDFramework", &framework) && framework.IsDisplayObject() && center.GetMember("HUDCrosshair_mc", &crosshair) &&
+            crosshair.IsDisplayObject())
+            hudcapture::StockParts(crosshair, 3, clips);
+        else add(center, "HUDCrosshair_mc");
+        add(center, "HitIndicator_mc");
+    }
+    if (leases.explosives) add(center, "ExplosiveIndicatorBase_mc");
+    if (leases.enemyMeter && !leases.frame) add(top, "EnemyHealthMeter_mc");
+    Value notifications;
+    if (root.GetMember("HUDNotificationsGroup_mc", &notifications) && notifications.IsDisplayObject()) {
+        // QuestVaultBoy_mc keeps playing: the quest's own Vault Boy SWF still belongs to the banner.
+        if (leases.rewardNotice) add(notifications, "QuestUpdates_mc");
+        if (leases.messages) add(notifications, "Messages_mc");
+        if (leases.objectives && !(leases.frame && leases.objectivePopup)) add(notifications, "ObjectiveUpdates_mc");
+    }
+    if (leases.location) {
+        Value location;
+        if (left.GetMember("LocationText_mc", &location) && location.IsDisplayObject()) clips.push_back(location);
+    }
+    if (leases.subtitles) add(bottom, "SubtitleText_mc");
+    if (leases.experience && notifications.IsDisplayObject()) add(notifications, "XPMeter_mc");
+    if (leases.vaultBoys) {
+        if (notifications.IsDisplayObject()) add(notifications, "QuestVaultBoy_mc");
+        if (!leases.levelUpMovie) add(bottom, "PerkVaultBoy_mc");
+    } else if (leases.perkVaultBoy) {
+        add(bottom, "PerkVaultBoy_mc");
+    }
+    if (leases.fatigue) add(right, "FatigueWarning_mc");
+    if (leases.flashlight) add(right, "FlashLightWidget_mc");
+    // Its children too, as for the tutorial: HUDPowerArmorLowBatterWarningText fades the widget by its own alpha.
+    if (Value warning; leases.powerArmorWarning && right.GetMember("PowerArmorLowBatteryWarning_mc", &warning) && warning.IsDisplayObject())
+        for (std::uint32_t i = 0, count = static_cast<std::uint32_t>(Number(warning, "numChildren")); i < count; ++i) {
+            Value child;
+            const Value index{i};
+            if (warning.Invoke("getChildAt", &child, &index, 1) && child.IsDisplayObject()) clips.push_back(child);
+        }
+    // Its children, not the widget: HUDTutorialText (a HUDComponentBase) writes the widget's own alpha every frame, which
+    // overrode a lease on it and left the stock line up; the native popup reads that alpha.
+    if (Value tutorial; leases.tutorial && notifications.IsDisplayObject() && notifications.GetMember("TutorialText_mc", &tutorial) &&
+                        tutorial.IsDisplayObject())
+        for (std::uint32_t i = 0, count = static_cast<std::uint32_t>(Number(tutorial, "numChildren")); i < count; ++i) {
+            Value child;
+            const Value index{i};
+            if (tutorial.Invoke("getChildAt", &child, &index, 1) && child.IsDisplayObject()) clips.push_back(child);
+        }
+    Value base;
+    const Value baseName{"FloatingQuestMarkerBase"};
+    if (leases.floating && root.Invoke("getChildByName", &base, &baseName, 1) && base.IsDisplayObject()) {
+        int shown = 0, leased = 0;
+        std::string unleased;
+        for (std::uint32_t i = 0, count = static_cast<std::uint32_t>(Number(base, "numChildren")); i < count; ++i) {
+            Value marker, name;
+            const Value index{i};
+            if (!base.Invoke("getChildAt", &marker, &index, 1) || !marker.IsDisplayObject()) continue;
+            const bool onScreen = Boolean(marker, "visible") && Number(marker, "alpha", 1) > 0;
+            shown += onScreen;
+            if (marker.HasMember("B21WorldX") && marker.GetMember("name", &name) && name.IsString() &&
+                std::string_view{name.GetString()}.starts_with("B21:")) {
+                clips.push_back(marker);
+                leased += onScreen;
+            } else if (onScreen) {
+                unleased += std::format(" '{}'", name.IsString() ? name.GetString() : "?");
+            }
+        }
+        static std::string last;
+        auto line = std::format("{} shown, {} hidden for the native HUD;{}", shown, leased, unleased.empty() ? " none left" : unleased);
+        if (std::exchange(last, line) != line) spdlog::info("status HUD: stock floating markers {}", line);
+    }
+    return !clips.empty() && Lease(movie, state, clips);
+}
+
+// In power armor PowerArmorHUDMenu draws FO4's compass markers over the native compass. Only the
+// holders are leased: the widget's own alpha is HUDComponentBase's fade, and the engine never
+// writes the holders' alpha, so the lease holds across that menu's own advance.
+bool SuppressPowerArmorCompass(Movie& movie, Value& root, Value& state)
+{
+    Value compass;
+    if (!root.GetMember("CompassWidget_mc", &compass)) return false;
+    std::vector<Value> clips;
+    for (const char* name : {"CompassBar_mc", "CompassBGHolder_mc", "OtherMarkerHolder_mc", "QuestMarkerHolder_mc"}) {
+        clips.emplace_back();
+        if (!compass.GetMember(name, &clips.back())) return false;
+    }
+    return Lease(movie, state, clips);
+}
+
+// FO4's two Vault Boy clips (Shared.AS3.VaultBoyImageLoader): the quest one plays from its top left, the perk one
+// about its centre. The game loads and plays the SWF in them; the HUD only moves and recolours the clip.
+constexpr std::array<std::pair<const char*, const char*>, 2> kVaultBoyClips{{
+    {"HUDNotificationsGroup_mc", "QuestVaultBoy_mc"},
+    {"BottomCenterGroup_mc", "PerkVaultBoy_mc"},
+}};
+// VaultBoyTarget's slot for the crippled-limb Vault Boy (TopRightGroup_mc.VaultBoyCondition_mc), which never moves.
+constexpr std::size_t kConditionBoy = kVaultBoyClips.size();
+
+constexpr std::array<std::pair<const char*, const char*>, 4> kVaultBoySaved{{
+    {"x", "B21X"}, {"y", "B21Y"}, {"scaleX", "B21SX"}, {"scaleY", "B21SY"},
+}};
+
+bool VaultBoyClip(Value& root, std::size_t index, Value& clip)
+{
+    Value group;
+    return root.GetMember(kVaultBoyClips[index].first, &group) && group.GetMember(kVaultBoyClips[index].second, &clip) &&
+           clip.IsDisplayObject();
+}
+
+float QuestMovieAlpha(Value& root)
+{
+    Value clip, image;
+    if (!VaultBoyClip(root, 0, clip) || !Boolean(clip, "visible") || !clip.GetMember("VaultBoyImageInternal_mc", &image) ||
+        !Boolean(image, "visible") || Number(image, "numChildren") <= 0)
+        return 0;
+    return static_cast<float>(std::clamp(Number(clip, "alpha"), 0.0, 1.0));
+}
+
+bool VaultBoyPlaying(Value& root)
+{
+    for (std::size_t i = 0; i < kVaultBoyClips.size(); ++i) {
+        Value clip, image;
+        if (VaultBoyClip(root, i, clip) && Number(clip, "alpha") > 0 && clip.GetMember("VaultBoyImageInternal_mc", &image) &&
+            Boolean(image, "visible"))
+            return true;
+    }
+    return false;
+}
+
+// The HUDComponentBase HUDMenu built over a clip: its ShaderFX holds FO4's tint (the colour quads that grey the movie,
+// plus the clip's cxform) and the shaded box behind it. Found by a marker member, since only the flash object is shared.
+RE::BSGFxShaderFXTarget* VaultBoyTarget(RE::HUDMenu& menu, Value& clip, std::size_t index)
+{
+    static RE::HUDMenu* cachedMenu{};
+    static std::array<RE::BSGFxShaderFXTarget*, kConditionBoy + 1> cached{};
+    if (cachedMenu != &menu) {
+        cachedMenu = &menu;
+        cached = {};
+    }
+    // A save load releases the components' flash objects under the same menu, and the repaint BeforeLoad queues runs in
+    // between: a target is usable only while the menu still owns it and it still holds its object (with a provider panel
+    // up at the load, CreateAndSetFiltersToHUD read a null ObjectInterface).
+    if (auto*& hit = cached[index]) {
+        const bool owned = std::ranges::any_of(menu.hudObjects, [&](const auto& object) { return static_cast<void*>(object.get()) == hit; });
+        if (owned && hit->IsObject()) return hit;
+        hit = nullptr;
+    }
+    clip.SetMember("B21VaultBoy", Value{static_cast<std::uint32_t>(index + 1)});
+    for (auto& object : menu.hudObjects) {
+        // HUDComponentBase derives from BSGFxShaderFXTarget first.
+        auto* target = reinterpret_cast<RE::BSGFxShaderFXTarget*>(object.get());
+        Value mark;
+        if (target && target->IsObject() && target->GetMember("B21VaultBoy", &mark) && mark.IsUInt() && mark.GetUInt() == index + 1)
+            return cached[index] = target;
+    }
+    return nullptr;
+}
+
+// FO4's look: the HUD-colour tint and, where the clip had them, the shaded box and its brackets. Off plays the movie
+// in its own colours: the colour quad stays on, in white, since FO4's HUD glass pass (ImageSpaceEffectHUDGlass::
+// UpdateGeometry) composites the HUD only inside the components' colour quads, and a clip without one never shows.
+// Reapplied each frame, as the engine's colour event puts the HUD colour back.
+void ApplyVaultBoyLook(Value& clip, RE::BSGFxShaderFXTarget* target, notices::VaultBoyLook look)
+{
+    using Flags = RE::UIShaderColors::Flags;
+    const bool boxed = look.boxed && Boolean(clip, "B21Boxed");
+    if (Boolean(clip, "bShowBrackets") != boxed) clip.SetMember("bShowBrackets", Value{boxed});
+    if (!target) return;
+    auto& states = target->shaderFX.enabledStates;
+    if (boxed && Boolean(clip, "B21Shaded")) states.set(Flags::kBackgroundQuad);
+    else states.reset(Flags::kBackgroundQuad);
+    if (look.tinted && !look.ink) return target->CreateAndSetFiltersToHUD(RE::HUDColorTypes::kGameplayHUDColor);
+    // The engine's tint is the clip's colour transform (EnableColorMultipliers writes it, keeping the alpha, the stock
+    // fade); shaderFX.colorMultipliers only caches it, so setting those alone left the movie white.
+    const auto channel = [&](int shift) { return look.ink ? static_cast<float>((look.ink >> shift) & 0xFF) / 255.0F : 1.0F; };
+    target->CreateAndSetFiltersToColor(RE::NiColor{channel(IM_COL32_R_SHIFT), channel(IM_COL32_G_SHIFT), channel(IM_COL32_B_SHIFT)}, 1.0F);
+}
+
+// [Status] bStockWidgets: the crippled-limb Vault Boy stays FO4's movie, tinted in the style's ink by the engine's own
+// colour multiplier, as the workbench perk cards are. A custom colour is one the HUD colour updates leave alone, so it is
+// set again only when the ink, the component or its colour type changed.
+void TintConditionBoy(RE::HUDMenu& menu, Value& root, ImU32 ink)
+{
+    static RE::BSGFxShaderFXTarget* tinted{};
+    static ImU32 applied{};
+    Value group, clip;
+    if (!root.GetMember("TopRightGroup_mc", &group) || !group.GetMember("VaultBoyCondition_mc", &clip) || !clip.IsDisplayObject()) return;
+    auto* target = VaultBoyTarget(menu, clip, kConditionBoy);
+    if (!target) return;
+    const bool custom = target->HUDColorType == RE::HUDColorTypes::kCustomColor;
+    if (ink && (target != tinted || ink != applied || !custom)) {
+        const auto channel = [&](int shift) { return static_cast<float>((ink >> shift) & 0xFF) / 255.0F; };
+        target->CreateAndSetFiltersToColor(RE::NiColor{channel(IM_COL32_R_SHIFT), channel(IM_COL32_G_SHIFT), channel(IM_COL32_B_SHIFT)}, 1.0F);
+        tinted = target;
+        applied = ink;
+    } else if (!ink && target == tinted) {
+        if (custom) target->CreateAndSetFiltersToHUD(RE::HUDColorTypes::kGameplayHUDColor);
+        tinted = nullptr;
+    }
+}
+
+// A level-up plays FO4's own animated thumbs-up (the loaders' default movie, DefaultBoy.swf) in the perk clip, and
+// unloads it after. The perk clip's engine side only unloads the perk movie it loaded itself.
+void PlayLevelUpMovie(Value& root, bool play)
+{
+    Value clip;
+    if (!VaultBoyClip(root, 1, clip) || Boolean(clip, "B21LevelUp") == play) return;
+    clip.SetMember("B21LevelUp", Value{play});
+    const Value url{""};
+    if (play) clip.Invoke("SWFLoad", nullptr, &url, 1);
+    else clip.Invoke("SWFUnload");
+}
+
+void LogVaultBoy(std::size_t index, Value& clip, const std::optional<notices::ClipPlace>& place,
+                 const std::optional<overlay::VaultBoyBox>& slot, const Scaleform::Render::Rect<float>& visible)
+{
+    static std::array<std::string, kVaultBoyClips.size()> last;
+    Value image, movie, url;
+    std::string swf = "-";
+    int children = 0;
+    bool imageVisible = false;
+    if (clip.GetMember("VaultBoyImageInternal_mc", &image) && image.IsDisplayObject()) {
+        imageVisible = Boolean(image, "visible");
+        children = static_cast<int>(Number(image, "numChildren"));
+        const Value first{0};
+        if (children > 0 && image.Invoke("getChildAt", &movie, &first, 1) && movie.GetMember("SwfLoaderURL", &url) && url.IsString())
+            swf = url.GetString();
+    }
+    const double alpha = Number(clip, "alpha");
+    auto line = std::format("{} swf={} children={} imageVisible={} alpha={} visible={} x={:.0f} y={:.0f} scale={:.2f}",
+                            kVaultBoyClips[index].second, swf, children, imageVisible, alpha <= 0 ? "off" : alpha >= 1 ? "on" : "fading",
+                            Boolean(clip, "visible"),
+                            Number(clip, "x"), Number(clip, "y"), Number(clip, "scaleX"));
+    if (place && slot)
+        line += std::format(" slot=[{:.0f} {:.0f} {:.0f} {:.0f}] on {:.0f}x{:.0f} shown={} frame=[{:.0f} {:.0f} {:.0f} {:.0f}]", slot->box[0],
+                            slot->box[1], slot->box[2], slot->box[3], slot->screenW, slot->screenH, slot->shown, visible.x1, visible.y1,
+                            visible.x2, visible.y2);
+    Value stage, bounds;
+    if (clip.GetMember("stage", &stage) && stage.IsDisplayObject() && clip.Invoke("getBounds", &bounds, &stage, 1) && bounds.IsObject())
+        line += std::format(" stageBounds=[{:.0f} {:.0f} {:.0f} {:.0f}]", Number(bounds, "x"), Number(bounds, "y"), Number(bounds, "width"),
+                            Number(bounds, "height"));
+    for (Value node = clip, parent; node.IsDisplayObject(); node = parent) {
+        Value name, transform, color, mask, scroll;
+        const bool named = node.GetMember("name", &name) && name.IsString();
+        line += std::format(" | {} vis={} a={:.2f}", named ? name.GetString() : "?", Boolean(node, "visible"), Number(node, "alpha"));
+        if (node.GetMember("transform", &transform) && transform.GetMember("colorTransform", &color) && color.IsObject())
+            line += std::format(" cx=({:.2f} {:.2f} {:.2f} {:.2f}|{:.0f} {:.0f} {:.0f} {:.0f})", Number(color, "redMultiplier"),
+                                Number(color, "greenMultiplier"), Number(color, "blueMultiplier"), Number(color, "alphaMultiplier"),
+                                Number(color, "redOffset"), Number(color, "greenOffset"), Number(color, "blueOffset"), Number(color, "alphaOffset"));
+        if (node.GetMember("mask", &mask) && mask.IsDisplayObject()) line += " mask";
+        if (node.GetMember("scrollRect", &scroll) && scroll.IsObject()) line += " scrollRect";
+        if (!node.GetMember("parent", &parent)) break;
+    }
+    if (std::exchange(last[index], line) != line) spdlog::info("status HUD: Vault Boy {}", line);
+}
+
+// The loader stores the url on the movie; empty for its DefaultBoy.swf.
+std::string VaultBoyMovieUrl(Value& clip)
+{
+    Value image, movie, url;
+    const Value first{0};
+    if (clip.GetMember("VaultBoyImageInternal_mc", &image) && image.IsDisplayObject() && Number(image, "numChildren") > 0 &&
+        image.Invoke("getChildAt", &movie, &first, 1) && movie.GetMember("SwfLoaderURL", &url) && url.IsString())
+        return url.GetString();
+    return {};
+}
+
+// One of Fallout 4's own Vault Boy movies: the loader's DefaultBoy.swf (an empty url), or a name in Fallout4 - Interface.ba2.
+// shortcut: a mod archive that replaces DefaultBoy.swf still counts as Fallout 4's; read the winning archive if one ships colour art there.
+bool Fo4VaultBoy(const std::string& url)
+{
+    if (url.empty()) return true;
+    static const auto vanilla = [] {
+        std::ifstream ba2(std::filesystem::current_path() / "Data" / "Fallout4 - Interface.ba2", std::ios::binary);
+        return fusionhud::core::Ba2InterfacePaths(ba2);
+    }();
+    return vanilla.contains(fusionhud::core::InterfacePath(url));
+}
+
+void PlaceVaultBoys(RE::HUDMenu& menu, Movie& movie, Value& root, const std::optional<overlay::VaultBoyBox>& vaultBoy,
+                    const std::optional<overlay::VaultBoyBox>& levelUp = std::nullopt)
+{
+    const auto visible = movie.GetVisibleFrameRect();
+    for (std::size_t i = 0; i < kVaultBoyClips.size(); ++i) {
+        Value clip, parent, transform, matrix;
+        if (!VaultBoyClip(root, i, clip)) continue;
+        const auto look = notices::VaultBoyLookFor(style::Family(), Fo4VaultBoy(VaultBoyMovieUrl(clip)),
+                                                  style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76);
+        const bool leveling = i == 1 && levelUp;
+        const auto& slot = leveling ? levelUp : vaultBoy;
+        const bool moved = Boolean(clip, "B21Moved");
+        std::optional<notices::ClipPlace> place;
+        if (slot && clip.GetMember("parent", &parent) && parent.GetMember("transform", &transform) &&
+            transform.GetMember("concatenatedMatrix", &matrix) && matrix.IsObject()) {
+            Value alignment;
+            const bool centered = clip.GetMember("ClipAlignment", &alignment) && alignment.IsString() &&
+                                  std::string_view{alignment.GetString()} == "Center";
+            place = notices::PlaceVaultBoy(slot->box, {visible.x1, visible.y1, visible.x2, visible.y2}, slot->screenW,
+                                           slot->screenH, {Number(matrix, "a"), Number(matrix, "d"), Number(matrix, "tx"), Number(matrix, "ty")},
+                                           Number(clip, "maxClipHeight"),
+                                           Number(clip, "questAnimStageWidth", 550) / Number(clip, "questAnimStageHeight", 400), centered);
+        }
+        if (place) {
+            if (!moved) {
+                for (const auto& [key, saved] : kVaultBoySaved) clip.SetMember(saved, Value{Number(clip, key)});
+                clip.SetMember("B21Moved", Value{true});
+                clip.SetMember("B21Boxed", Value{Boolean(clip, "bShowBrackets")});
+                const auto* target = VaultBoyTarget(menu, clip, i);
+                clip.SetMember("B21Shaded", Value{target && target->shaderFX.enabledStates.all(RE::UIShaderColors::Flags::kBackgroundQuad)});
+            }
+            clip.SetMember("x", Value{place->x});
+            clip.SetMember("y", Value{place->y});
+            clip.SetMember("scaleX", Value{place->scaleX});
+            clip.SetMember("scaleY", Value{place->scaleY});
+            ApplyVaultBoyLook(clip, VaultBoyTarget(menu, clip, i), look);
+            // The perk widget is faded out; it fades from what it reads back, so this fades the movie out after.
+            if (leveling) {
+                clip.SetMember("alpha", Value{1.0});
+                clip.SetMember("visible", Value{true});
+            }
+        } else if (moved) {
+            for (const auto& [key, saved] : kVaultBoySaved) clip.SetMember(key, Value{Number(clip, saved)});
+            ApplyVaultBoyLook(clip, VaultBoyTarget(menu, clip, i), {true, true});
+            clip.SetMember("B21Moved", Value{false});
+        }
+        LogVaultBoy(i, clip, place, slot, visible);
+    }
+}
+
+RE::NiPointer<RE::Actor> HealthTarget()
+{
+    static REL::Relocation<const ids::HudDataModelState**> model{ids::HUDDataModelSingleton};
+    const auto* data = *model;
+    if (!data) return nullptr;
+    const auto raw = data->health.DisplayedHandle();
+    RE::ObjectRefHandle handle;
+    static_assert(sizeof(handle) == sizeof(raw));
+    std::memcpy(std::addressof(handle), std::addressof(raw), sizeof(handle));
+    const auto reference = raw ? handle.get() : nullptr;
+    return reference ? RE::NiPointer<RE::Actor>{reference->As<RE::Actor>()} : nullptr;
+}
+
+void RefreshCombatMeters(RE::PlayerCharacter* player, std::uint64_t token)
+{
+    CombatMeters next;
+    if (player && healthEnabled) {
+        const auto* values = RE::ActorValue::GetSingleton();
+        const auto addEncounter = [&](RE::Actor* actor, bool boss) {
+            if (!actor || actor == player || !boss || !values || !values->health || next.encounters.size() >= 3 || actor->IsDead(false) ||
+                std::any_of(next.encounters.begin(), next.encounters.end(), [&](const auto& row) { return row.id == actor->formID; })) return;
+            const auto current = actor->GetActorValue(*values->health);
+            const auto maximum = current - actor->GetModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, *values->health);
+            if (maximum > 0 && std::isfinite(current) && std::isfinite(maximum))
+                next.encounters.push_back({actor->formID, actor->GetDisplayFullName(), std::clamp(current / maximum, 0.0F, 1.0F)});
+        };
+        for (auto& bar : pull::Encounters())
+            if (next.encounters.size() < 3) next.encounters.push_back({bar.id, std::move(bar.name), std::clamp(bar.health, 0.0F, 1.0F)});
+        if (const auto target = HealthTarget()) {
+            const auto info = pull::Actor(target.get());
+            next.enemyId = target->formID;
+            next.enemyLevel = target->GetLevel();
+            next.enemyHostile = target->GetHostileToActor(player);
+            next.enemyRank = info.stars;
+            next.enemyBoss = info.boss != 0;
+            next.enemyWorld = nameplates::HeadAnchor(*target);
+            addEncounter(target.get(), next.enemyBoss);
+        }
+        std::size_t visited{};
+        for (const auto& handle : player->actorsToDisplayOnTheHUD) {
+            if (++visited > 32 || next.encounters.size() >= 3) break;
+            const auto actor = handle.get();
+            if (actor && actor->IsInCombat() && actor->GetHostileToActor(player)) addEncounter(actor.get(), pull::Actor(actor.get()).boss != 0);
+        }
+    }
+    std::scoped_lock lock(combatMutex);
+    if (token == epoch && loaded) combatMeters = std::move(next);
+}
+
+const RE::BSScript::Variable* ScriptVariable(const RE::BSScript::Object& object, const char* name)
+{
+    for (auto* type = object.GetTypeInfo(); type && type->Valid(); type = type->GetParent()) {
+        const auto* variables = type->GetVariableIter();
+        const auto* parent = type->GetParent();
+        const auto offset = parent ? parent->GetVariableCount() : 0;
+        for (std::uint32_t i = 0; i < type->GetNumVariables(); ++i)
+            if (variables[i].name == name) return &object.variables[offset + i];
+    }
+    return nullptr;
+}
+
+float NeedFraction(const RE::BSScript::Variable* pool, const RE::BSScript::Variable* minimum)
+{
+    if (!pool || !minimum || !pool->is<std::int32_t>() || !minimum->is<std::int32_t>() ||
+        RE::BSScript::get<std::int32_t>(*minimum) >= 0) return -1;
+    return std::clamp(1.0F - static_cast<float>(RE::BSScript::get<std::int32_t>(*pool)) /
+        static_cast<float>(RE::BSScript::get<std::int32_t>(*minimum)), 0.0F, 1.0F);
+}
+
+void RefreshNeeds(const FUSIONHUD_Status& status)
+{
+    hunger = thirst = -1;
+    needsActive = false;
+    if (status.set & FUSIONHUD_STATUS_NO_NEEDS && status.noNeeds) return;
+    const bool providerNeeds = status.set & (FUSIONHUD_STATUS_HUNGER | FUSIONHUD_STATUS_THIRST);
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const bool survival = player && player->GetDifficultyLevel() >= RE::DifficultyLevel::kSurvival;
+    needsActive = hudrules::NeedsActive(survival, providerNeeds);
+    if (!needsActive) return;
+    if (providerNeeds) {
+        if (status.set & FUSIONHUD_STATUS_HUNGER) hunger = status.hunger;
+        if (status.set & FUSIONHUD_STATUS_THIRST) thirst = status.thirst;
+        return;
+    }
+    auto* quest = fusionframework::forms::LookupForm<RE::TESQuest>(0x80E, "Fallout4.esm");
+    auto* rule = fusionframework::forms::LookupForm<RE::TESGlobal>(0x854, "Fallout4.esm");
+    auto* game = RE::GameVM::GetSingleton();
+    const auto vm = game ? game->GetVM() : nullptr;
+    if (!quest || !rule || rule->value <= 0 || !vm) return;
+    auto& handles = vm->GetObjectHandlePolicy();
+    const auto handle = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::TESQuest>(), quest);
+    RE::BSTSmartPointer<RE::BSScript::Object> object;
+    if (handle == handles.EmptyHandle() ||
+        !vm->FindBoundObject(handle, "Hardcore:HC_ManagerScript", false, object, false) ||
+        !object || !object->IsInitialized()) return;
+    const auto* active = ScriptVariable(*object, "bHardcoreIsRunning");
+    if (!active || !active->is<bool>() || !RE::BSScript::get<bool>(*active)) return;
+    hunger = NeedFraction(ScriptVariable(*object, "FoodPool"), object->GetProperty("iFoodPoolStarvingAmount"));
+    thirst = NeedFraction(ScriptVariable(*object, "DrinkPool"), object->GetProperty("iDrinkPoolSeverelyDehydratedAmount"));
+}
+
+// FO4 hid its HP meter at full health and left its Percent at 0 (the native bar drew empty), so
+// read the actor values the stock meters come from. Rads take max HP away 1:1000, as in FO4.
+void RefreshMeters(RE::PlayerCharacter* player)
+{
+    const auto* values = RE::ActorValue::GetSingleton();
+    float hp = -1, rads = -1, ap = -1;
+    bool healthFull = true, actionPointsFull = true;
+    if (player && values && values->health && values->rads && values->actionPoints) {
+        const auto maximum = [&](const RE::ActorValueInfo& value) {
+            return player->GetPermanentActorValue(value) + player->GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, value);
+        };
+        const auto fraction = [&](const RE::ActorValueInfo& value) {
+            const auto current = player->GetActorValue(value);
+            return maximum(value) > 0 && std::isfinite(current) ? std::clamp(current / maximum(value), 0.0F, 1.0F) : -1.0F;
+        };
+        hp = fraction(*values->health);
+        ap = fraction(*values->actionPoints);
+        const auto radiation = player->GetActorValue(*values->rads);
+        if (std::isfinite(radiation)) rads = std::clamp(radiation / 1000.0F, 0.0F, 1.0F);
+        healthFull = contextual::MeterFull(player->GetActorValue(*values->health), maximum(*values->health), std::max(rads, 0.0F));
+        actionPointsFull = contextual::MeterFull(player->GetActorValue(*values->actionPoints), maximum(*values->actionPoints));
+    }
+    hpFull = healthFull;
+    apFull = actionPointsFull;
+    hpPercent = hp;
+    radsPercent = rads;
+    apPercent = ap;
+    // As UpdatePowerArmorHUD feeds the helmet's core dial and its spare-core counter.
+    float charge = -1;
+    int cores = 0;
+    if (player && values && values->powerArmorBattery && RE::PowerArmor::PlayerInPowerArmor()) {
+        auto* settings = RE::GameSettingCollection::GetSingleton();
+        const auto* capacity = settings ? settings->GetSetting("fNewBatteryCapacity") : nullptr;
+        charge = fusionhud::fusioncore::Charge(player->GetActorValue(*values->powerArmorBattery), capacity ? capacity->GetFloat() : 0.0F);
+        if (auto* battery = RE::PowerArmor::GetDefaultBatteryObject()) cores = static_cast<int>(player->GetInventoryObjectCount(battery));
+    }
+    coreCharge = charge;
+    coreCount = cores;
+}
+
+// Quest names carry the same <Alias=...> tags as objectives; FO4's HUDNotificationEvent resolves them this way too.
+std::string QuestTitle(const RE::TESQuest& quest, std::uint32_t instance)
+{
+    RE::BSString resolved;
+    resolved.Set(quest.fullName.QString(), 0);
+    RE::BGSQuestInstanceText::ParseString(&resolved, &quest, instance);
+    return resolved.c_str();
+}
+
+std::string ObjectiveText(const RE::BGSQuestObjective& objective, std::uint32_t instance)
+{
+    RE::BSString resolved;
+    resolved.Set(objective.displayText.QString(), 0);
+    RE::BGSQuestInstanceText::ParseString(&resolved, objective.ownerQuest, instance);
+    return resolved.c_str();
+}
+
+questtracker::State QuestOutcome(const RE::TESQuest& quest)
+{
+    if (quest.data.flags & static_cast<std::uint16_t>(RE::QuestFlag::kFailed)) return questtracker::State::kFailed;
+    if (quest.data.flags & static_cast<std::uint16_t>(RE::QuestFlag::kCompleted)) return questtracker::State::kComplete;
+    return questtracker::State::kInProgress;
+}
+
+std::optional<questtracker::State> ObjectiveState(RE::QUEST_OBJECTIVE_STATE state)
+{
+    switch (state) {
+    case RE::QUEST_OBJECTIVE_STATE::kDisplayed: return questtracker::State::kInProgress;
+    case RE::QUEST_OBJECTIVE_STATE::kCompleted:
+    case RE::QUEST_OBJECTIVE_STATE::kCompletedDisplayed: return questtracker::State::kComplete;
+    case RE::QUEST_OBJECTIVE_STATE::kFailed:
+    case RE::QUEST_OBJECTIVE_STATE::kFailedDisplayed: return questtracker::State::kFailed;
+    default: return std::nullopt;
+    }
+}
+
+// Display types from a provider's category (0 main, 1 side, 2 misc, 3 event), else the quest's own type:
+// FO4's main quests are main, anything typed side, untyped quests miscellaneous.
+questtracker::DisplayType DisplayType(const RE::TESQuest& quest, const FUSIONHUD_Quest& info)
+{
+    const int category = info.set & FUSIONHUD_QUEST_CATEGORY ? info.category : quest.data.questType == 1 ? 0 : quest.data.questType == 0 ? 2 : 1;
+    switch (category) {
+    case 0: return questtracker::DisplayType::kMain;
+    case 1: return questtracker::DisplayType::kSide;
+    case 3: return questtracker::DisplayType::kEvent;
+    default: return questtracker::DisplayType::kMisc;
+    }
+}
+
+void RefreshPresentation(RE::PlayerCharacter* player, const FUSIONHUD_Status& status)
+{
+    feral = status.set & FUSIONHUD_STATUS_FERAL ? status.feral : -1.0F;
+    glow = status.set & FUSIONHUD_STATUS_GLOW ? status.glow : 0.0F;
+    insideArea = (status.set & FUSIONHUD_STATUS_INSIDE_AREA) && status.insideArea;
+    std::vector<questtracker::Quest> live;
+    std::map<std::uint32_t, std::string> floatingTexts;
+    std::map<std::uint32_t, CompassObjective> compassTexts;
+    if (player) {
+        RE::BSAutoLock<RE::BSSpinLock> lock(player->questTargetLock);
+        for (const auto& item : player->objectives) {
+            const auto* objective = item.objective;
+            auto* quest = objective ? objective->ownerQuest : nullptr;
+            const auto state = ObjectiveState(item.enstanceState.get());
+            if (!quest || !quest->GetActive() || item.instanceID != quest->currentInstanceID || !state ||
+                objective->displayText.QEmpty()) continue;
+            const auto objectiveText = ObjectiveText(*objective, item.instanceID);
+            if ((quest->data.flags & 1) && item.enstanceState.get() == RE::QUEST_OBJECTIVE_STATE::kDisplayed &&
+                QuestOutcome(*quest) == questtracker::State::kInProgress && objective->targets) {
+                const auto active = player->questTargets.find(quest);
+                std::unordered_set<std::uint32_t> handles, compassHandles;
+                // The compass marks a target in another cell at the first door on its path (TESQuestTarget::REF_DATA::
+                // GetTrackingRef), so the door carries the objectives behind it.
+                const auto mark = [&](std::uint32_t handle) {
+                    if (!handle || !compassHandles.insert(handle).second) return;
+                    auto& row = compassTexts[handle];
+                    if (row.text.empty()) row.text = objectiveText;
+                    ++row.count;
+                };
+                for (std::uint32_t i = 0; active != player->questTargets.end() && active->second && i < objective->numTargets; ++i) {
+                    const auto* target = objective->targets[i];
+                    if (!target || std::find(active->second->begin(), active->second->end(), target) == active->second->end()) continue;
+                    for (const auto* member : target->target) if (member) {
+                        std::uint32_t handle;
+                        std::memcpy(&handle, &member->reference, sizeof(handle));
+                        if (const auto& doors = member->teleportPath.doors; !doors.empty() && doors[0].door) {
+                            const auto door = doors[0].door->GetHandle();
+                            std::uint32_t doorHandle;
+                            std::memcpy(&doorHandle, &door, sizeof(doorHandle));
+                            mark(doorHandle);
+                        } else
+                            mark(handle);
+                        if (!handle || !handles.insert(handle).second) continue;
+                        auto [label, unique] = floatingTexts.emplace(handle, objectiveText);
+                        if (!unique) label->second.clear();
+                    }
+                }
+            }
+            if (quest->fullName.QEmpty()) continue;
+            auto found = std::find_if(live.begin(), live.end(), [&](const questtracker::Quest& row) { return row.id == quest->formID; });
+            if (found == live.end()) {
+                const auto info = pull::Quest(quest);
+                found = live.emplace(live.end());
+                found->id = quest->formID;
+                found->title = QuestTitle(*quest, item.instanceID);
+                found->type = DisplayType(*quest, info);
+                found->state = QuestOutcome(*quest);
+                found->timer = info.set & FUSIONHUD_QUEST_TIMER ? info.timer : -1.0F;
+            }
+            const auto timer = pull::Objective(quest, objective->index);
+            questtracker::Objective row;
+            row.id = objective->index;
+            row.title = objectiveText;
+            row.state = *state;
+            row.orObjective = (objective->flags & 1) != 0;
+            row.timer = timer.set & FUSIONHUD_OBJECTIVE_TIMER ? timer.timer : -1.0F;
+            if (timer.set & FUSIONHUD_OBJECTIVE_PROGRESS) {
+                row.progress = timer.progress;
+                row.twoWay = timer.twoWay != 0;
+                row.left = timer.meterLeft ? timer.meterLeft : "";
+                row.right = timer.meterRight ? timer.meterRight : "";
+            }
+            row.optional = (timer.set & FUSIONHUD_OBJECTIVE_OPTIONAL) && timer.optional;
+            if ((timer.set & FUSIONHUD_OBJECTIVE_ALERT) && timer.alert) row.alert = timer.alert;
+            found->objectives.push_back(std::move(row));
+        }
+    }
+    std::scoped_lock lock(questMutex);
+    floatingObjectiveTexts = std::move(floatingTexts);
+    compassObjectives = std::move(compassTexts);
+    std::map<std::uint32_t, questtracker::State> ended;
+    for (const auto id : questTracker.ShownQuests()) {
+        if (std::any_of(live.begin(), live.end(), [&](const questtracker::Quest& row) { return row.id == id; })) continue;
+        if (const auto* quest = RE::TESForm::GetFormByID<RE::TESQuest>(id)) ended.emplace(id, QuestOutcome(*quest));
+    }
+    questRows = questTracker.Update(std::chrono::duration<double>(Clock::now().time_since_epoch()).count(), std::move(live), ended);
+}
+
+void RefreshEffects(RE::PlayerCharacter* player)
+{
+    std::vector<EffectIcon> next;
+    std::vector<int> stacks;
+    std::map<std::string, bool> fallbackNeeded;
+    auto* list = player ? player->GetActiveEffectList() : nullptr;
+    if (list) {
+        for (const auto& active : list->data) {
+            if (!active || !active->effect || !active->effect->effectSetting ||
+                active->flags.any(RE::ActiveEffect::Flags::kInactive, RE::ActiveEffect::Flags::kDispelled, RE::ActiveEffect::Flags::kWornOff))
+                continue;
+            if (active->duration > 0 && active->elapsedSeconds >= active->duration) continue;
+            const auto provided = pull::EffectOf(active.get());
+            if (provided.hide) continue;
+            auto* setting = active->effect->effectSetting;
+            const auto has = [&](const RE::BGSKeyword* keyword) {
+                return keyword && ((active->spell && static_cast<const RE::BGSKeywordForm*>(active->spell)->HasKeyword(keyword)) ||
+                    setting->HasKeyword(keyword));
+            };
+            std::string icon = provided.icon;
+            if (icon.empty())
+                if (const auto own = std::find_if(iconKeywords.begin(), iconKeywords.end(), [&](const IconKeyword& row) { return has(row.keyword); });
+                    own != iconKeywords.end()) icon = own->icon;
+            if (!provided.replaces.empty()) fallbackNeeded[provided.replaces] |= icon.empty();
+            if (icon.empty()) continue;
+            const float remaining = active->duration > 0 ? std::clamp(1 - active->elapsedSeconds / active->duration, 0.0F, 1.0F) : -1.0F;
+            // One card per icon, as FO4 merges its own; an untimed effect keeps the card untimed.
+            const auto found = std::find_if(next.begin(), next.end(), [&](const EffectIcon& row) { return row.icon == icon; });
+            if (found == next.end()) next.push_back({icon, provided.negative, remaining});
+            else {
+                found->negative |= provided.negative;
+                found->remaining = found->remaining < 0 || remaining < 0 ? -1.0F : std::max(found->remaining, remaining);
+            }
+        }
+    }
+    if (player)
+        for (const auto& card : pull::EffectCards()) {
+            if (card.stacks > 0) {
+                stacks.push_back(card.stacks);
+                continue;
+            }
+            const auto found = std::find_if(next.begin(), next.end(), [&](const EffectIcon& row) { return row.icon == card.icon; });
+            if (found == next.end()) next.push_back({card.icon, card.negative, card.remaining});
+            else found->remaining = card.remaining;
+        }
+    std::scoped_lock lock(effectMutex);
+    effectIcons = std::move(next);
+    effectStacks = std::move(stacks);
+    replacedEffectCategories.clear();
+    for (const auto& [icon, needed] : fallbackNeeded)
+        if (!needed) replacedEffectCategories.push_back(icon);
+}
+
+// Copied out so the icon lock is never taken under the inventory lock.
+RE::BSTSmartPointer<RE::ExtraDataList> EquippedExtra(RE::PlayerCharacter& player, RE::TESObjectWEAP& weapon)
+{
+    RE::BSTSmartPointer<RE::ExtraDataList> extra;
+    if (auto* inventory = player.inventoryList) {
+        RE::BSAutoReadLock lock{inventory->rwLock};
+        for (auto& item : inventory->data) {
+            if (item.object != &weapon) continue;
+            for (auto* stack = item.stackData.get(); stack && !extra; stack = stack->nextStack.get())
+                if (stack->count && stack->IsEquipped()) extra = stack->extra;
+        }
+    }
+    return extra;
+}
+
+std::vector<fusionui::screens::hud::IconRun> ConditionArt(RE::PlayerCharacter& player, RE::TESObjectWEAP& weapon)
+{
+    const auto extra = EquippedExtra(player, weapon);
+    auto found = itemicons::Side(weapon, extra.get());
+    return found.pending ? std::vector<fusionui::screens::hud::IconRun>{} : std::move(found.runs);
+}
+
+// FO4 only shows its explosive counter for 10 s after the count changes, so read the first
+// equipped grenade or mine the way its HUDAmmoCountModel does.
+int EquippedExplosive(RE::PlayerCharacter& player, bool& mine, RE::TESObjectWEAP*& explosive)
+{
+    auto* middle = player.currentProcess ? player.currentProcess->middleHigh : nullptr;
+    if (!middle) return -1;
+    explosive = nullptr;
+    {
+        const RE::BSAutoLock lock{middle->equippedItemsLock};
+        for (const auto& item : middle->equippedItems) {
+            auto* weapon = item.item.object ? item.item.object->As<RE::TESObjectWEAP>() : nullptr;
+            // TESObjectWEAP::IsThrownWeapon tests type bits, which also matches guns.
+            const auto type = weapon ? *weapon->weaponData.type : RE::WEAPON_TYPE::kNone;
+            if (type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine) {
+                explosive = weapon;
+                break;
+            }
+        }
+    }
+    if (!explosive) return -1;
+    mine = *explosive->weaponData.type == RE::WEAPON_TYPE::kMine;
+    return static_cast<int>(player.GetInventoryObjectCount(explosive));
+}
+
+// The fo76_ marker art draws only in the converted SeventySix.esm's APPALACHIA worldspace; every other place draws
+// FO4's. Interiors keep the last exterior's answer.
+bool InAppalachia()
+{
+    static const auto* appalachia = [] {
+        auto* data = RE::TESDataHandler::GetSingleton();
+        return data ? data->LookupForm<RE::TESWorldSpace>(0x25DA15, "SeventySix.esm") : nullptr;
+    }();
+    static bool inside{};
+    const auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* cell = player ? player->GetParentCell() : nullptr;
+    if (appalachia && cell && cell->IsExterior()) inside = cell->worldSpace == appalachia;
+    return appalachia && inside;
+}
+
+// fCompMarkerHeight, the unit compass icons are sized in. The captured icon height is already the engine's
+// CalculateLocationMarkerScale result (fCompMarkerHeight * percent), so dividing by this gives the share styles draw.
+double LargestLocationMarker()
+{
+    const auto* height = RE::GetINISetting("fCompMarkerHeight:Interface");
+    return height ? height->GetFloat() : hudrules::kCompassMarkerHeight;
+}
+
+// The crosshair turns red over a hostile target. FO4 has no feed for that: a Havok pick never resolved to the actor,
+// and NiCamera::ViewPointToRay(0.5, 0.5) pointed 20-50 degrees away from the crosshair. So each loaded actor's upright
+// outline is projected with WorldPtToScreenPt3, the projection the damage numbers land on the crosshair with, and the
+// nearest one covering the screen centre is the target. It has to be within the equipped weapon's effective range (the
+// MaxRange its damage falloff uses, or the reach of a melee weapon) and visible to the player.
+bool CrosshairOnHostile(RE::PlayerCharacter& player, const RE::TESObjectWEAP::InstanceData& weapon)
+{
+    auto* camera = RE::Main::WorldRootCamera();
+    const auto* processes = RE::ProcessLists::GetSingleton();
+    if (!camera || !processes) return false;
+    float range = weapon.maxRange;
+    if (!weapon.rangedData) {
+        auto* settings = RE::GameSettingCollection::GetSingleton();
+        const auto* distance = settings ? settings->GetSetting("fCombatDistance") : nullptr;
+        range = weapon.reach * (distance && distance->GetType() == RE::Setting::SETTING_TYPE::kFloat ? distance->GetFloat() : 141.0F);
+    }
+    if (!std::isfinite(range) || range <= 0) return false;
+    const RE::NiPoint3 eye = camera->world.translate;
+    const RE::NiPoint3 feet = player.GetPosition();
+    // fusionui's projection into a unit viewport (y down); the outline test only needs where the centre falls, and
+    // the huge margin keeps corners that are off screen when the actor is close.
+    const auto project = [](const RE::NiPoint3& point, crosshair::Screen& screen) {
+        const auto at = fusionui::fo4::hud::Project(point.x, point.y, point.z, ImVec2{1.0F, 1.0F}, 1e9F);
+        if (!at) return false;
+        screen.x = at->x;
+        screen.y = at->y;
+        return true;
+    };
+    RE::Actor* nearest{};
+    float nearestDistance = std::numeric_limits<float>::infinity();
+    for (const auto& handle : processes->highActorHandles) {
+        const auto target = handle.get();
+        auto* actor = target.get();
+        const auto* model = actor && actor != &player && !actor->IsDead(false) ? actor->Get3D() : nullptr;
+        if (!model) continue;
+        const auto position = actor->GetPosition();
+        if ((position - feet).Length() > range) continue;
+        const auto& sphere = model->worldBound;
+        const auto body = crosshair::BodyFromSphere({position.x, position.y, position.z},
+            {sphere.center.x, sphere.center.y, sphere.center.z}, sphere.fRadius);
+        const auto outline = body ? crosshair::Outline(*body, {eye.x, eye.y, eye.z}) : std::nullopt;
+        if (!outline) continue;
+        std::array<crosshair::Screen, 4> corners{};
+        bool projected = true;
+        for (std::size_t i = 0; i < corners.size(); ++i)
+            projected = projected && project({(*outline)[i].x, (*outline)[i].y, (*outline)[i].z}, corners[i]);
+        const float distance = (sphere.center - eye).Length();
+        if (projected && crosshair::CoversCenter(corners) && distance < nearestDistance) {
+            nearest = actor;
+            nearestDistance = distance;
+        }
+    }
+    bool picked{};
+    return nearest && nearest->GetHostileToActor(&player) && player.HasLOSToTarget(nearest, &picked);
+}
+
+void Sample(std::uint64_t token)
+{
+    queued = false;
+    if (!loaded || token != epoch) return;
+    static Clock::time_point nextSettings{};
+    static std::uint64_t seenEpoch = ~std::uint64_t{};
+    static Clock::time_point nextPresentation{};
+    static nameplates::Options nameplateOptions;
+    static bool conditionEnabled{true}, conditionArtEnabled{};
+    static std::string magickaSetting{"auto"};
+    const auto now = Clock::now();
+    if (now >= nextSettings || token != seenEpoch) {
+        const auto ini = settings::Effective();
+        healthEnabled = ini->GetBool("Status", "bEnabled", true);
+        objectivePopups = ini->GetBool("Status", "bObjectivePopups", false);
+        notificationsEnabled = ini->GetBool("Notifications", "bEnabled", true);
+        currency::SetEnabled(ini->GetBool("Notifications", "bCurrencyPopups", true));
+        locationEnabled = ini->GetBool("LocationName", "bEnabled", true);
+        subtitlesEnabled = ini->GetBool("Subtitles", "bEnabled", true);
+        experienceEnabled = ini->GetBool("Experience", "bEnabled", true);
+        const auto gameBool = [](const char* name) {
+            const auto* setting = RE::GetINISetting(name);
+            return !setting || setting->GetType() != RE::Setting::SETTING_TYPE::kBinary || setting->GetBinary();
+        };
+        generalSubtitles = gameBool("bGeneralSubtitles:Interface");
+        dialogueSubtitles = gameBool("bDialogueSubtitles:Interface");
+        {
+            contextual::Settings read;
+            read.enabled = ini->GetBool("ContextualHUD", "bEnabled", false);
+            for (std::size_t i = 0; i < contextual::kElements; ++i) {
+                const auto fallback = contextual::DefaultMode(static_cast<contextual::Element>(i));
+                read.modes[i] = contextual::ParseMode(
+                    ini->GetString("ContextualHUD", contextual::kKeys[i], fallback == contextual::Mode::Always ? "always" : "contextual"), fallback);
+            }
+            read.delay = static_cast<float>(std::clamp(ini->GetFloat("ContextualHUD", "fFadeDelay", contextual::kDefaultDelay), 0.0, 30.0));
+            read.fade = static_cast<float>(std::clamp(ini->GetFloat("ContextualHUD", "fFadeDuration", contextual::kDefaultFade), 0.0, 5.0));
+            std::scoped_lock lock(contextualMutex);
+            contextualSettings = read;
+        }
+        hideAmmo = ini->GetBool("Status", "bHideAmmo", false);
+        hideGrenades = ini->GetBool("Status", "bHideGrenades", false);
+        hideNeeds = ini->GetBool("Status", "bHideNeeds", false);
+        questDetails = ini->GetBool("Status", "bQuestDetails", true);
+        dotIcons = ini->GetBool("Status", "bDotIcons", true);
+        edgeHitFlash = ini->GetBool("Status", "bEdgeHitFlash", true);
+        stockWidgets = ini->GetBool("Status", "bStockWidgets", true);
+        powerArmorNormalHud = ini->GetBool("Status", "bPowerArmorNormalHud", false);
+        healPopup = ini->GetBool("Heal", "bPopup", true);
+        dynamicGrenadeIcon = ini->GetBool("Status", "bDynamicGrenadeIcon", true);
+        quickLootHidden = ini->GetBool("QuickLoot", "bHideCompletely", false);
+        shadowOpacity = static_cast<float>(std::clamp(static_cast<int>(ini->GetInt("General", "iShadowOpacity", 100)), 0, 100)) / 100;
+        redDamageNumbers = hudrules::RedDamageNumbers(ini->GetString("DamageNumbers", "sColor", "hud"));
+        advancedCompass = ini->GetBool("Compass", "bEnabled", false);
+        compassPowerArmor = ini->GetBool("Compass", "bPowerArmor", false);
+        compassLocationNames = ini->GetBool("Compass", "bLocationNames", false);
+        compassQuestLabels = ini->GetBool("Compass", "bQuestLabels", false);
+        compassEnemyDistance = ini->GetBool("Compass", "bEnemyDistance", false);
+        compassEnemyNames = ini->GetBool("Compass", "bEnemyNames", false);
+        compassEnemyLevels = ini->GetBool("Compass", "bEnemyLevels", false);
+        compassHeightArrows = hudrules::HeightArrowsMode(ini->GetString("Compass", "sHeightArrows", "off"));
+        distanceUnits = hudrules::DistanceUnitsMode(ini->GetString("Status", "sDistanceUnits", "metric"));
+        locationIcons = ini->GetBool("Status", "bLocationIcons", false);
+        compassChevrons = ini->GetString("Compass", "sArrowStyle", "modern") == "vanilla";
+        const auto relationColor = [&](const char* preset, const std::string& key, const char* fallback, unsigned custom) {
+            const auto channel = [&](const char* suffix, unsigned value) {
+                return static_cast<unsigned>(
+                    std::clamp(static_cast<int>(ini->GetInt("Compass", (key + suffix).c_str(), static_cast<int>(value))), 0, 255));
+            };
+            const auto rgb = channel("R", custom >> 16 & 0xFF) << 16 | channel("G", custom >> 8 & 0xFF) << 8 | channel("B", custom & 0xFF);
+            return hudrules::CompassColor(ini->GetString("Compass", preset, fallback), rgb);
+        };
+        compassTeamColor = relationColor("sTeamColor", "iTeamColor", "cyan", 0x5EDBFF);
+        compassAllyColor = relationColor("sFollowerColor", "iFollowerColor", "green", 0x6EE06E);
+        compassNeutralColor = relationColor("sNeutralColor", "iNeutralColor", "yellow", 0xFFE14D);
+        // FO4 draws the power armor marker itself behind this ini switch; off (or hints only) gives the user's own value back.
+        if (auto* setting = RE::GetINISetting("bShowPowerArmorCompassMarker:Interface");
+            setting && setting->GetType() == RE::Setting::SETTING_TYPE::kBinary) {
+            static const bool stock = setting->GetBinary();
+            setting->SetBinary(stock || (CompassPowerArmor() && !settings::Standby()));
+        }
+        conditionEnabled = ini->GetBool("WeaponCondition", "bEnabled", true);
+        conditionArtEnabled = ini->GetString("WeaponCondition", "sStyle", "bar") == "weapon";
+        magickaSetting = ini->GetString("Status", "sMagickaBar", "auto");
+        itemHoverDetails = ini->GetBool("ItemHover", "bEnabled", true);
+        itemHoverStats = ini->GetBool("ItemHover", "bStats", false);
+        crosshairEnabled = ini->GetBool("Crosshair", "bEnabled", true);
+        alwaysDot = ini->GetBool("Crosshair", "bAlwaysDot", false);
+        hideHolsteredDot = ini->GetBool("Crosshair", "bHideHolsteredDot", false);
+        hideCrosshair = ini->GetBool("Crosshair", "bHideCrosshair", false);
+        hideDot = ini->GetBool("Crosshair", "bHideDot", false);
+        crosshairNoBloom = ini->GetBool("Crosshair", "bNoBloom", false);
+        weaponReticles = ini->GetBool("Crosshair", "bWeaponReticles", false);
+        hitMarkerStyle = static_cast<int>(fusionui::core::hud::ParseHitMarkerStyle(ini->GetString("Crosshair", "sHitMarker", "auto")));
+        killMarkers = ini->GetBool("Crosshair", "bKillMarker", true);
+        for (std::size_t i = 0; i < worldMarkersShown.size(); ++i)
+            worldMarkersShown[i] = ini->GetBool("WorldMarkers", hudrules::kWorldMarkerSettings[i], true);
+        {
+            using fusionui::screens::hud::Reticle;
+            std::scoped_lock lock(crosshairMutex);
+            for (const auto [state, key] : {std::pair{Reticle::Standard, "sGun"}, {Reticle::Dot, "sDot"},
+                                            {Reticle::Activate, "sActivate"}, {Reticle::Command, "sCommand"}})
+                crosshairOverrides[static_cast<std::size_t>(state)] = ini->GetString("Crosshair", key, "");
+        }
+        const bool dots = advancedCompass && healthEnabled;
+        compass::Configure({dots && ini->GetBool("Compass", "bFollowers", false), dots && ini->GetBool("Compass", "bNeutrals", false),
+                            dots && ini->GetBool("Compass", "bTeam", false), ini->GetString("Compass", "sNeutralFilter", "all") == "notable"});
+        corpses::Configure(dots && ini->GetBool("Compass", "bCorpses", false), corpses::ParseFilter(ini->GetString("Compass", "sCorpseFilter", "kills")));
+        corpses::highlight::Configure(ini->GetBool("CorpseHighlight", "bEnabled", true),
+                                      corpses::highlight::ParseUnhighlight(ini->GetString("CorpseHighlight", "sUnhighlight", "inspect")),
+                                      corpses::ParseFilter(ini->GetString("CorpseHighlight", "sFilter", "kills")));
+        damage::SetEnabled(ini->GetBool("DamageNumbers", "bEnabled", true));
+        quickLootEnabled = ini->GetBool("QuickLoot", "bEnabled", true);
+        quickLootStats = ini->GetBool("QuickLoot", "bStats", false);
+        const auto teamChannel = [&](const char* key, int fallback) {
+            return static_cast<std::uint32_t>(std::clamp(static_cast<int>(ini->GetInt("Healthbars", key, fallback)), 0, 255));
+        };
+        nameplateOptions = {ini->GetBool("Healthbars", "bEnemies", false),
+            ini->GetBool("Healthbars", "bAllies", false), ini->GetBool("Healthbars", "bNeutrals", false),
+            ini->GetBool("TargetPanel", "bEnabled", true), ini->GetBool("Healthbars", "bTeamColor", false),
+            teamChannel("iTeamColorR", 94) << 16 | teamChannel("iTeamColorG", 219) << 8 |
+                teamChannel("iTeamColorB", 255)};
+        nextSettings = now + std::chrono::seconds(1);
+    }
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto healthTarget = HealthTarget();
+    nameplates::Sample(player, healthTarget.get(), nameplateOptions);
+    {
+        auto mine = dotIcons && player ? nameplates::Dots(*player) : std::vector<std::string>{};
+        auto theirs = dotIcons && healthTarget ? nameplates::Dots(*healthTarget) : std::vector<std::string>{};
+        std::scoped_lock lock(dotMutex);
+        playerDots = std::move(mine);
+        targetDots = std::move(theirs);
+        targetDotsId = healthTarget ? healthTarget->formID : 0;
+    }
+    compass::SampleTeam();
+    RefreshMeters(player);
+    magicka::Sample(player, magickaSetting);
+    if (now >= nextPresentation || token != seenEpoch) {
+        const auto status = pull::Status();
+        RefreshNeeds(status);
+        RefreshPresentation(player, status);
+        carryWeight = player && quickLootEnabled ? player->GetWeightInContainer() : -1;
+        maxCarryWeight = player && quickLootEnabled ? player->GetActorValue(*RE::ActorValue::GetSingleton()->carryWeight) : -1;
+        nextPresentation = now + std::chrono::milliseconds(500);
+    }
+    seenEpoch = token;
+    RE::BGSObjectInstance equipped{nullptr, nullptr};
+    if (player) player->GetEquippedItem(&equipped, RE::BGSEquipIndex{0});
+    const auto* weapon = equipped.object ? equipped.object->As<RE::TESObjectWEAP>() : nullptr;
+    const auto* weaponData = weapon ? (equipped.instanceData ? static_cast<RE::TESObjectWEAP::InstanceData*>(equipped.instanceData.get()) : &weapon->weaponData) : nullptr;
+    ammoDrawn = token == epoch && weaponData && weaponData->ammo && player->GetWeaponMagicDrawn();
+    // The hit test drops single samples (animated bounds, a LOS miss while firing); hold red 0.3 s so it doesn't flicker.
+    static Clock::time_point hostileUntil{};
+    weaponOut = token == epoch && player && player->GetWeaponMagicDrawn();
+    {
+        // The Contextual HUD's show-all triggers: ActorState's gun state (ReloadStateChangeHandler, AttackStateChangeHandler)
+        // and melee attack state, its sprint and the player's combat state.
+        const RE::ActorState* state = token == epoch && player ? player : nullptr;
+        const auto gun = state ? state->gunState : RE::GUN_STATE::kDrawn;
+        playerReloading = gun == RE::GUN_STATE::kReloading;
+        playerAttacking = gun == RE::GUN_STATE::kFire || gun == RE::GUN_STATE::kFireSighted || gun == RE::GUN_STATE::kThrowing ||
+                          (state && state->meleeAttackState != 0);
+        playerSprinting = state && state->DoGetSprinting();
+        playerInCombat = state && player->IsInCombat();
+        equippedWeaponId = weapon ? weapon->formID : 0;
+    }
+    {
+        const auto picked = weaponReticles && weaponData
+            ? hudrules::WeaponReticle([&](std::string_view k) { return weaponData->keywords && weaponData->keywords->HasKeywordString(k); },
+                                      weaponData->type == RE::WEAPON_TYPE::kBow)
+            : std::string_view{};
+        std::scoped_lock lock(crosshairMutex);
+        weaponReticle = picked;
+    }
+    const bool aiming = crosshairEnabled && token == epoch && weaponData && player->GetWeaponMagicDrawn();
+    if (aiming && CrosshairOnHostile(*player, *weaponData)) hostileUntil = now + std::chrono::milliseconds(300);
+    crosshairHostile = aiming && now < hostileUntil;
+    bool mine{};
+    RE::TESObjectWEAP* explosive{};
+    explosiveCount = token == epoch && player && player->GetWeaponMagicDrawn() ? EquippedExplosive(*player, mine, explosive) : -1;
+    explosiveMine = mine;
+    {
+        itemicons::Runs runs;
+        if (explosiveCount > 0 && explosive && dynamicGrenadeIcon) {
+            auto made = itemicons::Thrown(*explosive);
+            runs = itemicons::ThrownIconRuns(made.pending ? itemicons::Runs{} : std::move(made.runs), itemicons::ListRuns(explosive->formID, false));
+        }
+        std::scoped_lock lock(weaponIconMutex);
+        explosiveRuns = std::move(runs);
+    }
+    RefreshEffects(player);
+    RefreshCombatMeters(player, token);
+    if (token == epoch && player) {
+        const auto* values = RE::ActorValue::GetSingleton();
+        auto* gameSettings = RE::GameSettingCollection::GetSingleton();
+        const auto gameInt = [&](std::string_view name, int fallback) {
+            const auto* setting = gameSettings ? gameSettings->GetSetting(name) : nullptr;
+            return setting && setting->GetType() == RE::Setting::SETTING_TYPE::kInt ? setting->GetInt() : fallback;
+        };
+        PlayerExperience sampled{player->GetLevel(), values && values->experience ? player->GetActorValue(*values->experience) : 0.0F,
+                                 gameInt("iXPBase", 200), gameInt("iXPBumpBase", 75)};
+        std::scoped_lock lock(experienceMutex);
+        playerExperience = sampled;
+    }
+    auto equippedWeapon = conditionEnabled && player ? pull::EquippedWeapon() : pull::Weapon{};
+    auto* armed = equipped.object ? equipped.object->As<RE::TESObjectWEAP>() : nullptr;
+    if (equippedWeapon.iconKey.empty() && conditionEnabled && armed)
+        equippedWeapon.iconKey = itemicons::Key(*armed, EquippedExtra(*player, *armed).get());
+    const auto icon = pull::IconFor(equippedWeapon.iconKey);
+    auto art = conditionArtEnabled && armed && (equippedWeapon.set & FUSIONHUD_WEAPON_CONDITION) ? ConditionArt(*player, *armed)
+                                                                                                 : std::vector<fusionui::screens::hud::IconRun>{};
+    RE::BGSObjectInstance offhand{nullptr, nullptr};
+    if (player) player->GetEquippedItem(&offhand, RE::BGSEquipIndex{1});
+    auto* leftWeapon = offhand.object ? offhand.object->As<RE::TESObjectWEAP>() : nullptr;
+    const auto* leftData = leftWeapon ? (offhand.instanceData ? static_cast<RE::TESObjectWEAP::InstanceData*>(offhand.instanceData.get()) : &leftWeapon->weaponData) : nullptr;
+    std::optional<hudrules::LeftGun> gun;
+    if (token == epoch && leftData && leftData->ammo && player->GetWeaponMagicDrawn())
+        gun = hudrules::LeftGun{static_cast<int>(player->GetCurrentAmmoCount(RE::BGSEquipIndex{1})),
+                                static_cast<int>(player->GetInventoryObjectCount(leftData->ammo)), weaponData && weaponData->ammo == leftData->ammo};
+    const bool leftWorn = leftWeapon && (equippedWeapon.set & FUSIONHUD_WEAPON_LEFT_CONDITION);
+    auto leftArt = conditionArtEnabled && leftWorn ? ConditionArt(*player, *leftWeapon) : std::vector<fusionui::screens::hud::IconRun>{};
+    std::scoped_lock lock(weaponIconMutex);
+    if (token == epoch && loaded) {
+        durability = equippedWeapon.set & FUSIONHUD_WEAPON_CONDITION ? equippedWeapon.condition : -1.0F;
+        conditionArt = std::move(art);
+        leftDurability = leftWorn ? equippedWeapon.leftCondition : -1.0F;
+        leftConditionArt = std::move(leftArt);
+        leftGun = gun;
+        if (icon && !icon->pending) {
+            weaponRuns = icon->runs;
+            weaponRunsGrid = icon->grid;
+        } else if (!icon) {
+            weaponRuns.clear();
+        }
+    }
+}
+
+// The full sample runs at 10 Hz; the world anchors over heads follow their actors every frame or they step.
+void Track(std::uint64_t token)
+{
+    tracking = false;
+    if (!loaded || token != epoch) return;
+    nameplates::Track();
+    if (const auto target = HealthTarget()) {
+        const auto head = nameplates::HeadAnchor(*target);
+        std::scoped_lock lock(combatMutex);
+        if (combatMeters.enemyWorld && combatMeters.enemyId == target->formID) combatMeters.enemyWorld = head;
+    }
+}
+
+void QueueSample()
+{
+    const auto* tasks = F4SE::GetTaskInterface();
+    if (tasks && !tracking.exchange(true)) tasks->AddTask([token = epoch.load()] { Track(token); });
+    const auto now = Clock::now();
+    if (now < nextSample) return;
+    nextSample = now + std::chrono::milliseconds(100);
+    if (queued.exchange(true)) return;
+    if (tasks) tasks->AddTask([token = epoch.load()] { Sample(token); });
+    else queued = false;
+}
+
+bool State(Movie& movie, Value& root, Value& state)
+{
+    if (!movie.GetVariable(&root, "root") || !root.IsDisplayObject()) return false;
+    if (root.GetMember(kState, &state) && state.IsObject()) return true;
+    movie.CreateObject(&state);
+    return state.IsObject() && root.SetMember(kState, state);
+}
+
+// In power armor HUDMenu hides its compass and PowerArmorHUDMenu draws its own, which then
+// follows the same HUD modes.
+bool PowerArmorCompassShown()
+{
+    const auto menu = menurefs::Get("PowerArmorHUDMenu");
+    Value compass;
+    const bool found = menu && menu->OnStack() && menu->menuObj.IsObject() &&
+        menu->menuObj.GetMember("CompassWidget_mc", &compass) && compass.IsDisplayObject();
+    const bool shown = found && Boolean(compass, "visible");
+    static std::optional<bool> logged;
+    if (logged != shown) {
+        logged = shown;
+        spdlog::info("status HUD: power armor compass {} (menu {})", found ? (shown ? "shown" : "hidden") : "not found",
+            menu && menu->OnStack() ? "open" : "closed");
+    }
+    return shown;
+}
+
+// Unlike HUDMenu's, this lease is not lifted around its menu's advance; that advance captures it.
+void LeasePowerArmorCompass(bool hide)
+{
+    const auto menu = menurefs::Get("PowerArmorHUDMenu");
+    Value root, state;
+    if (!menu || !menu->uiMovie || !State(*menu->uiMovie, root, state)) return;
+    Restore(state);
+    const bool hidden = hide && SuppressPowerArmorCompass(*menu->uiMovie, root, state);
+    const std::string_view status = hidden ? "hidden" : hide ? "could not be hidden" : "shown";
+    static std::string_view logged;
+    if (logged != status) {
+        logged = status;
+        spdlog::info("status HUD: stock power armor compass markers {}", status);
+    }
+}
+
+// FO4 keeps rendering HUDMenu under the Pip-Boy, dialogue and its other HUD modes and hides the
+// widgets per mode instead; its HP and AP meters also hide while full. The compass follows the
+// modes without fading, so it gates the native HUD. VATS hides the compass but keeps the meters, and so does a vehicle.
+bool InHUDMode(const RE::HUDMenu& menu, std::string_view name)
+{
+    return std::any_of(menu.hudModes.begin(), menu.hudModes.end(),
+        [&](const RE::HUDModeType& mode) { return std::string_view{mode.modeString.c_str()} == name; });
+}
+
+// Seated in a vehicle: a vertibird ride or a B21_Vehicles car pushes VertibirdMode. FO4's widgets follow only the top
+// mode, so one pushed over it (the Pip-Boy's) hides the HUD again.
+bool Riding(const RE::HUDMenu& menu)
+{
+    return !menu.hudModes.empty() && std::string_view{menu.hudModes.back().modeString.c_str()} == "VertibirdMode";
+}
+
+bool StockHUDShown(const RE::HUDMenu& menu, Value& root)
+{
+    if (InHUDMode(menu, "VATS") || Riding(menu)) return true;
+    if (RE::PowerArmor::PlayerInPowerArmor()) return PowerArmorCompassShown();
+    Value bottom, compass;
+    return root.GetMember("BottomCenterGroup_mc", &bottom) && Boolean(bottom, "visible") &&
+        bottom.GetMember("CompassWidget_mc", &compass) && Boolean(compass, "visible");
+}
+
+bool PowerArmorCompass(Value& compass)
+{
+    const auto menu = menurefs::Get("PowerArmorHUDMenu");
+    return menu && menu->OnStack() && menu->menuObj.IsObject() &&
+        menu->menuObj.GetMember("CompassWidget_mc", &compass) && compass.IsDisplayObject();
+}
+
+hudrules::ExperienceTimer experienceTimer;
+hudrules::GameExperience gameExperience;
+hudrules::ExperienceTimer gameExperienceTimer;
+
+// A game gain that arrives while a provider's plays is that same gain, so it is dropped.
+std::optional<fusionui::screens::hud::Experience> ExperienceNow(const std::optional<FUSIONHUD_Experience>& xp, float delta)
+{
+    namespace hud = fusionui::screens::hud;
+    using Family = fusionui::modern::theme::Family;
+    const auto family = style::Family();
+    const bool starfield = family == Family::Starfield, skyrim = family == Family::Skyrim;
+    // Only the fo76 style's level-up shows a Vault Boy; FO4's XPMeter_mc has none.
+    const bool movie = family == Family::Fallout76;
+    const float seconds = starfield ? hud::kStarfieldExperienceSeconds : skyrim ? hud::kSkyrimExperienceSeconds : hudrules::kExperienceSeconds;
+    const float levelUpSeconds = starfield ? hud::kStarfieldLevelUpSeconds : skyrim ? hud::kSkyrimLevelUpSeconds :
+                                 movie ? hud::kLevelUpMovieSeconds : hudrules::kLevelUpSeconds;
+    // FO4's meter rolls the bar old -> new XP through each level; Skyrim and Starfield time their own.
+    const bool rolls = !starfield && !skyrim;
+    const auto withMovie = [&](std::optional<hud::Experience> shown) {
+        if (shown && movie) shown->levelUp = hudrules::LevelUpShowing(*shown, hud::kLevelUpMovieSeconds);
+        if (shown && shown->levelUp) shown->movie = movie;
+        return shown;
+    };
+    static std::uint32_t skipped{};
+    std::optional<hudrules::ExperienceChange> game;
+    if (experienceEnabled) {
+        PlayerExperience sampled;
+        {
+            std::scoped_lock lock(experienceMutex);
+            sampled = playerExperience;
+        }
+        if (sampled.level >= 1) game = gameExperience.Update(sampled.xp, sampled.base, sampled.bump);
+    }
+    if (xp) {
+        if (game) skipped = game->sequence;
+        return withMovie(experienceTimer.Advance(hudrules::ExperienceChange{xp->startLevel, xp->endLevel, xp->addedXP,
+                                                                            xp->percentStart, xp->percentEnd, xp->sequence},
+                                                 delta, seconds, levelUpSeconds, rolls));
+    }
+    if (!game || game->sequence == skipped) return std::nullopt;
+    return withMovie(gameExperienceTimer.Advance(game, delta, seconds, levelUpSeconds, rolls));
+}
+std::pair<std::string, std::string> CurrentPlace(RE::PlayerCharacter& player, bool fo76)
+{
+    std::string name, icon;
+    for (auto* location = player.GetCurrentLocation(); location && (name.empty() || icon.empty()); location = location->parentLoc) {
+        if (name.empty()) name = RE::TESFullName::GetFullName(*location);
+        const auto marker = location->worldLocMarker.get();
+        if (const auto* data = marker ? marker->GetMapMarkerData() : nullptr; data && icon.empty())
+            icon = hudrules::MapIconKey(hudrules::MapSymbol(data->type.underlying()), fo76, "", [](std::string_view key) { return fusionui::icons::HasArt(key); });
+    }
+    if (name.empty())
+        if (auto* cell = player.GetParentCell()) {
+            if (cell->IsInterior()) name = RE::TESFullName::GetFullName(*cell);
+            else if (cell->worldSpace) name = RE::TESFullName::GetFullName(*cell->worldSpace);
+        }
+    return {name, icon.empty() ? "compass.location" : icon};
+}
+
+fusionui::screens::hud::Compass BuildCompass(const hudcapture::Capture& capture, const fusionui::screens::hud::Enemy* target)
+{
+    fusionui::screens::hud::Compass compass;
+    const bool fo76 = InAppalachia();
+    if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+        compass.heading = std::fmod(player->data.angle.z * 180.0F / std::numbers::pi_v<float> + 360.0F, 360.0F);
+        if (style::Family() == fusionui::modern::theme::Family::Starfield) std::tie(compass.place, compass.placeIcon) = CurrentPlace(*player, fo76);
+    }
+    const bool advanced = AdvancedCompass();
+    const bool enemyDistance = advanced && compassEnemyDistance, enemyNames = advanced && compassEnemyNames,
+               enemyLevels = advanced && compassEnemyLevels;
+    const hudrules::RelationColors relationColors{compassTeamColor, compassAllyColor, compassNeutralColor};
+    std::vector<int> heights;
+    const double largest = LargestLocationMarker();
+    const double radius = capture.compassRadius > 0 ? capture.compassRadius : hudrules::kCompassHalfWidth;
+    static double loggedRadius{};
+    if (std::exchange(loggedRadius, radius) != radius) spdlog::info("status HUD: compass radius {}", radius);
+    for (const auto& marker : capture.markers)
+        if (auto row = hudrules::CompassMarker(marker.label, marker.name, marker.x, marker.undiscovered, marker.distance, advanced,
+                                               radius, enemyDistance, distanceUnits)) {
+            if (row->isLocation && !marker.mapSymbol.empty())
+                row->icon = hudrules::LocationIconKey(marker.mapSymbol, fo76, marker.undiscovered, row->icon,
+                                                      [](std::string_view key) { return fusionui::icons::HasArt(key); });
+            if (row->isLocation && marker.iconHeight > 0 && largest > 0)
+                row->scale = hudrules::LocationMarkerScale(marker.iconHeight, largest);
+            if (row->isLocation) row->alpha = static_cast<float>(std::clamp(marker.iconAlpha, 0.0, 1.0));
+            if (row->isLocation && !marker.locationName.empty()) {
+                row->title = marker.locationName;
+                row->distance = marker.distance;
+            }
+            if (marker.mapSymbol == "fo4_PowerArmor")
+                hudrules::PowerArmorMarker(*row, marker.distance, fo76, [](std::string_view key) { return fusionui::icons::HasArt(key); },
+                                           distanceUnits);
+            row->height = marker.height;
+            if (advanced) row->color = hudrules::RelationColor(marker.name, relationColors);
+            if (advanced && (!marker.questText.empty() || marker.questCount > 1))
+                row->title = hudrules::QuestLabel(marker.questText, marker.questCount);
+            if ((enemyNames || enemyLevels) && row->hostile) {
+                if (marker.label == "EnemyTargeted" && target) {
+                    row->title = hudrules::CompassTitle(target->name, enemyLevels ? target->level : -1, enemyNames);
+                    row->titleStars = target->stars > 0 ? target->stars : target->legendary ? 1 : 0;
+                } else
+                    row->title = hudrules::CompassTitle(marker.actorName, enemyLevels ? marker.actorLevel : -1, enemyNames);
+            } else if (enemyNames && (marker.name == "B21:Team" || marker.name == "B21:Ally" || marker.name == "B21:Neutral")) {
+                row->title = hudrules::CompassTitle(marker.actorName, -1);
+            }
+            heights.push_back(hudrules::HeightSign(marker.relativeHeight));
+            compass.markers.push_back(std::move(*row));
+        }
+    if (const auto* player = RE::PlayerCharacter::GetSingleton())
+        for (const auto& point : pull::CompassPoints()) {
+            const auto& at = player->data.location;
+            if (auto row = hudrules::PointMarker(point.x - at.x, point.y - at.y, point.z - at.z, compass.heading, point.icon, point.label, fo76,
+                                                 [](std::string_view key) { return fusionui::icons::HasArt(key); }, distanceUnits)) {
+                heights.push_back(0);
+                compass.markers.push_back(std::move(*row));
+            }
+        }
+    if (advanced) hudrules::ApplyHeightArrows(compass.markers, heights, compassHeightArrows);
+    // Every style draws markers in list order: locations first, so enemy, ally, neutral and quest markers sit over them.
+    std::ranges::stable_partition(compass.markers, [](const auto& marker) { return marker.isLocation; });
+    compass.chevrons = compassChevrons;
+    compass.locationIcons = locationIcons;
+    return compass;
+}
+
+bool CrimeToActivate();
+RE::NiPointer<RE::TESObjectREFR> ActivatePick();
+
+// UI thread.
+bool crosshairBusy{};
+
+// UI thread.
+std::pair<hudrules::Counter, hudrules::Counter> AmmoCounters(const hudcapture::Capture& capture)
+{
+    std::pair<hudrules::Counter, hudrules::Counter> guns;
+    if (ammoDrawn) guns.first = hudrules::Ammo(capture.ammoClip, capture.ammoReserve);
+    std::scoped_lock lock(weaponIconMutex);
+    if (leftGun) hudrules::AddLeftGun(guns.first, guns.second, *leftGun);
+    return guns;
+}
+
+// JohnnyGuitar's SetDisablePlayerControlsHUDVisibilityFlags while DisablePlayerControls holds movement; -1 otherwise.
+std::int32_t DisabledControlsHudFlags()
+{
+    auto* input = RE::BSInputEnableManager::GetSingleton();
+    if (!input) return -1;
+    {
+        const RE::BSAutoLock lock{input->cacheLock};
+        const auto movement = std::to_underlying(RE::UserEvents::USER_EVENT_FLAG::kMovement);
+        if ((input->cachedInputUserEventsFlags.underlying() | input->forceEnableInputUserEventsFlags.underlying()) & movement) return -1;
+    }
+    return fnvui::data::DisabledControlsHudFlags();
+}
+
+void ApplyContextual(fusionui::screens::hud::Frame& frame, const hudcapture::Capture& capture, float delta)
+{
+    static contextual::Visibility visibility;
+    static contextual::Sample before;
+    contextual::Settings settings;
+    {
+        std::scoped_lock lock(contextualMutex);
+        settings = contextualSettings;
+    }
+    contextual::Sample now;
+    now.hp = frame.health.hp;
+    now.rads = frame.health.rads;
+    now.ap = frame.right.ap;
+    now.hpFull = hpFull;
+    now.apFull = apFull;
+    now.weaponDrawn = weaponOut;
+    now.weapon = equippedWeaponId;
+    std::tie(now.ammo, now.leftAmmo) = AmmoCounters(capture);
+    now.condition = durability;
+    now.leftCondition = leftDurability;
+    now.grenades = explosiveCount;
+    now.hunger = hunger;
+    now.thirst = thirst;
+    now.feral = feral;
+    if (frame.magicka) {
+        now.magicka = frame.magicka->fill;
+        now.magickaFull = contextual::MeterFull(frame.magicka->fill * 100, 100);
+    }
+    now.effects = contextual::kSeed;
+    for (const auto& effect : frame.right.effects)
+        now.effects = contextual::Mix(now.effects, std::format("{}{}{}", effect.icon, effect.negative ? '-' : '+', effect.count));
+    now.quests = contextual::kSeed;
+    for (const auto& quest : frame.quests) {
+        now.quests = contextual::Mix(now.quests, quest.title);
+        for (const auto& objective : quest.objectives)
+            now.quests = contextual::Mix(contextual::Mix(now.quests, objective.text), objective.state == fusionui::screens::hud::ObjectiveState::Open ? "" : "done");
+    }
+    now.hints = buttonbar::HintSignature();
+    now.experience = frame.xp.has_value();
+    now.crosshairBusy = crosshairBusy;
+    now.reloading = playerReloading;
+    now.attacking = playerAttacking;
+    now.sprinting = playerSprinting;
+    now.inCombat = playerInCombat;
+    const auto& alpha = visibility.Advance(settings, contextual::Compare(before, now), delta);
+    before = now;
+    frame.fades = hudrules::ElementFades(frame.fades, style::Fo4(), settings.enabled, alpha);
+    if (frame.magicka && settings.enabled) frame.magicka->alpha = 1;
+    crosshairAlpha = alpha[contextual::Index(contextual::Element::Crosshair)];
+    if (const auto flags = DisabledControlsHudFlags(); flags >= 0) {
+        frame.fades = fnvui::core::DisabledControlsFades(frame.fades, flags);
+        if (!fnvui::core::Keeps(flags, fnvui::core::kReticle)) crosshairAlpha = 0;
+    }
+    // Menus, the Pip-Boy and workshop mode keep their hints. The Pip-Boy (arm and Quick-Boy) does not raise menuMode.
+    const auto* ui = RE::UI::GetSingleton();
+    const bool menus = !ui || ui->menuMode > 0 || menurefs::IsOpen("PipboyMenu") || menurefs::IsOpen("WorkshopMenu");
+    hintBarAlpha = menus ? 1.0F : alpha[contextual::Index(contextual::Element::HintBar)];
+}
+
+fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, const Value& root, float holdProgress, float delta,
+                                   std::optional<fusionui::screens::hud::Experience> xp, std::optional<overlay::WorldPoint>& enemyWorld)
+{
+    namespace hud = fusionui::screens::hud;
+    const auto fraction = [](float value) { return std::isfinite(value) ? std::clamp(value, 0.0F, 1.0F) : 0.0F; };
+    hud::Frame frame;
+    frame.alpha = static_cast<float>(Number(root, "alpha", 1));
+    const bool armored = RE::PowerArmor::PlayerInPowerArmor();
+    frame.powerArmor = armored && !powerArmorNormalHud;
+    if (armored && powerArmorNormalHud && coreCharge >= 0) frame.fusionCore = hud::FusionCore{coreCharge, coreCount};
+    const float hp = hpPercent;
+    frame.health.hp = fraction(hp);
+    frame.health.rads = fraction(radsPercent);
+    frame.health.value = hudrules::PercentText(hp);
+    frame.health.radiation = capture.radsShown;
+    frame.health.radsGained = capture.radsShown ? hudrules::Digits(capture.radsText) : 0;
+    frame.health.glow = fraction(glow);
+    frame.health.flashOpacity = capture.hpFlashOpacity;
+    {
+        std::scoped_lock lock(dotMutex);
+        frame.health.dots = playerDots;
+    }
+    const auto& fades = capture.fades;
+    auto& right = frame.right;
+    right.ap = fraction(apPercent);
+    // FO4's own AP rule from the AP value; the stock widget's alpha did not follow a sprint drain.
+    static hudrules::MeterFade apFade;
+    float apShown = fades.ap;
+    if (apPercent >= 0) {
+        auto* settings = RE::GameSettingCollection::GetSingleton();
+        const auto* display = settings ? settings->GetSetting("iHUDElementDisplayTime") : nullptr;
+        const auto* rate = settings ? settings->GetSetting("fDefaultFadePerSecond") : nullptr;
+        apShown = std::max(apShown, apFade.Advance(right.ap, delta, display ? static_cast<float>(display->GetInt()) / 1000 : 3.0F,
+                                                   rate ? rate->GetFloat() / 100 : 2.0F));
+    }
+    frame.fades = {fades.hp, fades.rads, apShown, fades.ammo, fades.explosives, fades.effects, fades.enemy, fades.stealth, fades.crit};
+    // Power armor's HUD mode keeps FO4's HP and weapon widgets hidden, so their fades read 0: shown in full instead.
+    if (armored && powerArmorNormalHud) frame.fades.hp = frame.fades.ammo = frame.fades.explosives = 1;
+    // VATS's queued shots; only while it is open, in case the stock meter keeps its last blocks after.
+    if (menurefs::IsOpen("VATSMenu")) right.apCosts = capture.apCosts;
+    right.flashOpacity = capture.apFlashOpacity;
+    right.hunger = hunger;
+    right.thirst = thirst;
+    right.feral = feral >= 0 ? fraction(feral) : -1.0F;
+    {
+        std::vector<hudrules::KeywordEffect> keyworded;
+        std::scoped_lock lock(effectMutex);
+        for (const auto& effect : effectIcons) keyworded.push_back({effect.icon, effect.negative, effect.remaining});
+        right.effects = hudrules::Effects(effectStacks, keyworded, replacedEffectCategories, capture.effectFrames);
+    }
+    right.condition = durability;
+    right.leftCondition = leftDurability;
+    right.weaponIcon = "hud.condition";
+    {
+        std::scoped_lock lock(weaponIconMutex);
+        right.weaponRuns = weaponRuns;
+        right.weaponRunsGrid = weaponRunsGrid;
+        right.conditionArt = conditionArt;
+        right.leftConditionArt = leftConditionArt;
+        right.explosiveRuns = explosiveRuns;
+    }
+    std::tie(right.ammo, right.leftAmmo) = AmmoCounters(capture);
+    if (const int count = explosiveCount; count > 0) {
+        right.explosives = std::min(99, count);
+        right.explosiveIcon = explosiveMine ? "hud.explosive.mine" : "hud.explosive.grenade";
+    }
+    right.overheat = capture.heat >= 0 ? fraction(capture.heat) : -1.0F;
+    hudrules::HideForImmersion(right, {hideAmmo, hideGrenades, hideNeeds});
+    const auto extra = pull::TrackerRows();
+    for (const auto& [row, first] : extra) if (first) frame.quests.push_back(row);
+    {
+        std::scoped_lock lock(questMutex);
+        for (const auto& row : hudrules::Quests(std::nullopt, questRows, questDetails)) frame.quests.push_back(row);
+    }
+    for (const auto& [row, first] : extra) if (!first) frame.quests.push_back(row);
+    const auto stealthLevel = hudrules::StealthLevelOf(capture.stealthText, stealthTexts);
+    const bool floatingBars = !nameplates::Plates().empty();
+    {
+        std::scoped_lock lock(combatMutex);
+        if (capture.enemyShown && !floatingBars) {
+            const int stars = hudrules::EnemyStars(combatMeters.enemyRank, capture.enemyLegendary);
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            int encounter = hudrules::EncounterLevel(combatMeters.enemyLevel, player ? player->GetLevel() : 1, combatMeters.enemyBoss,
+                                                     capture.enemySkull);
+            hud::Enemy enemy{.name = capture.enemyName, .level = combatMeters.enemyLevel, .stars = stars, .legendary = stars > 0,
+                             .health = fraction(capture.enemyPercent), .stealth = capture.stealthText, .stealthLevel = stealthLevel,
+                             .stealthSpread = capture.stealthSpread,
+                             .hostile = combatMeters.enemyHostile};
+            enemyWorld = combatMeters.enemyWorld;
+            static hudrules::HealthTrail enemyTrail;
+            static std::uint32_t trailEnemy{};
+            if (std::exchange(trailEnemy, combatMeters.enemyId) != combatMeters.enemyId) enemyTrail = {};
+            const double seconds = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+            enemyTrail.Sample(enemy.health, seconds);
+            enemy.trail = enemyTrail.At(seconds);
+            if (const auto target = nameplates::CurrentTarget(); target && target->id == combatMeters.enemyId) {
+                encounter = std::max(encounter, target->encounter);
+                enemy.hostile = target->standing == nameplates::Standing::Enemy;
+                enemy.color = target->color;
+                if (target->expanded) {
+                    enemy.healthText = target->healthText;
+                    enemy.resistances = target->resistances;
+                }
+            }
+            {
+                std::scoped_lock lock(dotMutex);
+                if (targetDotsId == combatMeters.enemyId) enemy.dots = targetDots;
+            }
+            enemy.skull = encounter > 0;
+            enemy.boss = hudrules::ShowBossMark(combatMeters.enemyBoss, enemy.hostile);
+            if (enemy.skull) enemy.skullIcon = std::string(hud::EncounterIcon(hud::EncounterType::Skull, encounter));
+            frame.enemy = std::move(enemy);
+        } else if (!capture.stealthText.empty()) {
+            frame.stealth = hud::Stealth{capture.stealthText, stealthLevel, capture.stealthSpread};
+        }
+        frame.compass = BuildCompass(capture, frame.enemy ? &*frame.enemy : nullptr);
+        for (const auto& row : combatMeters.encounters)
+            frame.encounters.push_back(hud::Encounter{.name = row.name, .health = fraction(row.health)});
+    }
+    if (capture.critShown)
+        frame.crit = hud::Crit{.fill = fraction(capture.critFill), .banks = hudrules::CritBanks(capture.critStars),
+                               .maxBanks = static_cast<int>(capture.critStars.size()), .flashOpacity = capture.critFlashOpacity};
+    frame.xp = std::move(xp);
+    frame.magicka = magicka::FrameBar(delta);
+    frame.insideArea = insideArea;
+    // The compass clip's roll on / out runs from the change; past both (2 s covers rollOn's 49 frames) it is settled.
+    static bool wasInside{};
+    static float areaAge{-1.0F};
+    if (frame.insideArea != wasInside) {
+        wasInside = frame.insideArea;
+        areaAge = 0.0F;
+    } else if (areaAge >= 0.0F) {
+        areaAge = areaAge + delta > 2.0F ? -1.0F : areaAge + delta;
+    }
+    frame.areaAge = areaAge;
+    if ((holdProgress >= 0 || capture.fades.rollover > 0) && capture.rolloverName.find_first_not_of(' ') != std::string::npos)
+        frame.hold = hud::Hold{.title = capture.rolloverName, .action = capture.holdAction, .key = capture.holdKey, .progress = holdProgress,
+                               .secondKey = capture.secondKey, .secondAction = capture.secondAction, .crime = CrimeToActivate(),
+                               .pad = capture.holdPad, .secondPad = capture.secondPad};
+    if (frame.hold) frame.hold->extra = pull::RolloverHints(ActivatePick().get());
+    ApplyContextual(frame, capture, delta);
+    return frame;
+}
+
+RE::NiPointer<RE::TESObjectREFR> ActivatePick()
+{
+    static REL::Relocation<void**> caster{ids::ViewCaster::Singleton};
+    static REL::Relocation<RE::ObjectRefHandle* (*)(void*, RE::ObjectRefHandle*)> pick{ids::ViewCaster::QActivatePickRef};
+    if (!*caster) return {};
+    RE::ObjectRefHandle handle;
+    return pick(*caster, &handle)->get();
+}
+
+// FO4 reds the stock rollover when activating the crosshair's reference is a crime (the "Steal" verb's own test).
+bool CrimeToActivate()
+{
+    const auto reference = ActivatePick();
+    return reference && reference->IsCrimeToActivate();
+}
+
+void StockMessages(const hudcapture::Notices& stock, bool frameShown, overlay::Extras& extras, Leases& leases)
+{
+    namespace hud = fusionui::screens::hud;
+    if (!stock.messagesFound) return;
+    hud::Messages list;
+    if (auto prompt = buttonbar::SavePrompt(); !prompt.empty()) list.messages.push_back({std::move(prompt), false, 1.0F});
+    for (const auto& row : stock.messages) list.messages.push_back({row.text, row.radio, row.alpha});
+    leases.messages = true;
+    if (stock.objectivesFound && notices::NativeObjectives(true, objectivePopups, frameShown)) {
+        for (const auto& row : stock.objectives) list.objectives.push_back({row.text, row.completed, row.alpha});
+        leases.objectives = true;
+    }
+    if (!list.messages.empty() || !list.objectives.empty()) extras.messages = std::move(list);
+}
+
+// FO4's tutorial / help line (HUDTutorialText). While the native HUD draws it, the line is taken before the movie gets
+// it, so FO4's bracketed box never opens: leasing the stock clip's children still let it show.
+namespace tutorial {
+// HUDTutorialText, the same on OG 1.10.163 and AE 1.11.x: its line, whether it has one, whether that changed, and the
+// spin lock UpdateDisplayObject reads them under.
+constexpr std::size_t kText = 0x100, kHas = 0x108, kChanged = 0x110, kLock = 0x118;
+constexpr float kFade = 0.25F;
+REL::Relocation<void (*)(void*)> originalUpdate;
+std::atomic_bool found{}, owned{};  // found: BuildExtras read the stock clip; owned: the native popup draws the line
+std::mutex mutex;
+std::string text, last;
+int head{};
+Clock::time_point since{};
+bool taken{};
+
+void Update(void* self)
+{
+    auto* base = static_cast<std::byte*>(self);
+    auto& has = *reinterpret_cast<bool*>(base + kHas);
+    auto& changed = *reinterpret_cast<bool*>(base + kChanged);
+    bool closeStock = false;
+    {
+        RE::BSAutoLock lock(*reinterpret_cast<RE::BSSpinLock*>(base + kLock));
+        const std::lock_guard guard(mutex);
+        if (static bool live = false; !std::exchange(live, true)) spdlog::info("status HUD: tutorial hook live");
+        if (changed)
+            spdlog::info("status HUD: tutorial event: has={} owned={} text='{}'", *reinterpret_cast<bool*>(base + kHas), owned.load(),
+                         *reinterpret_cast<bool*>(base + kHas) ? reinterpret_cast<RE::BSFixedString*>(base + kText)->c_str() : "");
+        if (owned) {
+            // Taking over also adopts the line already current: one set while the native HUD was not drawing (a level-up's,
+            // under its menus, or a frame the overlay skipped) went to the stock widget.
+            if (std::exchange(changed, false) || !taken) {
+                std::string now = *reinterpret_cast<bool*>(base + kHas) ? std::string(reinterpret_cast<RE::BSFixedString*>(base + kText)->c_str()) : std::string{};
+                // TutorialText.SetText picks one of its three Vault Boy heads at random.
+                if (!now.empty()) last = now, head = std::rand() % 3;
+                if (now != text) {
+                    if (!now.empty()) spdlog::info("status HUD: tutorial line drawn natively: {}", now);
+                    text = std::move(now), since = Clock::now();
+                }
+                // FO4's box for that line is already open, and the lease did not hide it in the fo76 style: one call
+                // with no line has the original close it (DisableWidgetDisplay); the line is restored after, for a
+                // hand-back.
+                if (!taken && has) closeStock = true, has = false, changed = true;
+                taken = true;
+            }
+        } else if (std::exchange(taken, false)) {
+            changed = true;
+            text.clear();
+        }
+    }
+    originalUpdate(self);
+    if (closeStock) {
+        RE::BSAutoLock lock(*reinterpret_cast<RE::BSSpinLock*>(base + kLock));
+        if (!changed) has = true;  // unless a new line arrived meanwhile
+    }
+}
+
+std::optional<fusionui::screens::hud::Tutorial> Current()
+{
+    const std::lock_guard guard(mutex);
+    const float t = std::chrono::duration<float>(Clock::now() - since).count();
+    if (!text.empty()) return fusionui::screens::hud::Tutorial{text, head, std::min(1.0F, t / kFade)};
+    if (!last.empty() && t < kFade) return fusionui::screens::hud::Tutorial{last, head, 1.0F - t / kFade};
+    return std::nullopt;
+}
+
+// The level-up's "Hold [Tab] to open Perk chart." (sLevelUpPromptText) is no tutorial line: it is a request to FO4's
+// PromptMenu, its own movie, so the hook above never sees it. While the native HUD draws the tutorial popup, the popup
+// shows the panel's line and the panel fades out; the menu stays open, so the held key still opens the chart.
+std::string prompt;  // the panel's line, read each HUD frame
+
+void SyncPromptMenu(bool hide)
+{
+    prompt.clear();
+    const auto menu = menurefs::Get("PromptMenu");
+    Value panel, holder, field;
+    if (!menu || !menu->OnStack() || !menu->menuObj.IsObject() || !menu->menuObj.GetMember("PromptMenuPanel_mc", &panel) ||
+        !panel.IsDisplayObject())
+        return;
+    if (const double alpha = hide ? 0.0 : 1.0; Number(panel, "alpha", 1.0) != alpha) panel.SetMember("alpha", Value{alpha});
+    if (panel.GetMember("MessageHolder_mc", &holder) && Boolean(holder, "visible") && holder.GetMember("textField", &field) &&
+        field.IsDisplayObject())
+        if (Value line; field.GetMember("text", &line) && line.IsString()) prompt = line.GetString();
+}
+}
+
+overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameShown, bool riding, pull::Overlays& overlays, Leases& leases)
+{
+    namespace hud = fusionui::screens::hud;
+    overlay::Extras extras;
+    extras.alpha = static_cast<float>(Number(root, "alpha", 1));
+    extras.nameplates = true;
+    extras.team = true;
+    extras.revive = std::exchange(overlays.revive, std::nullopt);
+    extras.prompts = std::exchange(overlays.prompts, std::nullopt);
+    const auto stock = hudcapture::ReadExtras(root);
+    static float explosiveAge{}, pulseAge{};
+    explosiveAge = stock.explosives && !stock.explosives->empty() ? explosiveAge + delta : 0.0F;
+    pulseAge = std::fmod(pulseAge + delta, 60.0F);
+    auto [overrides, weaponKind] = [] {
+        std::scoped_lock lock(crosshairMutex);
+        return std::pair{crosshairOverrides, weaponReticle};
+    }();
+    crosshairBusy = false;
+    // Riding with no gun in hand (a car, which draws its own reticle) FO4's crosshair stays hidden and none is drawn; a
+    // vertibird's door gun keeps one.
+    leases.crosshair = crosshairEnabled && stock.crosshairState && riding && !weaponOut;
+    if (crosshairEnabled && stock.crosshairState && !leases.crosshair)
+        if (const auto reticle = hudrules::ReticleFor(*stock.crosshairState)) {
+            const auto shown = hudrules::ShownReticle(*reticle, weaponOut, alwaysDot, style::Fo4(), hideHolsteredDot,
+                                                     hideCrosshair, hideDot);
+            extras.crosshair = hud::Crosshair{shown, hudrules::CrosshairSpread(stock.crosshairRadius, stock.crosshairScale),
+                                              crosshairHostile};
+            extras.crosshair->overrides = std::move(overrides);
+            extras.crosshair->weapon = std::move(weaponKind);
+            extras.crosshair->hitStyle = hitMarkerStyle;
+            const auto ages = hits::Ages(killMarkers);
+            extras.crosshair->strikeAge = ages.hit;
+            extras.crosshair->killAge = ages.kill;
+            extras.crosshair->critAge = ages.crit;
+            extras.crosshair->heavy = ages.heavy;
+            extras.crosshair->critical = ages.critical;
+            leases.crosshair = true;
+            crosshairBusy = *reticle == hud::Reticle::Activate || *reticle == hud::Reticle::Command;
+            extras.crosshairAlpha = frameShown ? crosshairAlpha.load() : 1.0F;
+        }
+    if (stock.explosives) {
+        for (const auto& row : *stock.explosives)
+            extras.explosives.push_back(hudrules::ExplosiveWarning(row.rotation, row.mine, row.car, 1.0F, explosiveAge));
+        leases.explosives = true;
+    }
+    if (stock.floating) {
+        for (const auto& row : *stock.floating)
+            if (const auto look = hudrules::FloatingMarker(row.name); look && worldMarkersShown[hudrules::WorldMarkerGroup(look->type)]) {
+                const bool quest = look->kind == hud::MarkerKind::Quest || look->kind == hud::MarkerKind::QuestMain;
+                const auto questLook = hudrules::FloatingQuest(look->kind, row.actor, row.distance);
+                extras.markers.push_back({{row.x, row.y, row.z},
+                                          {{}, quest ? questLook.kind : look->kind, look->icon,
+                                           quest && questLook.showLabel ? row.text : std::string{}, row.alpha, quest ? pulseAge : -1.0F,
+                                           look->type, hudrules::DistanceLabel(row.distance, false, distanceUnits), row.hostile}});
+            }
+        leases.floating = true;
+    }
+    if (stock.quickLoot && hudrules::QuickLootHidden(quickLootHidden, quickloot::Mode())) {
+        const auto* open = stock.quickLoot->hints.empty() ? nullptr : &stock.quickLoot->hints.front();
+        extras.itemHover = hudrules::QuickLootPrompt(stock.quickLoot->title, open ? std::string_view{open->key} : std::string_view{},
+                                                     open ? open->pad : hud::kNoPad);
+        leases.quickLoot = true;
+    } else if (quickLootEnabled && stock.quickLoot) {
+        hud::QuickLoot loot{.title = stock.quickLoot->title, .selected = -1,
+                            .weight = hudrules::LootWeightText(stock.quickLoot->bracketed, carryWeight, maxCarryWeight)};
+        loot.framed = stock.quickLoot->bracketed;
+        for (const auto& row : stock.quickLoot->rows) {
+            if (row.selected) loot.selected = static_cast<int>(loot.rows.size());
+            const auto label = pull::LabelOf(row.text);
+            const auto mark = itemmark::Merge(label.stars, label.unique, 0, false, row.legendary);
+            // FO4's "more below" entry: the list's own "..." row, drawn bare (its count is 0).
+            const bool more = label.text == "...";
+            loot.rows.push_back({.text = label.text, .count = more ? 1 : row.count, .components = row.components, .favorite = row.favorite,
+                                 .setBonus = row.setItem, .better = row.better, .quest = row.quest, .tagged = row.tagged,
+                                 .stars = mark.stars, .condition = row.condition,
+                                 .weight = static_cast<float>(row.weight),
+                                 .value = row.value >= 0 ? static_cast<int>(std::lround(row.value)) : -1,
+                                 .tint = itemtint::OfGlyph(row.glyph), .unique = mark.unique});
+            if (const auto icon = pull::IconFor(row.iconKey); icon && !icon->pending) loot.rows.back().runs = icon->runs;
+            if (row.glyph >= 0) loot.rows.back().icon = hovercard::GlyphIcon(row.glyph);
+            loot.rows.back().locked = row.locked;
+        }
+        loot.search = quickloot::SearchText();
+        loot.searching = quickloot::Searching();
+        for (const auto& hint : stock.quickLoot->hints) loot.hints.push_back({hint.key, hint.label, hint.pad});
+        loot.statsCard = quickLootStats;
+        loot.crime = CrimeToActivate();
+        extras.quickLoot = std::move(loot);
+        leases.quickLoot = true;
+    } else if (auto hover = itemHoverDetails && stock.hoverShown && !holding ? hoveritem::Read() : std::nullopt) {
+        const auto label = pull::LabelOf(stock.hoverName);
+        auto& item = *hover;
+        item.name = itemsorter::Of(nullptr, label.text).name;
+        const auto mark = itemmark::Merge(label.stars, label.unique, item.stars, item.unique);
+        item.stars = mark.stars;
+        item.unique = mark.unique;
+        item.tagged = stock.hoverTagged;
+        item.crime = CrimeToActivate();
+        item.statsCard = itemHoverStats;
+        if (stock.hoverHint) {
+            item.key = stock.hoverHint->key;
+            item.action = stock.hoverHint->label;
+            item.pad = stock.hoverHint->pad;
+        }
+        if (stock.hoverSecondHint) {
+            item.secondKey = stock.hoverSecondHint->key;
+            item.secondAction = stock.hoverSecondHint->label;
+            item.secondPad = stock.hoverSecondHint->pad;
+        }
+        item.extra = pull::RolloverHints(ActivatePick().get());
+        extras.itemHover = std::move(item);
+        leases.rollover = true;
+    }
+    const auto stockNotices = hudcapture::ReadNotices(root);
+    if (notificationsEnabled) StockMessages(stockNotices, frameShown, extras, leases);
+    stockQuestNotices = notificationsEnabled && stockNotices.questFound;
+    if (notificationsEnabled && stockNotices.questFound) {
+        const auto family = style::Family();
+        auto current = questNotice.Current(noticePrefixes);
+        if (current) providerWording.Dress(*current);
+        questNotice.Advance(stockNotices.questType, stockNotices.questTitle, stockNotices.questShown, delta,
+                            current ? hud::RewardLife(*current, family) : 0.0F);
+        // A provider's quest notice (Tales) only lends its wording to FO4's, which keeps the engine's timeline (the one
+        // its quest Vault Boy plays on); a provider's location notice replaces FO4's.
+        if (overlays.reward && overlays.rewardNotice) {
+            if (notices::QuestKind(overlays.reward->kind)) {
+                providerWording.Remember(*overlays.reward);
+                overlays.reward.reset();
+            } else {
+                questNotice.Drop();
+            }
+        }
+        leases.rewardNotice = true;
+    }
+    if (locationEnabled && stockNotices.locationFound) {
+        if (stockNotices.locationAlpha > 0 && !stockNotices.location.empty())
+            extras.location = hud::LocationName{stockNotices.location, stockNotices.locationAlpha};
+        leases.location = true;
+    }
+    const auto widgets = hudcapture::ReadWidgets(root);
+    // In power armor these are part of the game's own right-side readout.
+    const bool armored = RE::PowerArmor::PlayerInPowerArmor();
+    if (widgets.fatigueFound && !armored) {
+        if (widgets.fatigue > 0) extras.fatigue = hud::FatigueWarning{widgets.fatigue};
+        leases.fatigue = true;
+    }
+    if (widgets.flashlightFound && !armored) {
+        if (widgets.flashlight > 0) extras.flashlight = hud::Flashlight{widgets.flashlight};
+        leases.flashlight = true;
+    }
+    if (stockWidgets && widgets.powerArmorFound) {
+        if (widgets.powerArmor > 0 && !widgets.powerArmorText.empty())
+            extras.powerArmorWarning = hud::PowerArmorWarning{widgets.powerArmorText, widgets.powerArmor};
+        leases.powerArmorWarning = true;
+    }
+    if (notificationsEnabled && widgets.tutorialFound) {
+        extras.tutorial = tutorial::Current();
+        if (!extras.tutorial && !tutorial::prompt.empty()) extras.tutorial = fusionui::screens::hud::Tutorial{tutorial::prompt, 0, 1.0F};
+        leases.tutorial = true;
+        tutorial::found = true;
+    }
+    if (subtitlesEnabled && stockNotices.subtitlesFound) {
+        extras.subtitle = notices::NativeSubtitle(stockNotices.subtitleSpeaker, stockNotices.subtitleText, stockNotices.subtitleAlpha,
+                                                  generalSubtitles, dialogueSubtitles);
+        leases.subtitles = true;
+    }
+    // Laid out even between movies, so a new one never starts a frame in FO4's place.
+    extras.vaultBoy = notificationsEnabled;
+    extras.vaultBoyPlaying = notificationsEnabled && VaultBoyPlaying(root);
+    const bool stockReward = !overlays.reward;
+    if (overlays.reward) {
+        extras.reward = std::move(overlays.reward);
+        leases.rewardNotice = leases.rewardNotice || overlays.rewardNotice;
+    } else if (notificationsEnabled) {
+        // shortcut: FO4's quest notice waits out a provider's item banner unseen; fine while Tales queues its own.
+        extras.reward = questNotice.Current(noticePrefixes);
+        if (extras.reward) providerWording.Dress(*extras.reward);
+    }
+    const bool hadReward = extras.reward.has_value();
+    const float life = hadReward ? hud::RewardLife(*extras.reward, style::Family()) : 0.0F;
+    if (hadReward && stockReward && style::Fo4() && stockNotices.questFound) {
+        if (stockNotices.questAlpha > 0) {
+            extras.reward->age = std::min(extras.reward->age, life / 2);
+            extras.reward->movieAlpha = stockNotices.questAlpha;
+        } else {
+            extras.reward.reset();
+        }
+    }
+    extras.reward = moviePairing.Apply(std::move(extras.reward), notificationsEnabled ? QuestMovieAlpha(root) : 0.0F, life);
+    if (hadReward && stockReward && !extras.reward) questNotice.Drop();
+    extras.currency = std::move(overlays.currency);
+    extras.challenge = std::move(overlays.challenge);
+    extras.challengeDone = std::move(overlays.challengeDone);
+    extras.reputation = std::move(overlays.reputation);
+    extras.radio = std::move(overlays.radio);
+    extras.casino = std::move(overlays.casino);
+    extras.fanfare = std::move(overlays.fanfare);
+    if (overlays.vats) {
+        extras.vats = std::move(overlays.vats->first);
+        for (const auto& point : overlays.vats->second) extras.vatsPoints.push_back({point.x, point.y, point.z});
+    }
+    return extras;
+}
+
+void Paint(RE::IMenu& menu, float delta = 0)
+{
+    tutorial::found = false;
+    Value root, state;
+    std::optional<fusionui::screens::hud::Frame> frame;
+    std::optional<overlay::WorldPoint> enemyWorld;
+    std::optional<overlay::Extras> extras;
+    Leases leases;
+    bool levelUpMovie = false;
+    const auto* ui = RE::UI::GetSingleton();
+    const auto* main = RE::Main::GetSingleton();
+    if (ui && ui->menuMode > 0) damage::Clear();
+    if (menu.uiMovie && State(*menu.uiMovie, root, state)) {
+        Restore(state);
+        auto& hudMenu = static_cast<RE::HUDMenu&>(menu);
+        const bool enabled = loaded && menu.IsMenuDisplayEnabled();
+        const bool shown = enabled && StockHUDShown(hudMenu, root);
+        // A scope hides FO4's compass but keeps widgets such as its ammo count; the frame replaces those, the scope art stays.
+        const bool scoped = enabled && !shown && InHUDMode(hudMenu, "ScopeMenu");
+        const bool riding = Riding(hudMenu);
+        const bool gameplay = shown && main && ui && main->gameActive && !main->freezeTime && ui->menuMode == 0;
+        const std::string family{fusionui::modern::appearance::FamilyName(style::Family())};
+        const FUSIONHUD_Tick tick{sizeof(FUSIONHUD_Tick), delta, gameplay, shown, experienceTimer.Done(), family.c_str()};
+        auto overlays = pull::Advance(tick);
+        if (!overlays.reward) overlays.reward = pickups::Advance(delta, gameplay);
+        overlays.reward = rewards::Advance(std::move(overlays.reward), gameplay);
+        if (auto popup = currency::AdvanceHUD(delta, gameplay)) overlays.currency = std::move(popup);
+        if (enabled) {
+            // Workshop mode hides the compass, but each object built gains XP while it plays.
+            auto xp = shown || menurefs::IsOpen("WorkshopMenu") ? ExperienceNow(overlays.xp, delta) : std::nullopt;
+            levelUpMovie = xp && xp->movie;
+            // Power armor's own overlays (the helmet's gauges and visor) stay the game's in every style; the frame replaces
+            // FO4's HUD widgets round them.
+            const bool powerArmor = RE::PowerArmor::PlayerInPowerArmor();
+            if ((shown || scoped) && healthEnabled) {
+                Value armorCompass;
+                const bool armor = powerArmor && PowerArmorCompass(armorCompass);
+                if (const auto capture = hudcapture::Read(root, armor ? &armorCompass : nullptr, true)) {
+                    frame = BuildFrame(*capture, root, overlays.holdProgress, delta, std::exchange(xp, std::nullopt), enemyWorld);
+                    if (scoped) {
+                        const auto& stock = capture->fades;
+                        frame->fades = hudrules::ScopeFades(frame->fades, {.hp = stock.hp, .rads = stock.rads, .ap = stock.ap, .ammo = stock.ammo,
+                                                                           .explosives = stock.explosives, .effects = stock.effects,
+                                                                           .enemy = stock.enemy, .stealth = stock.stealth, .crit = stock.crit});
+                    }
+                }
+            }
+            if (frame && riding) frame->fades = hudrules::RidingFades(frame->fades);
+            if (frame && InHUDMode(hudMenu, "VATS")) frame->fades.compass = 0;  // as FO4's, which VATS mode hides
+            std::optional<fusionui::screens::hud::Compass> compassLabels;
+            if (shown && !frame && (AdvancedCompass() || CompassLocationNames()) && !powerArmor && !riding)
+                if (const auto capture = hudcapture::Read(root, nullptr, false)) {
+                    std::optional<fusionui::screens::hud::Enemy> target;
+                    if (capture->enemyShown) {
+                        std::scoped_lock lock(combatMutex);
+                        const int stars = hudrules::EnemyStars(combatMeters.enemyRank, capture->enemyLegendary);
+                        target = fusionui::screens::hud::Enemy{.name = capture->enemyName, .level = combatMeters.enemyLevel, .stars = stars};
+                    }
+                    compassLabels = BuildCompass(*capture, target ? &*target : nullptr);
+                }
+            const bool holding = frame && frame->hold && frame->hold->progress >= 0;
+            if (shown) extras = BuildExtras(root, delta, holding, frame.has_value(), riding, overlays, leases);
+            // The Pip-Boy's and dialogue's HUD modes hide the compass (so `shown` is false) but FO4 keeps its notification
+            // group up over them: messages, the quest notice and its Vault Boy, tutorials, subtitles. Each part reads its
+            // stock fade, so it draws only while FO4's would; the providers' toasts stay out (no overlays).
+            else if ((notificationsEnabled || subtitlesEnabled) && NoticesOverMenu()) {
+                pull::Overlays none;
+                extras = BuildExtras(root, delta, false, false, false, none, leases);
+                extras->messagesOnly = true;
+            }
+            if (frame && frame->hold && !holding && extras && extras->itemHover) frame->hold.reset();
+            if (extras && xp) extras->xp = std::move(xp);
+            if (extras && compassLabels) extras->compassLabels = std::move(compassLabels);
+            if (!extras && InHUDMode(hudMenu, "ScopeMenu")) {
+                extras.emplace();
+                extras->damageOnly = true;
+            } else if (!extras && (overlays.revive || overlays.prompts)) {
+                extras.emplace();
+                extras->revive = std::move(overlays.revive);
+                extras->prompts = std::move(overlays.prompts);
+            }
+        }
+    }
+    if (extras && edgeHitFlash) extras->edgeFlash = hits::EdgeFlash();
+    if (const auto use = healPopup && extras ? heal::LastUse() : std::nullopt) {
+        const auto age = static_cast<float>(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - use->at);
+        if (const float fade = heal::PopupAlpha(age); fade > 0) {
+            auto name = use->name;
+            std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+            extras->dpad = fusionui::screens::hud::DpadPopup{
+                .label = std::vformat(fusionhud::i18n::Text("$FusionHUD_QuickKeyCount", "{} x {}"), std::make_format_args(name, use->left)), .alpha = fade};
+        }
+    }
+    const bool shown = frame.has_value(), hold = shown && frame->hold, extrasShown = extras.has_value();
+    if (!shown) hintBarAlpha = 1.0F;
+    overlay::Publish(std::move(frame), std::move(extras), enemyWorld);
+    const bool drawing = shown && overlay::Drawing(), extrasDrawing = extrasShown && overlay::ExtrasDrawing();
+    hudReady = drawing;
+    tutorial::owned = tutorial::found && extrasDrawing;
+    tutorial::SyncPromptMenu(tutorial::owned);
+    // FO4's pause menu leaves the HUD in PauseMode a frame after menu mode ends; dropping readiness there sent Tales'
+    // waiting featured items to FO4's Inspect instead of their banners.
+    const bool covered = (ui && ui->menuMode > 0) || InHUDMode(static_cast<RE::HUDMenu&>(menu), "PauseMode");
+    rewardsShown = rewards::RewardsShown(rewardsShown, extrasDrawing, covered);
+    pull::Drawing(drawing, extrasDrawing);
+    if (!extrasDrawing) leases = {};
+    messagesDrawn = leases.messages;
+    // A conversation hides the native frame with the compass, but FO4 leaves its HP meter and survival icons up. Every
+    // style but FO4's (which mirrors FO4's HUD) keeps them hidden.
+    const bool talking = loaded && healthEnabled && !style::Fo4() && menurefs::IsOpen("DialogueMenu");
+    leases.frame = drawing || talking;
+    leases.powerArmor = RE::PowerArmor::PlayerInPowerArmor();
+    leases.hold = hold;
+    leases.objectivePopup = !objectivePopups;
+    leases.enemyMeter = extrasDrawing && !nameplates::Plates().empty();
+    leases.experience = experienceEnabled && (drawing || extrasDrawing);
+    const auto vaultBoySlot = extrasDrawing && notificationsEnabled ? overlay::VaultBoySlot() : std::nullopt;
+    const auto levelUpSlot = levelUpMovie && (drawing || extrasDrawing) ? overlay::LevelUpMovieSlot() : std::nullopt;
+    if (menu.uiMovie && root.IsDisplayObject()) {
+        PlayLevelUpMovie(root, levelUpMovie);
+        PlaceVaultBoys(static_cast<RE::HUDMenu&>(menu), *menu.uiMovie, root, vaultBoySlot, levelUpSlot);
+        TintConditionBoy(static_cast<RE::HUDMenu&>(menu), root, stockWidgets ? overlay::StockInk() : 0);
+    }
+    leases.vaultBoys = vaultBoySlot && !vaultBoySlot->shown;
+    leases.levelUpMovie = levelUpSlot.has_value();
+    // FO4 plays its quest and perk Vault Boys in two places at once; here both move onto the one slot, so the perk
+    // movie (a perk or challenge icon) stays out while the quest banner's plays there.
+    leases.perkVaultBoy = vaultBoySlot && vaultBoySlot->shown && !levelUpSlot && root.IsDisplayObject() && QuestMovieAlpha(root) > 0;
+    // FO4's Advance captured the render tree before this lease, so recapture or the leased clips still draw this frame.
+    const bool hiding = (drawing || extrasDrawing || talking) && menu.uiMovie && Suppress(*menu.uiMovie, root, state, leases);
+    if (hiding) menu.uiMovie->Capture();
+    // A FusionUI modal hides this HUD (kHidesHud) but no game menu hides FO4's, which showed through (B21_Vehicles' salvage
+    // menu). The Console case matches kHidesHud's: FusionTools' console keeps the HUD up.
+    static bool modalHid = false;
+    const bool modal = loaded && !menurefs::IsOpen("Console") &&
+                       (menurefs::IsOpen("FUSIONUI_CursorMenu") || menurefs::IsOpen("FUSIONUI_PauseCursorMenu"));
+    if (root.IsDisplayObject() && (modal || modalHid)) {
+        root.SetMember("visible", Value{!modal});
+        modalHid = modal;
+        menu.uiMovie->Capture();
+    }
+    {
+        std::string modes;
+        for (const auto& mode : static_cast<RE::HUDMenu&>(menu).hudModes) modes += std::format(" {}", mode.modeString.c_str());
+        auto line = std::format("built frame={} extras={} drawn frame={} extras={} talking={} stock hidden={} frame lease={} modes:{}", shown,
+                                extrasShown, drawing, extrasDrawing, talking, hiding, leases.frame, modes);
+        static std::string last;
+        if (std::exchange(last, line) != line) spdlog::info("status HUD: {}", line);
+    }
+}
+
+void HUDPreDisplay(RE::IMenu* menu)
+{
+    originalPreDisplay(menu);
+    const auto* ui = RE::UI::GetSingleton();
+    if (loaded && overlay::ExtrasDrawing() && ui && !ui->menuMode && !ui->itemMenuMode.load_unchecked()) pull::PreDisplay();
+}
+
+// Reads only once the leases are back; never creates the state object.
+void StandDown(RE::IMenu& menu)
+{
+    for (auto* movie : {menu.uiMovie.get(), [] {
+             const auto armor = menurefs::Get("PowerArmorHUDMenu");
+             return armor ? armor->uiMovie.get() : nullptr;
+         }()}) {
+        Value root, state;
+        if (movie && movie->GetVariable(&root, "root") && root.IsDisplayObject() && root.GetMember(kState, &state) && state.IsObject())
+            Restore(state);
+    }
+    if (Value root; menu.uiMovie && menu.uiMovie->GetVariable(&root, "root") && root.IsDisplayObject()) {
+        PlayLevelUpMovie(root, false);
+        PlaceVaultBoys(static_cast<RE::HUDMenu&>(menu), *menu.uiMovie, root, std::nullopt);
+    }
+    tutorial::SyncPromptMenu(false);
+    hudReady = false;
+    rewardsShown = false;
+    stockQuestNotices = false;
+    messagesDrawn = false;
+    rewards::Advance(std::nullopt, false);
+    overlay::Publish({}, {});
+    pull::Drawing(false, false);
+}
+
+void HUDAdvance(RE::IMenu* menu, float seconds, std::uint64_t time)
+{
+    powerarmorhud::SetHidden(!settings::Standby() && powerArmorNormalHud && healthEnabled);
+    if (settings::Standby()) {
+        StandDown(*menu);
+        originalAdvance(menu, seconds, time);
+        return;
+    }
+    // The UI thread advances HUDMenu during save loads while the main thread rebuilds the player's perks: the health
+    // meter's HasPerk conditions then walked a freed perk array (FindPerkInRanksVisitor crashes).
+    if (menurefs::IsOpen("LoadingMenu")) return;
+    // HUDComponentBase fades a widget by reading its alpha back and adding to it, so the leased
+    // stock alphas go back before FO4's update; restored after it, the rads counter never faded in.
+    Value root, state;
+    if (menu->uiMovie && State(*menu->uiMovie, root, state)) Restore(state);
+    originalAdvance(menu, seconds, time);
+    if (loaded) QueueSample();
+    Paint(*menu, seconds);
+    LeasePowerArmorCompass(IsReady());
+}
+}
+
+bool AdvancedCompass() { return advancedCompass && healthEnabled; }
+bool CompassPowerArmor() { return advancedCompass && compassPowerArmor; }
+bool CompassQuestLabels() { return AdvancedCompass() && compassQuestLabels; }
+bool CompassEnemyLabels() { return AdvancedCompass() && (compassEnemyDistance || compassEnemyNames || compassEnemyLevels); }
+bool CompassLocationNames() { return hudrules::ShowLocationNames(advancedCompass, compassLocationNames, healthEnabled); }
+
+float HintBarAlpha() { return hintBarAlpha; }
+
+float ShadowOpacity() { return shadowOpacity; }
+bool RedDamageNumbers() { return redDamageNumbers; }
+
+CompassObjective CompassObjectiveFor(std::uint32_t handle)
+{
+    std::scoped_lock lock(questMutex);
+    const auto found = compassObjectives.find(handle);
+    return found == compassObjectives.end() ? CompassObjective{} : found->second;
+}
+
+std::string FloatingObjectiveText(std::uint32_t handle)
+{
+    std::scoped_lock lock(questMutex);
+    const auto found = floatingObjectiveTexts.find(handle);
+    return found == floatingObjectiveTexts.end() ? std::string{} : found->second;
+}
+
+void Install()
+{
+    if (originalAdvance) return;
+    REL::Relocation<std::uintptr_t> table{RE::VTABLE::HUDMenu[0]};
+    ArmAndWrite(table, 4, originalAdvance, &HUDAdvance);
+    ArmAndWrite(table, 5, originalPreDisplay, &HUDPreDisplay);
+    REL::Relocation<std::uintptr_t> tutorialTable{RE::VTABLE::HUDTutorialText[0]};
+    ArmAndWrite(tutorialTable, 4, tutorial::originalUpdate, &tutorial::Update);  // HUDComponentBase::UpdateDisplayObject
+    overlay::Register();
+    if (auto* settings = RE::GameSettingCollection::GetSingleton()) {
+        constexpr std::array<std::string_view, 4> names{"sSneakHidden", "sSneakDetected", "sSneakCaution", "sSneakDanger"};
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (const auto* setting = settings->GetSetting(names[i]); setting && setting->GetType() == RE::Setting::SETTING_TYPE::kString)
+                stealthTexts[i] = setting->GetString();
+        const auto text = [&](const char* name) {
+            const auto* setting = settings->GetSetting(name);
+            return setting && setting->GetType() == RE::Setting::SETTING_TYPE::kString ? std::string(setting->GetString()) : std::string{};
+        };
+        noticePrefixes = {text("sHUDStarted"), text("sHUDCompleted"), text("sHUDFailed"), text("sDiscoveredText")};
+    }
+    for (auto& row : iconKeywords) row.keyword = fusionframework::forms::LookupForm<RE::BGSKeyword>(row.id, "Fallout4.esm");
+    damage::Install();
+    hits::Install();
+    InstallCrosshairPresentation();
+    spdlog::info("status HUD: HUDMenu capture and native HUD installed");
+}
+
+void BeforeLoad()
+{
+    nameplates::Clear();
+    loaded = false;
+    damage::SetEnabled(false);
+    damage::Clear();
+    ++epoch;
+    {
+        std::scoped_lock lock(weaponIconMutex);
+        durability = leftDurability = -1;
+        weaponRuns.clear();
+        explosiveRuns.clear();
+        conditionArt.clear();
+        leftConditionArt.clear();
+        leftGun.reset();
+    }
+    ammoDrawn = false;
+    explosiveCount = -1;
+    { std::scoped_lock lock(effectMutex); effectIcons.clear(); effectStacks.clear(); replacedEffectCategories.clear(); }
+    feral = -1;
+    glow = 0;
+    hunger = thirst = -1;
+    hpPercent = radsPercent = apPercent = coreCharge = -1;
+    magicka::Clear();
+    insideArea = false;
+    {
+        std::scoped_lock lock(questMutex);
+        questRows.clear();
+        floatingObjectiveTexts.clear();
+        compassObjectives.clear();
+        questTracker.Clear();
+    }
+    { std::scoped_lock lock(combatMutex); combatMeters = {}; }
+    experienceTimer.Clear();
+    gameExperience.Clear();
+    gameExperienceTimer.Clear();
+    {
+        std::scoped_lock lock(experienceMutex);
+        playerExperience = {};
+    }
+    // Load messages arrive on the main thread while the UI job may be advancing HUDMenu; painting
+    // here raced Scaleform's AS3 collector (crash in RefCountCollector::Collect).
+    if (const auto* tasks = F4SE::GetTaskInterface()) tasks->AddUITask([] {
+        if (const auto menu = menurefs::Get<RE::HUDMenu>()) Paint(*menu);
+    });
+}
+
+void AfterLoad()
+{
+    ++epoch;
+    loaded = true;
+}
+bool IsReady() { return loaded && hudReady; }
+bool RewardsShown() { return loaded && rewardsShown; }
+bool StockQuestNotices() { return loaded && stockQuestNotices; }
+bool DrawsMessages() { return loaded && messagesDrawn; }
+
+bool NoticesOverMenu()
+{
+    if (menurefs::IsOpen("PipboyMenu")) return true;
+    // FO4 keeps its messages up over a workbench (scrap, craft and pickup notices).
+    if (menurefs::IsOpen("ExamineMenu")) return !menurefs::IsOpen("PauseMenu");
+    // And over workshop mode: building's XP meter and the help lines.
+    if (menurefs::IsOpen("WorkshopMenu")) return !menurefs::IsOpen("PauseMenu");
+    // And over lockpicking: FO4's messages and prompt panel ("Hold [V] to open Workshop menu." after workshop mode) stay up.
+    if (menurefs::IsOpen("LockpickingMenu")) return !menurefs::IsOpen("PauseMenu");
+    if (!menurefs::IsOpen("DialogueMenu")) return false;
+    // Menus a conversation can open over itself (trade, the barber, the pause menu...) hide the notification group.
+    constexpr const char* kOverDialogue[] = {"ContainerMenu", "BarterMenu", "ExamineMenu", "WorkshopMenu", "LooksMenu", "BookMenu",
+                                             "TerminalMenu", "CookingMenu", "LevelUpMenu", "PauseMenu", "SPECIALMenu", "FavoritesMenu", "VATSMenu"};
+    return std::none_of(std::begin(kOverDialogue), std::end(kOverDialogue), [](const char* name) { return menurefs::IsOpen(name); });
+}
+}

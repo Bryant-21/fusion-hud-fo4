@@ -1,0 +1,43 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace fusionhud::statushud {
+void Install();
+void BeforeLoad();
+void AfterLoad();
+bool IsReady();
+// Providers' rewards show (FUSIONHUD_Api::rewardsShown). Any thread.
+bool RewardsShown();
+// FO4's quest clip carries the quest notices, so a provider's own quest notice only lends its wording. Any thread.
+bool StockQuestNotices();
+// The overlay draws the HUD's message list this frame. Any thread.
+bool DrawsMessages();
+// The Pip-Boy, or a conversation with no menu over it: the compass is hidden but HUDMenu's notification group and
+// subtitles stay up. Any thread.
+bool NoticesOverMenu();
+std::string FloatingObjectiveText(std::uint32_t handle);
+// The first tracked objective on a quest target (or a door on the path to it) and how many tracked objectives share it.
+struct CompassObjective {
+    std::string text;
+    int count{};
+};
+CompassObjective CompassObjectiveFor(std::uint32_t handle);
+// [Compass] bEnabled, the master switch of every compass option below: quest and location distances. Any thread.
+bool AdvancedCompass();
+// [Compass] bQuestLabels: the tracked objective's text (and "+N") over quest markers. Any thread.
+bool CompassQuestLabels();
+// [Compass] bEnemyDistance / bEnemyNames / bEnemyLevels: any of them on, so hostiles' markers need their actor stamped. Any thread.
+bool CompassEnemyLabels();
+// [Compass] bPowerArmor: the last used power armor on the compass (FO4's bShowPowerArmorCompassMarker). Any thread.
+bool CompassPowerArmor();
+// [Compass] bLocationNames: map marker names ("???" undiscovered) on the compass. Any thread.
+bool CompassLocationNames();
+// The Contextual HUD's alpha for the hotkey hint bar: 1 while it is off, over menus and without the native HUD. Any thread.
+float HintBarAlpha();
+// [General] iShadowOpacity as 0..1: the FO4 style's drop shadow strength (1 = vanilla). Any thread.
+float ShadowOpacity();
+// [DamageNumbers] sColor = "red": damage numbers in the game's warning colour instead of the HUD colour. Any thread.
+bool RedDamageNumbers();
+}

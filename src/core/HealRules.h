@@ -1,0 +1,35 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace fusionhud::heal {
+    // A stimpak effect's magnitude is a percent of maximum health; a plain Health modifier restores points.
+    inline float Restoration(float magnitude, int duration, bool stimpak, float maximumHealth) {
+        const float amount = magnitude * std::max(duration, 1) * (stimpak ? maximumHealth * 0.01F : 1.0F);
+        return std::isfinite(amount) && amount > 0 ? amount : 0;
+    }
+
+    // [Heal] bPopup: 140 frames at 30 fps, in over its first 5, out over the last 15.
+    inline constexpr float kPopupSeconds = 140.0F / 30;
+    inline float PopupAlpha(float age) {
+        if (!(age >= 0) || age >= kPopupSeconds) return 0;
+        return std::min({1.0F, age / (5.0F / 30), (kPopupSeconds - age) / (15.0F / 30)});
+    }
+
+    // Radiation (0-1000) lowers the health that can be healed back.
+    inline bool NeedsHealing(float current, float maximum, float rads) {
+        return current > 0 && maximum > 0 && current + 0.01F < maximum * (1.0F - std::clamp(rads, 0.0F, 1000.0F) / 1000.0F);
+    }
+
+    // D-pad Right heals on its press. FO4's FavoritesManager opens Favorites on that quickkey's release, after
+    // MenuControls' handlers and only for an event none of them stopped, so a release after a heal is stopped there.
+    class QuickkeyRelease {
+    public:
+        void Pressed(bool healed) { healed_ = healed; }
+        bool Stops() { return std::exchange(healed_, false); }
+
+    private:
+        bool healed_{};
+    };
+}

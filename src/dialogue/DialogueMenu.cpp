@@ -1,0 +1,624 @@
+#include "pch.h"
+#include "dialogue/DialogueMenu.h"
+#include "styles/common/Dialogue.h"
+#include "GameIDs.h"
+#include "fusionframework/Hooks.h"
+#include "fusionui/FusionUI.h"
+#include "fusionui/Icons.h"
+#include "fusionui/Keybindings.h"
+#include "fusionui/fo4/Hud.h"
+#include "fusionui/fo4/MenuRefs.h"
+#include "fusionui/fo4/Style.h"
+#include "hud/Client.h"
+#include "hud/Settings.h"
+#include "hud/Style.h"
+#include "inspect/GameCursor.h"
+#include "pipboy/core/Keys.h"
+
+#include <chrono>
+#include <mutex>
+#include <optional>
+
+namespace fusionhud::dialogue {
+    namespace {
+        using Value = Scaleform::GFx::Value;
+        using Clock = std::chrono::steady_clock;
+        namespace menurefs = fusionui::fo4::menurefs;
+        namespace cursor = inspect::cursor;
+        constexpr std::string_view kMenu = "DialogueMenu";
+
+        using Advance = void (*)(RE::IMenu*, float, std::uint64_t);
+        using ProcessMessage = RE::UI_MESSAGE_RESULTS (*)(RE::IMenu*, RE::UIMessage&);
+        using Evaluate = void (*)(RE::TESTopicInfo*, std::uint8_t, RE::TESTopicInfo*, RE::TESQuest*);
+        using InputFn = void (*)(RE::MenuControls*, const RE::InputEvent*);
+        REL::Relocation<Advance> g_advance;
+        REL::Relocation<ProcessMessage> g_processMessage;
+        Evaluate g_evaluate{};
+        InputFn g_input{};
+
+        struct Shared {
+            bool active{};
+            bool ownWheelKeys{};  // the wheel over XDI's movie picks by slot itself
+            bool hotkeys = true;
+            View view;
+            int highlight = -1;
+            int hover = -1;  // the option under the cursor, from the render thread
+            bool cursor{};
+            bool centred{};
+            std::optional<int> pick;  // an index into view.options for the main thread to select
+            bool historyOn{};
+            pipboy::keys::Chord historyChord;
+            std::string historyKey;
+            bool overHistory{};       // the cursor is over the panel, from the render thread
+        };
+        std::mutex g_mutex;
+        Shared g_shared;
+        // Under g_mutex, across conversations (Reset keeps them).
+        history::Log g_log;
+        bool g_historyShown{};
+        int g_historyOffset{}, g_historyLimit{};
+
+        // Main thread only.
+        struct Slot {
+            std::string prompt, text;
+            int difficulty{};
+            bool said{}, endsScene{};
+        };
+        std::array<std::optional<Slot>, kSlots> g_slots;
+        std::array<RE::TESTopicInfo*, kSlots> g_infos{}, g_responses{};
+        RE::IMenu* g_menu{};
+        bool g_skip{}, g_hidden{};
+        Opener g_opener;
+        std::optional<Clock::time_point> g_passStart;
+        std::string g_signature;  // the options last shown; a new set starts the highlight over
+        std::vector<Option> g_options;
+        Layout g_layout{};
+        struct XdiSettings {
+            bool read{};
+            IconSettings icons;
+            bool dim = true, numbers{}, hotkeys = true, framework{};
+        } g_xdi;
+
+        bool Enabled() { return settings::Effective()->GetBool("Dialogue", "bEnabled", true); }
+        LayoutSetting LayoutChoice() { return ParseLayout(settings::Effective()->GetString("Dialogue", "sLayout", "auto")); }
+        bool HistoryEnabled() { return settings::Effective()->GetBool("Dialogue", "bHistory", true); }
+        pipboy::keys::Chord HistoryChord() { return pipboy::keys::ParseChord(settings::Effective()->GetString("Dialogue", "sHistoryKey", "72,0")); }
+
+        // A topic's barter or inventory result opens its menu over the conversation, which stays open underneath and returns
+        // to the options when the trade closes.
+        bool Blocked() {
+            return menurefs::IsOpen<RE::PauseMenu>() || menurefs::IsOpen<RE::Console>() || menurefs::IsOpen<RE::BarterMenu>() ||
+                   menurefs::IsOpen<RE::ContainerMenu>();
+        }
+
+        bool Flag(const Value& object, const char* name) {
+            Value value;
+            return object.IsObject() && object.GetMember(name, &value) && value.IsBoolean() && value.GetBoolean();
+        }
+        int Int(const Value& object, const char* name, int fallback = 0) {
+            Value value;
+            if (!object.IsObject() || !object.GetMember(name, &value)) return fallback;
+            return value.IsInt() ? value.GetInt() : value.IsUInt() ? static_cast<int>(value.GetUInt()) : value.IsNumber() ? static_cast<int>(value.GetNumber()) : fallback;
+        }
+        std::string String(const Value& object, const char* name) {
+            Value value;
+            return object.IsObject() && object.GetMember(name, &value) && value.IsString() ? value.GetString() : std::string{};
+        }
+
+        Rgb Tint(std::string_view level, Rgb fallback) {
+            const auto channel = [&](char c, std::uint8_t value) {
+                const auto* setting = RE::GetINISetting(std::format("iDialogueSC_{}_Tint{}:Interface", level, c));
+                return setting ? static_cast<std::uint8_t>(std::clamp(setting->GetInt(), 0, 255)) : value;
+            };
+            return {channel('R', fallback.r), channel('G', fallback.g), channel('B', fallback.b)};
+        }
+
+        // TESTopicInfo::GetResponseList walks to the info holding the lines; the player's whole line is every response.
+        std::string FullText(RE::TESTopicInfo* info) {
+            while (info && info->dataInfo) info = info->dataInfo;
+            std::string text;
+            for (auto* response = info ? info->responses.head : nullptr; response; response = response->pNext)
+                if (const char* line = response->GetResponseText(); line && *line) {
+                    if (!text.empty()) text += ' ';
+                    text += line;
+                }
+            // shortcut: quest alias tags (<Alias=...>) in a full line stay raw; parse them with BGSQuestInstanceText if a mod's lines show them.
+            return text;
+        }
+
+        bool EndsScene(RE::TESTopicInfo* info) { return info && info->IsEndRunningScene(); }
+
+        std::string Speaker() {
+            const auto* topics = RE::MenuTopicManager::GetSingleton();
+            const auto speaker = topics ? topics->speaker.get() : nullptr;
+            const char* name = speaker ? speaker->GetDisplayFullName() : nullptr;
+            return name ? name : "";
+        }
+
+        bool ModSetting(Value& code, const char* name, bool fallback) {
+            Value result, arg{name};
+            if (!code.IsObject() || !code.HasMember("GetModSetting") || !code.Invoke("GetModSetting", &result, &arg, 1)) return fallback;
+            if (result.IsBoolean()) return result.GetBoolean();
+            if (result.IsNumber()) return result.GetNumber() != 0;
+            if (result.IsInt()) return result.GetInt() != 0;
+            if (result.IsUInt()) return result.GetUInt() != 0;
+            if (result.IsString()) return std::string_view(result.GetString()) == "1" || std::string_view(result.GetString()) == "true";
+            return fallback;
+        }
+
+        void ReadXdiSettings(Value& code) {
+            if (g_xdi.read) return;
+            g_xdi.read = true;
+            g_xdi.icons = {.showIcons = ModSetting(code, "bShowIcons:DialogueMenu", true),
+                           .showQuestionIcon = ModSetting(code, "bShowQuestionIcon:DialogueMenu", true)};
+            g_xdi.dim = ModSetting(code, "bDimSpokenOptions:DialogueMenu", true);
+            g_xdi.numbers = ModSetting(code, "bShowOptionNumbers:DialogueMenu", false);
+            g_xdi.hotkeys = ModSetting(code, "bEnableOptionHotkeys:DialogueMenu", true);
+            Value framework;
+            g_xdi.framework = code.HasMember("IsFrameworkActive") && code.Invoke("IsFrameworkActive", &framework) && framework.IsBoolean() && framework.GetBoolean();
+            spdlog::info("dialogue: XDI found (icons {}, framework {})", g_xdi.icons.showIcons, g_xdi.framework);
+        }
+
+        struct XdiList {
+            bool up{};
+            std::vector<Option> options;
+            std::vector<int> types, optionIds;
+        };
+
+        // XDI's List_mc.entryList: its filtered, ordered options (populateArray), what itemPressed(index) picks from.
+        XdiList ReadXdi(const Value& root) {
+            XdiList list;
+            Value listClip, entries;
+            if (!root.GetMember("List_mc", &listClip) || !listClip.IsObject()) return list;
+            list.up = !Flag(listClip, "disableInput");
+            if (!listClip.GetMember("entryList", &entries) || !entries.IsArray()) return list;
+            for (std::uint32_t i = 0; i < entries.GetArraySize(); ++i) {
+                Value entry;
+                if (!entries.GetElement(i, &entry) || !entry.IsObject()) continue;
+                const int challengeResult = Int(entry, "challengeResult", -1), challengeLevel = Int(entry, "challengeLevel");
+                const IconFacts facts{.icon = Int(entry, "icon", kDeriveIcon),
+                                      .challengeLevel = challengeLevel,
+                                      .challengeResult = challengeResult,
+                                      .barter = Flag(entry, "isBarterOption"),
+                                      .inventory = Flag(entry, "isInventoryOption"),
+                                      .endsScene = Flag(entry, "endsScene"),
+                                      .linkedToSelf = Flag(entry, "linkedToSelf")};
+                const int color = Int(entry, "iTextColor", kDeriveIcon);
+                list.options.push_back({.id = static_cast<int>(i),
+                                        .text = String(entry, "text"),
+                                        .difficulty = challengeResult == -1 ? challengeLevel : 0,
+                                        .said = Flag(entry, "said"),
+                                        .icon = IconOf(facts, g_xdi.icons),
+                                        .textColor = color >= 0 && color < kDeriveIcon ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(color)) : std::nullopt});
+                list.types.push_back(Int(entry, "type"));
+                list.optionIds.push_back(Int(entry, "optionID", -1));
+            }
+            return list;
+        }
+
+        class Overlay final : public Client {
+        public:
+            void OnContextCreated(const fusionui::FrameContext& frame) override {
+                fusionui::fo4::InitContext();
+                fusionui::icons::Load(frame.d3d);
+            }
+
+            void Draw(const fusionui::FrameContext& frame) override {
+                Shared shared;
+                HistoryView history;
+                {
+                    std::lock_guard lock(g_mutex);
+                    shared.active = g_shared.active;
+                    shared.view = g_shared.view;
+                    shared.highlight = g_shared.highlight;
+                    shared.cursor = g_shared.cursor && g_shared.active && frame.device == fusionui::Device::KeyboardMouse;
+                    shared.centred = !shared.cursor || std::exchange(g_shared.centred, true);
+                    shared.historyOn = g_shared.historyOn;
+                    history.shown = g_historyShown;
+                    history.offset = g_historyOffset;
+                    history.toggleKey = g_shared.historyKey;
+                    if (shared.historyOn && history.shown) history.entries.assign(g_log.Entries().begin(), g_log.Entries().end());
+                }
+                if (!shared.active) shared.view.options.clear();
+                shared.view.gamepad = frame.device == fusionui::Device::Gamepad;
+                const bool showCursor = shared.cursor;
+                auto pointer = showCursor ? std::optional<ImVec2>{{frame.cursorX, frame.cursorY}} : std::nullopt;
+                fusionui::fo4::hud::Begin("##fusionhud-dialogue", fusionui::fo4::kFo76Stage);
+                if (!shared.centred) {
+                    pointer = dialogue::Centre();
+                    fusionui::SetCursor(pointer->x, pointer->y);
+                }
+                const int hovered = dialogue::Draw(shared.view, shared.highlight, pointer);
+                const auto drawn = shared.historyOn ? dialogue::DrawHistory(shared.view, history, pointer) : HistoryDrawn{};
+                fusionui::fo4::hud::End();
+                if (showCursor) cursor::Draw(frame);
+                // The pointer moves the one highlight only when it moves, so it never fights the keys.
+                const bool moved = pointer && (pointer->x != last_.x || pointer->y != last_.y);
+                if (pointer) last_ = *pointer;
+                std::lock_guard lock(g_mutex);
+                g_shared.overHistory = drawn.over;
+                if (shared.historyOn && history.shown) {
+                    g_historyLimit = drawn.limit;
+                    g_historyOffset = std::min(g_historyOffset, g_historyLimit);
+                }
+                g_shared.hover = hovered;
+                if (moved && hovered >= 0) g_shared.highlight = hovered;
+            }
+
+        private:
+            ImVec2 last_{-1, -1};
+        };
+        Overlay g_overlay;
+
+        void ShowStock(RE::IMenu& menu, bool shown) {
+            if (!menu.uiMovie || shown != g_hidden) return;
+            menu.uiMovie->SetVisible(shown);
+            g_hidden = !shown;
+        }
+
+        void SetActive(bool active) {
+            std::lock_guard lock(g_mutex);
+            g_shared.active = active;
+            if (!active) g_shared.pick.reset();
+        }
+
+        void Suspend() {
+            SetActive(false);
+            std::lock_guard lock(g_mutex);
+            g_shared.historyOn = false;
+        }
+
+        void Reset() {
+            fusionui::Close(g_overlay);
+            cursor::Cover(cursor::kDialogue, false);
+            g_menu = nullptr;
+            g_skip = g_hidden = false;
+            g_opener = {};
+            g_passStart.reset();
+            g_signature.clear();
+            g_options.clear();
+            g_slots = {};
+            g_xdi = {};
+            std::lock_guard lock(g_mutex);
+            g_shared = {};
+        }
+
+        void Select(RE::IMenu& menu, Value& root, Value& code, const Option& option, bool xdi) {
+            if (xdi) {
+                // XDI's own path: SetXDIResult, its OptionReturned event, listToggle and then the engine.
+                Value index{static_cast<std::int32_t>(option.id)};
+                root.Invoke("itemPressed", nullptr, &index, 1);
+            } else if (code.IsObject()) {
+                // What the stock movie's onButtonRelease calls: MenuTopicManager::OnMenuButtonPress through DialogueMenu::Call.
+                Value slot{static_cast<std::uint32_t>(option.slot)};
+                code.Invoke("onButtonRelease", nullptr, &slot, 1);
+            }
+            spdlog::debug("dialogue: picked {} on {}", option.id, menu.menuName.c_str());
+        }
+
+        void Refresh(RE::IMenu& menu) {
+            if (g_menu != &menu) {
+                Reset();
+                g_menu = &menu;
+                g_skip = !Enabled();
+                if (!g_skip) spdlog::info("dialogue: native options over {}", kMenu);
+            }
+            if (g_skip || !menu.menuObj.IsObject() || !menu.uiMovie) return;
+            auto& dialogue = static_cast<RE::DialogueMenu&>(menu);
+            Value root, code;
+            menu.uiMovie->GetVariable(&root, "root");
+            menu.menuObj.GetMember("BGSCodeObj", &code);
+
+            // XDI's movie without its DLL shows XDI's own error; it stays up.
+            const bool xdiMovie = root.IsObject() && root.HasMember("XDI_Init");
+            const bool xdi = xdiMovie && Flag(root, "xdiinit");
+            if (xdiMovie && !xdi) {
+                Suspend();
+                ShowStock(menu, true);
+                fusionui::Close(g_overlay);
+                return;
+            }
+            if (xdi) ReadXdiSettings(code);
+
+            std::optional<int> pick;
+            {
+                std::lock_guard lock(g_mutex);
+                pick = std::exchange(g_shared.pick, std::nullopt);
+            }
+            if (pick && dialogue.areButtonsShown && *pick >= 0 && *pick < static_cast<int>(g_options.size()))
+                Select(menu, root, code, g_options[static_cast<std::size_t>(*pick)], xdi);
+
+            const auto xdiList = xdi ? ReadXdi(root) : XdiList{};
+            const bool fitsWheel = xdi && !g_xdi.framework && xdiList.options.size() <= kSlots &&
+                                   std::ranges::all_of(xdiList.optionIds, [](int id) { return id >= 0 && id < kSlots; });
+            const auto choice = LayoutChoice();
+            g_layout = ResolveLayout(choice, style::Family() == fusionui::modern::theme::Family::Fallout4, xdi, fitsWheel);
+            // An XDI value picker is stepped inside XDI's own movie; that list stays XDI's.
+            const bool xdiOwn = xdi && NeedsXdiMenu(xdiList.types);
+
+            std::vector<Option> options;
+            if (g_layout == Layout::Wheel) {
+                for (int slot = 0; slot < kSlots; ++slot) {
+                    const auto& source = g_slots[static_cast<std::size_t>(slot)];
+                    if (!source || source->prompt.empty()) continue;
+                    Option option{.id = slot, .slot = slot, .prompt = source->prompt, .text = source->text, .difficulty = source->difficulty,
+                                  .said = source->said, .icon = source->endsScene ? Icon::Exit : Icon::None};
+                    if (xdi) {
+                        // The slot's XDI row: itemPressed takes its index, and XDI's flags pick the icon.
+                        const auto row = std::ranges::find(xdiList.optionIds, slot);
+                        if (row == xdiList.optionIds.end()) continue;
+                        const auto& entry = xdiList.options[static_cast<std::size_t>(row - xdiList.optionIds.begin())];
+                        option.id = entry.id;
+                        option.icon = entry.icon;
+                        option.said = entry.said;
+                    }
+                    options.push_back(std::move(option));
+                }
+            } else if (xdi) {
+                options = xdiList.options;
+            } else {
+                std::array<std::optional<Option>, kSlots> slots;
+                for (int slot = 0; slot < kSlots; ++slot)
+                    if (const auto& source = g_slots[static_cast<std::size_t>(slot)])
+                        slots[static_cast<std::size_t>(slot)] = Option{.id = slot, .slot = slot, .prompt = source->prompt, .text = source->text,
+                                                                       .difficulty = source->difficulty, .said = source->said,
+                                                                       .icon = source->endsScene ? Icon::Exit : Icon::None};
+                options = VanillaList(slots);
+            }
+            if (const auto* values = RE::ActorValue::GetSingleton(); values) {
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                const std::array special{values->strength, values->perception, values->endurance, values->charisma,
+                                         values->intelligence, values->agility, values->luck};
+                std::array<std::string, 7> names;
+                for (std::size_t i = 0; i < names.size(); ++i)
+                    if (special[i]) names[i] = RE::TESFullName::GetFullName(*special[i]);
+                for (auto& option : options)
+                    MarkTag(option, names, [&](int i) {
+                        const auto* value = special[static_cast<std::size_t>(i)];
+                        return player && value ? static_cast<int>(player->GetActorValue(*value)) : 0;
+                    });
+            }
+            const bool shown = dialogue.areButtonsShown && (!xdi || xdiList.up) && !options.empty() && !xdiOwn;
+
+            // The stock speech-check clip (FadeHolder_mc.SpeechChallengeAnim_mc) is visible while it plays.
+            Value fade, anim;
+            const bool passing = menu.menuObj.GetMember("FadeHolder_mc", &fade) && fade.IsObject() && fade.GetMember("SpeechChallengeAnim_mc", &anim) &&
+                                 Flag(anim, "visible");
+            if (passing && !g_passStart) g_passStart = Clock::now();
+            const float passed = g_passStart ? std::chrono::duration<float>(Clock::now() - *g_passStart).count() : -1.0F;
+            if (!passing && passed > 3.0F) g_passStart.reset();
+
+            std::string signature;
+            for (const auto& option : options) signature += option.text + '\x1f' + option.prompt + '\x1e';
+            const bool fresh = shown && signature != g_signature;
+            if (shown) g_signature = std::move(signature);
+            g_options = options;
+
+            // DialogueMenu::UpdateInputContext sets kUsesCursor (bUseDialogueCursor, mouse, buttons up); it never sets kUpdateUsesCursor.
+            const bool usesCursor = menu.UsesCursor();
+            const bool historyOn = !xdiOwn && !Blocked() && HistoryEnabled();
+            const auto historyChord = historyOn ? HistoryChord() : pipboy::keys::Chord{};
+            {
+                std::lock_guard lock(g_mutex);
+                g_shared.ownWheelKeys = xdi && g_layout == Layout::Wheel;
+                g_shared.hotkeys = !xdi || g_xdi.hotkeys;
+                g_shared.cursor = usesCursor;
+                auto& view = g_shared.view;
+                view.layout = g_layout;
+                view.options = std::move(options);
+                view.speaker = g_layout == Layout::List ? Speaker() : std::string{};
+                view.numbers = g_layout == Layout::List && (choice == LayoutSetting::List || (xdi && g_xdi.numbers));
+                view.dim = !xdi || g_xdi.dim;
+                view.passed = passed;
+                view.tints = {Tint("Easy", kEasyTint), Tint("Med", kMediumTint), Tint("Hard", kHardTint)};
+                if (fresh) g_shared.highlight = g_layout == Layout::List ? 0 : -1;
+                if (g_shared.highlight >= static_cast<int>(view.options.size())) g_shared.highlight = static_cast<int>(view.options.size()) - 1;
+                g_shared.historyOn = historyOn;
+                if (historyOn && historyChord != g_shared.historyChord) {
+                    g_shared.historyChord = historyChord;
+                    g_shared.historyKey = historyChord.vk ? pipboy::keys::ChordText(historyChord, fusionui::keys::KeyName(fusionui::keys::FromVirtualKey(
+                                                                                                       static_cast<unsigned>(historyChord.vk))))
+                                                          : std::string{};
+                }
+            }
+
+            if (xdiOwn || Blocked()) {
+                Suspend();
+                cursor::Cover(cursor::kDialogue, false);
+                if (xdiOwn) ShowStock(menu, true);
+                fusionui::Close(g_overlay);
+                g_opener = {};
+                return;
+            }
+            ShowStock(menu, false);
+            SetActive(shown);
+            cursor::Cover(cursor::kDialogue, shown && usesCursor);
+            if (g_opener.Step(g_overlay) == Opener::State::Failed) {
+                spdlog::warn("dialogue: FusionUI could not open the overlay; using the stock menu");
+                Suspend();
+                cursor::Cover(cursor::kDialogue, false);
+                ShowStock(menu, true);
+                fusionui::Close(g_overlay);
+                g_skip = true;
+            }
+        }
+
+        Device DeviceOf(const RE::InputEvent& event) {
+            switch (event.device.get()) {
+            case RE::INPUT_DEVICE::kKeyboard: return Device::Keyboard;
+            case RE::INPUT_DEVICE::kMouse: return Device::Mouse;
+            case RE::INPUT_DEVICE::kGamepad: return Device::Gamepad;
+            default: return Device::Other;
+            }
+        }
+
+        // Holding the lock; false when the button should still reach the game.
+        bool Apply(const Routed& routed) {
+            auto& s = g_shared;
+            const int count = static_cast<int>(s.view.options.size());
+            const auto bySlot = [&](int slot) {
+                for (int i = 0; i < count; ++i)
+                    if (s.view.options[static_cast<std::size_t>(i)].slot == slot) return i;
+                return -1;
+            };
+            switch (routed.action) {
+            case Action::Previous: s.highlight = Step(s.highlight, -1, count); break;
+            case Action::Next: s.highlight = Step(s.highlight, 1, count); break;
+            case Action::Accept:
+                if (s.highlight >= 0 && s.highlight < count) s.pick = s.highlight;
+                break;
+            case Action::Pick:
+                if (const int index = s.view.layout == Layout::Wheel ? bySlot(routed.index) : routed.index; index >= 0 && index < count) {
+                    s.highlight = index;
+                    s.pick = index;
+                }
+                break;
+            case Action::Press:
+                if (const int index = bySlot(routed.index); index >= 0) s.highlight = index;
+                break;
+            case Action::Click:
+                if (s.hover >= 0) s.pick = s.hover;
+                break;
+            case Action::None: break;
+            }
+            if (s.view.layout == Layout::Wheel && routed.index < 0 && routed.consume) return s.hover >= 0;
+            return routed.consume;
+        }
+
+        // Holding the lock.
+        void ApplyHistory(const RE::InputEvent* head) {
+            const auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+            const int held = (down(VK_SHIFT) ? 1 : 0) | (down(VK_CONTROL) ? 2 : 0) | (down(VK_MENU) ? 4 : 0);
+            for (auto* event = head; event; event = event->next) {
+                const auto* button = event->handled != RE::InputEvent::HANDLED_RESULT::kStop ? event->As<RE::ButtonEvent>() : nullptr;
+                if (!button) continue;
+                const auto key = history::ReadKey(DeviceOf(*event), static_cast<std::uint32_t>(button->idCode), g_shared.historyChord.vk,
+                                                  g_shared.historyChord.modifiers, held, g_historyShown, g_shared.overHistory,
+                                                  g_shared.view.layout == Layout::Wheel);
+                if (key == history::Key::None) continue;
+                const_cast<RE::InputEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
+                if (!button->QJustPressed()) continue;
+                if (key == history::Key::Toggle) g_historyShown = !g_historyShown;
+                g_historyOffset = key == history::Key::Toggle ? 0 : history::Scroll(g_historyOffset, key == history::Key::Older ? 1 : -1, g_historyLimit);
+            }
+        }
+
+        void HandleInput(RE::MenuControls* receiver, const RE::InputEvent* head) {
+            {
+                std::lock_guard lock(g_mutex);
+                if (g_shared.historyOn) ApplyHistory(head);
+                if (g_shared.active)
+                    for (auto* event = head; event; event = event->next) {
+                        const auto* button = event->handled != RE::InputEvent::HANDLED_RESULT::kStop ? event->As<RE::ButtonEvent>() : nullptr;
+                        if (!button) continue;
+                        const auto device = DeviceOf(*event);
+                        const auto code = static_cast<std::uint32_t>(button->idCode);
+                        const auto routed = g_shared.view.layout == Layout::List
+                                                ? ReadListButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.hotkeys)
+                                                : ReadWheelButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.ownWheelKeys);
+                        if (Apply(routed)) const_cast<RE::InputEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
+                    }
+            }
+            g_input(receiver, head);
+        }
+
+        void EvaluateSpeechChallengeText(RE::TESTopicInfo* info, std::uint8_t button, RE::TESTopicInfo* response, RE::TESQuest* quest) {
+            if (button < kSlots) {
+                g_infos[button] = info;
+                g_responses[button] = response;
+            }
+            g_evaluate(info, button, response, quest);
+        }
+
+        RE::UI_MESSAGE_RESULTS DialogueProcessMessage(RE::IMenu* menu, RE::UIMessage& message) {
+            if (message.type == RE::UI_MESSAGE_TYPE::kUserEvent && message.menu == kMenu) {
+                if (const auto* data = reinterpret_cast<const ids::Dialogue::MessageData*>(message.QData());
+                    data && data->action == "DialogueSetButtonText" && data->button < kSlots) {
+                    const auto slot = data->button;
+                    g_slots[slot] = Slot{.prompt = data->text ? data->text : "",
+                                         .text = FullText(g_infos[slot]),
+                                         .difficulty = data->difficulty,
+                                         .said = data->said,
+                                         .endsScene = EndsScene(g_infos[slot]) || EndsScene(g_responses[slot])};
+                }
+            }
+            return g_processMessage(menu, message);
+        }
+
+        void AdvanceDialogue(RE::IMenu* menu, float delta, std::uint64_t time) {
+            g_advance(menu, delta, time);
+            Refresh(*menu);
+        }
+
+        // Every spoken line sends its info's begin (TESTopicInfo::RunResult, from the speaking actor's voice update; the player's
+        // lines too), and a shared response a second begin for the info holding its lines. While a conversation runs, the
+        // player's and the speaker's lines go to the history.
+        // shortcut: other actors in a multi-actor scene are left out unless the engine makes them MenuTopicManager's speaker;
+        // take the scene's actors if players miss their lines.
+        class LineWatch : public RE::BSTEventSink<RE::TESTopicInfoEvent> {
+        public:
+            RE::BSEventNotifyControl ProcessEvent(const RE::TESTopicInfoEvent& event, RE::BSTEventSource<RE::TESTopicInfoEvent>*) override {
+                const auto* topics = RE::MenuTopicManager::GetSingleton();
+                auto* speaker = event.speakerRef.get();
+                if (*event.eventType != RE::TESTopicInfoEvent::EventType::kBegin || !topics || !topics->menuOpen || !speaker) return RE::BSEventNotifyControl::kContinue;
+                const bool player = speaker == RE::PlayerCharacter::GetSingleton();
+                if (!player && speaker != topics->speaker.get().get()) return RE::BSEventNotifyControl::kContinue;
+                if (!HistoryEnabled()) return RE::BSEventNotifyControl::kContinue;
+                const char* name = speaker->GetDisplayFullName();
+                const auto text = FullText(RE::TESForm::GetFormByID<RE::TESTopicInfo>(event.topicInfoFormID));
+                std::lock_guard lock(g_mutex);
+                if (g_log.Add(name ? name : "", text, player)) g_historyOffset = 0;  // a new line scrolls back to the newest
+                return RE::BSEventNotifyControl::kContinue;
+            }
+        };
+
+        class CloseWatch : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
+        public:
+            RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
+                if (!event.opening && event.menuName == kMenu) Reset();
+                if (event.opening && event.menuName == kMenu) {
+                    std::lock_guard lock(g_mutex);
+                    g_log.Begin();
+                    g_historyOffset = 0;
+                }
+                // The dialogue menu may not advance under the trade menu, pause menu or console, so Refresh would not see it open.
+                if (event.opening && g_menu &&
+                    (event.menuName == RE::BarterMenu::MENU_NAME || event.menuName == RE::ContainerMenu::MENU_NAME ||
+                     event.menuName == RE::PauseMenu::MENU_NAME || event.menuName == RE::Console::MENU_NAME)) {
+                    Suspend();  // their keys (H, Page Up / Down) are theirs again
+                    cursor::Cover(cursor::kDialogue, false);
+                    fusionui::Close(g_overlay);
+                    g_opener = {};
+                }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+        };
+    }
+
+    void Install() {
+        auto* ui = RE::UI::GetSingleton();
+        auto* controls = RE::MenuControls::GetSingleton();
+        if (!ui || !controls) return;
+        if (!fusionframework::hooks::Install({ids::Dialogue::EvaluateSpeechChallengeText, reinterpret_cast<void*>(&EvaluateSpeechChallengeText),
+                                              reinterpret_cast<void**>(&g_evaluate)},
+                                             "dialogue")) {
+            spdlog::warn("dialogue: EvaluateSpeechChallengeText not hooked; the stock dialogue menu stays");
+            return;
+        }
+        fusionui::Register(g_overlay, {.name = "FusionHUDDialogue", .modal = false});
+        static CloseWatch watch;
+        ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
+        if (auto* lines = RE::TESTopicInfoEvent::GetEventSource()) {
+            static LineWatch lineWatch;
+            lines->RegisterSink(&lineWatch);
+        } else {
+            spdlog::warn("dialogue: no topic info events; the history panel stays empty");
+        }
+        REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::DialogueMenu[0]};
+        ArmAndWrite(vtable, 0x03, g_processMessage, DialogueProcessMessage);
+        ArmAndWrite(vtable, 0x04, g_advance, AdvanceDialogue);
+        REL::Relocation<std::uintptr_t> inputTable{*reinterpret_cast<std::uintptr_t*>(controls)};
+        ArmAndWrite(inputTable, 0x0, g_input, &HandleInput);
+        spdlog::info("dialogue: hooked to DialogueMenu ([Dialogue] bEnabled, [Dialogue] sLayout)");
+    }
+}

@@ -1,0 +1,65 @@
+#pragma once
+// UI thread.
+#include "workshop/core/WorkshopRules.h"
+
+#include <RE/W/Workshop.h>
+
+namespace fusionhud::workshop::engine {
+    using Node = RE::Workshop::WorkshopMenuNode;
+
+    struct Folder {
+        std::vector<std::uint32_t> path;
+        std::uint32_t parent{UINT32_MAX};  // index of the parent folder; none for a root category
+        std::string label;
+        Node* node{};
+    };
+    struct Entry {
+        std::vector<std::uint32_t> path;
+        Node* node{};
+        RE::BGSConstructibleObject* recipe{};
+        RE::TESForm* object{};
+        std::string label;
+        bool placementSupported{true};
+    };
+    struct Tree {
+        std::vector<Entry> recipes;
+        std::vector<Folder> folders;
+    };
+
+    Tree ReadTree();
+    Node* Resolve(const Entry& entry);
+    bool Within(const Entry& entry, const std::vector<std::uint32_t>& folder);
+
+    RecipeFacts Facts(const Entry& entry, RE::TESObjectREFR* workshop, bool queryCosts);
+    std::uint32_t StoredCount(const RE::TESForm* object);
+    std::uint32_t AvailableCount(const Entry& entry, RE::TESObjectREFR* workshop);
+    bool StageReplacement(const Entry& entry);
+
+    bool SelectRecipe(const Entry& entry, bool waive);
+    bool SelectedNodeMatches(const Entry& entry);
+    bool SelectedRecipeMatches(const Entry& entry);
+    bool CardMatchesSelection(const Entry& entry);
+    Ratings RatingsOf(const Entry& entry);
+
+    bool ModifyMode();
+    bool EditingObject();
+    std::uint32_t AvailableSelected();
+    float Budget();
+    std::optional<Settlement> ReadSettlement(RE::TESObjectREFR* workshop);
+    void RefreshSelectedPlacement(bool supported, bool waive);
+
+    struct EditTarget {
+        std::uint32_t id{};
+        RE::TESObjectREFR* ref{};  // valid this frame only
+        bool holding{}, wire{}, canWire{}, canRepair{};
+        std::string label;
+        std::uint32_t built{}, stored{};
+    };
+    EditTarget ReadEditTarget(RE::TESObjectREFR* workshop);
+    std::vector<std::pair<std::string, std::uint32_t>> ScrapRewards(const RE::TESObjectREFR& ref);
+    bool SetModifyMode(bool modify, bool waive);
+    bool PerformEdit(Act act, const EditTarget& expected, RE::TESObjectREFR* workshop);
+    void ExitWorkshop();
+    // True while PerformEdit hands the stock menu a button of its own: the host's input hook passes it through.
+    bool SendingButton();
+}

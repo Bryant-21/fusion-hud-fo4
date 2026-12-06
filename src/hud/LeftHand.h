@@ -1,0 +1,21 @@
+#pragma once
+
+#include <RE/Fallout.h>
+
+#include <utility>
+
+namespace fusionhud {
+    // Slot bits (equip index + 1) say 2 only for a second copy of the right hand's weapon; a different weapon put there
+    // by FusionFramework's lefthand::Equip keeps 1, so a stack also counts when the left hand holds its form and the
+    // right hand does not.
+    inline bool InLeftHand(const RE::TESBoundObject* object, const RE::BGSInventoryItem::Stack& stack) {
+        const auto slot = stack.flags.underlying() & std::to_underlying(RE::BGSInventoryItem::Stack::Flag::kSlotMask);
+        if (slot == 2) return true;
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!slot || !player || !player->currentProcess) return false;
+        RE::BGSObjectInstance left{nullptr, nullptr}, right{nullptr, nullptr};
+        player->GetEquippedItem(&left, RE::BGSEquipIndex{1});
+        player->GetEquippedItem(&right, RE::BGSEquipIndex{0});
+        return left.object == object && right.object != object;
+    }
+}

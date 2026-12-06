@@ -1,0 +1,23 @@
+#pragma once
+#include "fusionframework/Config.h"
+#include "hud/ConfigRules.h"
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+
+namespace fusionhud::settings {
+    std::filesystem::path Path();
+    // Written from the shipped defaults when missing; the parsed copy is reused for up to a second.
+    fusionframework::config::Document Load();
+    // Load() as the plugin acts on it (config::OverridesFor); never written back, the settings page edits Load().
+    // Rebuilt at most once a second or after Update().
+    std::shared_ptr<const fusionframework::config::Document> Effective();
+    config::Elements Elements();
+    // sElements = "hints": install-time hooks that cannot pass through (the Quick-Boy view) are skipped.
+    bool HintsOnly();
+    // sElements is "hints" or "off": the per-frame hooks pass through to the game. Live, so On can come back without a restart.
+    bool Standby();
+    bool Update(const std::function<void(fusionframework::config::Document&)>& edit);
+    bool Reset();
+}

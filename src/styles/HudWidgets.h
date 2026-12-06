@@ -1,0 +1,222 @@
+#pragma once
+// HUD-only pieces on top of the shared hudDraw kit (the kit itself also draws the common-style menus).
+#include "styles/Frames.h"
+#include "styles/HudDraw.h"
+#include "fusionhud/Hud.h"
+#include "core/HudStyles.h"
+#include "core/OverlayStyles.h"
+#include "core/FrameBacking.h"
+#include "core/IconRuns.h"
+#include "styles/ConditionArt.h"
+#include "fusionui/Icons.h"
+#include "hud/UiText.h"
+#include "hud/HudRules.h"
+
+#include <format>
+#include <span>
+
+namespace fusionui::styles::hudDraw {
+    using namespace fusionui::screens::hud;
+    using core::hud::styles::AreaCaptionAlpha;
+
+    // A provider's rollover hint as styles without a key ring label it: a hold reads "Hold <action>".
+    inline std::string HintAction(const RolloverHint& hint) {
+        return hint.progress < 0 ? hint.action : fusionhud::i18n::Text("$FusionHUD_HoldHint", "Hold") + " " + hint.action;
+    }
+
+    // A hint's key at text size `size`, top-left at (x, top): the pad glyph (core::hud::styles::PadShown), else `text`.
+    inline float KeyWidth(float size, std::string_view text, std::uint32_t pad) {
+        return core::hud::styles::PadShown(pad) ? common::PadGlyphWidth(Px(size * 0.6F), pad) / Px(1) : TextWidth(size, text, false);
+    }
+    inline void Key(float x, float top, float size, std::string_view text, std::uint32_t pad, ImU32 ink) {
+        if (!core::hud::styles::PadShown(pad)) return Text(x, top, size, text, ink, Align::Left, false);
+        const float cx = x + KeyWidth(size, text, pad) / 2, cy = top + size * 0.6F;
+        TextShadowed(ink, [&](float dx, float dy, ImU32 c) { common::PadGlyph(kit::Canvas(), At(cx + dx, cy + dy), Px(size * 0.6F), pad, c); });
+    }
+    // A key naming several buttons (hintbar::NamedPads: "Xenon_L1 / Xenon_R1"): their glyphs split by "/"; else `text`.
+    inline float KeyWidth(float size, std::string_view text, std::span<const std::uint32_t> pads) {
+        if (pads.empty() || !core::hud::styles::PadShown(pads.front())) return TextWidth(size, text, false);
+        float width = TextWidth(size, "/", false) * static_cast<float>(pads.size() - 1);
+        for (const auto pad : pads) width += KeyWidth(size, {}, pad);
+        return width;
+    }
+    inline void Key(float x, float top, float size, std::string_view text, std::span<const std::uint32_t> pads, ImU32 ink) {
+        if (pads.empty() || !core::hud::styles::PadShown(pads.front())) return Text(x, top, size, text, ink, Align::Left, false);
+        for (std::size_t i = 0; i < pads.size(); ++i) {
+            if (i) {
+                Text(x, top, size, "/", ink, Align::Left, false);
+                x += TextWidth(size, "/", false);
+            }
+            Key(x, top, size, {}, pads[i], ink);
+            x += KeyWidth(size, {}, pads[i]);
+        }
+    }
+    inline float KeyedHintWidth(float size, std::string_view framed, std::string_view label, std::uint32_t pad, bool bold) {
+        if (!core::hud::styles::PadShown(pad)) return TextWidth(size, framed, bold);
+        return KeyWidth(size, {}, pad) + size * 0.35F + TextWidth(size, label, bold);
+    }
+    // A one-line hint ("[E] Take"), left at x or centred on it; on a pad its glyph then `label` replace `framed`.
+    inline void KeyedHint(float x, float top, float size, std::string_view framed, std::string_view label, std::uint32_t pad, ImU32 ink,
+                          Align align, bool bold, float fit) {
+        if (!core::hud::styles::PadShown(pad)) return Text(x, top, size, framed, ink, align, bold, fit);
+        const float key = KeyWidth(size, {}, pad), gap = size * 0.35F;
+        const float natural = TextWidth(size, label, bold);
+        const float labelWidth = fit > 0 ? std::min(natural, std::max(1.0F, fit - key - gap)) : natural;
+        const float left = align == Align::Center ? x - (key + gap + labelWidth) / 2 : x;
+        Key(left, top, size, {}, pad, ink);
+        Text(left + key + gap, top, size, label, ink, Align::Left, bold, labelWidth);
+    }
+    // The rollover's hints in one row centred on x, "[KEY] Action" each (Skyrim, Pip-Boy 3000): FO4's activation, its
+    // second hint, then a provider's. A lone hint keeps the single-hint fit.
+    inline void RolloverHintRow(const Hold& hold, float x, float top, float size, ImU32 ink, float fit) {
+        struct Row {
+            std::string framed, action;
+            std::uint32_t pad;
+        };
+        std::vector<Row> rows;
+        const auto add = [&](std::string_view key, std::string action, std::uint32_t pad) {
+            rows.push_back({std::format("[{}] {}", core::hud::styles::HintKey(key), action), std::move(action), pad});
+        };
+        add(hold.key, hold.action, hold.pad);
+        if (!hold.secondAction.empty()) add(hold.secondKey, hold.secondAction, hold.secondPad);
+        for (const auto& extra : hold.extra) add(extra.key, HintAction(extra), extra.pad);
+        if (rows.size() == 1) return KeyedHint(x, top, size, rows[0].framed, rows[0].action, rows[0].pad, ink, Align::Center, true, fit);
+        float width = -size;
+        for (const auto& row : rows) width += KeyedHintWidth(size, row.framed, row.action, row.pad, true) + size;
+        float left = x - width / 2;
+        for (const auto& row : rows) {
+            KeyedHint(left, top, size, row.framed, row.action, row.pad, ink, Align::Left, true, 0);
+            left += KeyedHintWidth(size, row.framed, row.action, row.pad, true) + size;
+        }
+    }
+
+    // A compass marker's icon: map-marker art (fo4_* / fo76_*) is in the map pack, which the game styles' per-game
+    // icon lookup does not search; other keys draw as usual.
+    inline void MarkerIcon(std::string_view key, float x, float y, float size, ImU32 color) {
+        if (key.starts_with("fo4_") || key.starts_with("fo76_")) icons::Draw(kit::Canvas(), key, At(x, y), Px(size), color);
+        else Icon(key, x, y, size, color);
+    }
+
+    // Health numbers and resistances on one line, top-left at (left, top): Starfield's compact enemy tag.
+    inline void CompactDetailRow(float left, float top, float size, std::string_view healthText, const std::vector<Resistance>& resistances,
+                                 ImU32 ink) {
+        std::vector<float> widths;
+        for (const auto& r : resistances) widths.push_back(TextWidth(size, std::to_string(r.value)));
+        const auto row = core::hud::styles::PackDetailRow(left, TextWidth(size, healthText), widths, size * 1.1F, size * 0.7F);
+        Text(left, top, size, healthText, ink);
+        for (std::size_t i = 0; i < resistances.size(); ++i) {
+            Icon(resistances[i].icon, row.resistances[i].iconCentre, top + size * 0.6F, size * 1.1F, ink);
+            Text(row.resistances[i].valueX, top, size, std::to_string(resistances[i].value), ink);
+        }
+    }
+
+    using core::hud::styles::NoticeGroup;
+    inline void ReserveNotice(float bottom, NoticeGroup group = NoticeGroup::Notices) {
+        common::ContextSlot<core::hud::styles::NoticeReservations>().Reserve(ImGui::GetFrameCount(), bottom, group);
+    }
+    inline float NoticeTop(float preferred, NoticeGroup group = NoticeGroup::Notices) {
+        return common::ContextSlot<core::hud::styles::NoticeReservations>().Top(ImGui::GetFrameCount(), preferred, group);
+    }
+    inline void NoticeCard(float top, float right) {
+        common::ContextSlot<core::hud::styles::NoticeReservations>().Card(ImGui::GetFrameCount(), top, right);
+    }
+    inline std::optional<std::array<float, 2>> NoticeCardNow() {
+        return common::ContextSlot<core::hud::styles::NoticeReservations>().CardNow(ImGui::GetFrameCount());
+    }
+    // Leaves this screen box (pixels) to the game's animated level-up Vault Boy.
+    inline void MarkLevelUpMovie(ImVec2 min, ImVec2 max) {
+        common::ContextSlot<core::hud::styles::LevelUpMovieSlot>() = {ImGui::GetFrameCount(), {min.x, min.y, max.x, max.y}};
+    }
+    inline void Weapon(const Right& right, float x, float y, float size, ImU32 color) {
+        TextShadowed(color, [&](float dx, float dy, ImU32 ink) {
+            if (right.weaponRuns.empty()) return Icon(right.weaponIcon, x + dx, y + dy, size, ink);
+            core::iconruns::DrawGrid(kit::Canvas(), right.weaponRuns, right.weaponRunsGrid, x + dx, y + dy, size, ink, [](float px, float py) { return At(px, py); });
+        });
+    }
+    // The grenade counter's icon: the equipped thrown weapon's runtime render, else the style's own glyph.
+    inline void ExplosiveIcon(const Right& right, float x, float y, float size, ImU32 ink) {
+        if (right.explosiveRuns.empty()) return Icon(right.explosiveIcon, x, y, size, ink);
+        core::iconruns::DrawGrid(kit::Canvas(), right.explosiveRuns, right.explosiveRunsGrid, x, y, size, ink, [](float px, float py) { return At(px, py); });
+    }
+    // [WeaponCondition] sStyle "weapon": a hand's condition art (ConditionSpan::art) in its meter's box, under the style's
+    // text shadow.
+    inline void ConditionArt(const std::vector<IconRun>& art, float condition, float x0, float y0, float x1, float y1, ImU32 color) {
+        TextShadowed(color, [&](float dx, float dy, ImU32 ink) {
+            fusionhud::conditionart::Draw(kit::Canvas(), art, x0 + dx, y0 + dy, x1 + dx, y1 + dy, condition, ink,
+                                          ink == color ? fusionhud::conditionart::Drained(color) : ink, [](float px, float py) { return At(px, py); });
+        });
+    }
+    // FO4's BSUIComponent bUseShadedBackground (core::framebacking::Fo4Shade); it goes on the background list so the
+    // glass shadow does not outline it.
+    inline void Fo4Shaded(float x0, float y0, float x1, float y1, ImU32 ink, float strength = 1.0F) {
+        auto shade = core::framebacking::Fo4Shade(ink);
+        const auto alpha = static_cast<ImU32>(static_cast<float>(shade >> IM_COL32_A_SHIFT) * strength + 0.5F);
+        shade = (shade & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+        ImGui::GetBackgroundDrawList()->AddRectFilled(At(x0, y0), At(x1, y1), shade);
+    }
+    // ... with bShowBrackets ("horizontal", frames::Fo4Brackets) round the box (the caller inflates the bounds by
+    // bracketPadding).
+    inline void Fo4BracketBox(float x0, float y0, float x1, float y1, ImU32 ink) {
+        Fo4Shaded(x0, y0, x1, y1, ink);
+        frames::Fo4Brackets(x0, y0, x1, y1, ink);
+    }
+    // Damage-over-time icons (bDotIcons): `size` icons from x, `step` apart (a negative step runs left), centred on cy.
+    inline void DotRow(const std::vector<std::string>& keys, float x, float cy, float size, float step, ImU32 ink) {
+        for (const auto& key : keys) {
+            Icon(key, x + (step < 0 ? -size : size) / 2, cy, size, ink);
+            x += step;
+        }
+    }
+    // Quest tracker extras of the 720-stage styles (bQuestDetails). Each game keeps its own quest art: main quests the main
+    // marker, side quests and events the plain one, miscellaneous quests the plain one smaller and fainter.
+    inline std::string_view QuestIconKey(const Quest& quest) { return quest.main ? "hud.quest.main" : "hud.quest"; }
+    inline float QuestIconScale(const Quest& quest) { return quest.main || quest.side || quest.event ? 1.0F : 0.7F; }
+    inline ImU32 QuestIconInk(const Quest& quest, ImU32 ink) { return quest.main || quest.side || quest.event ? ink : Fade(ink, 0.6F); }
+    // A finished row reads as such: done rows dimmed, failed ones in the warning ink.
+    inline ImU32 ObjectiveInk(const Objective& objective, ImU32 ink, ImU32 warning) {
+        return objective.state == ObjectiveState::Failed ? Fade(warning, static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255) :
+               objective.state == ObjectiveState::Completed ? Fade(ink, 0.55F) : ink;
+    }
+    // "TIME REMAINING - mm:ss" under a timed quest's title, in the warning ink for its last minute; returns the y under it.
+    inline float QuestTimer(float x, float y, float size, float width, float seconds, ImU32 ink, ImU32 warning, Align align, bool bold = false) {
+        if (seconds < 0) return y;
+        const auto color = fusionhud::questtracker::TimerCritical(seconds) ? Fade(warning, static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255) : ink;
+        return Wrapped(x, y, size, width, fusionhud::hudrules::TimeRemaining(seconds), color, bold, align);
+    }
+    // An objective's meter, `width` wide from x (Align::Right: ending at x): its end labels over a thin bar, a two-way bar
+    // filled from a centre tick. Returns its height, 0 without one.
+    inline float ObjectiveMeter(float x, float y, float width, float size, const Objective& objective, ImU32 ink, Align align) {
+        if (objective.progress < 0) return 0;
+        const float left = align == Align::Right ? x - width : x, label = size * 0.75F;
+        // ObjectiveMeterHeight follows this layout.
+        float top = y + 2;
+        if (!objective.left.empty() || !objective.right.empty()) {
+            Text(left, top, label, objective.left, ink, Align::Left, false, width / 2 - 2);
+            Text(left + width, top, label, objective.right, ink, Align::Right, false, width / 2 - 2);
+            top += label + 3;
+        }
+        const auto [from, to] = fusionhud::questtracker::MeterSpan(objective.progress, objective.twoWay);
+        Box(left, top, width, 4, Fade(ink, 0.25F));
+        Box(left + width * from, top, width * (to - from), 4, ink);
+        if (objective.twoWay) Box(left + width / 2 - 0.5F, top - 2, 1, 8, ink);
+        return top + 8 - y;
+    }
+    inline float ObjectiveMeterHeight(const Objective& objective, float size) {
+        return objective.progress < 0 ? 0 : 10 + (objective.left.empty() && objective.right.empty() ? 0 : size * 0.75F + 3);
+    }
+    // One objective row: its labels and text wrapped at `width`, its alert pulsing under it, then its meter. Returns
+    // the y under it.
+    inline float ObjectiveRow(float x, float y, float size, float width, const Objective& objective, ImU32 ink, ImU32 warning, Align align,
+                              bool bold = false) {
+        y = Wrapped(x, y, size, width, fusionhud::hudrules::ObjectiveLine(objective), ObjectiveInk(objective, ink, warning), bold, align);
+        if (!objective.alert.empty())
+            y = Wrapped(x, y, size * 0.85F, width, objective.alert, Fade(warning, fusionhud::hudrules::AlertPulse(ImGui::GetTime()) *
+                                                                                   static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255), true, align);
+        return y + ObjectiveMeter(x, y, std::min(width, 180.0F), size, objective, ink, align);
+    }
+    inline void Needs(std::string_view key, float value, float x, float y, ImU32 color) {
+        if (value < 0) return;
+        Icon(key, x, y, 20, color);
+        Meter(x + 15, y - 2, 43, 4, value, color);
+    }
+}

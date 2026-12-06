@@ -1,0 +1,37 @@
+#pragma once
+#include "hud/NameplateRules.h"
+#include "hud/Overlay.h"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace RE { class PlayerCharacter; class Actor; }
+
+namespace fusionhud::nameplates {
+struct Plate {
+    overlay::WorldPoint head, base;
+    fusionui::screens::hud::Nameplate look;
+};
+
+struct Target {
+    std::uint32_t id{};
+    Standing standing{};
+    ImU32 color{};
+    bool expanded{};
+    std::string healthText;
+    std::vector<fusionui::screens::hud::Resistance> resistances;
+    int encounter{};  // hudrules::EncounterLevel
+};
+
+overlay::WorldPoint HeadAnchor(RE::Actor& actor);
+void Sample(RE::PlayerCharacter* player, RE::Actor* target, Options options);
+// Game thread, every frame.
+void Track();
+void Clear();
+// Empty while nameplates are off or the sample is stale. Any thread.
+std::vector<Plate> Plates();
+std::optional<Target> CurrentTarget();
+// Game thread.
+std::vector<std::string> Dots(RE::Actor& actor);
+}
