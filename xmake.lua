@@ -19,6 +19,7 @@ if os.scriptdir() == os.projectdir() then
     set_project("FusionHUD")
     set_version("1.4.0")
     set_languages("c++23")
+    set_encodings("utf-8")
     set_warnings("allextra")
 
     add_rules("mode.debug", "mode.releasedbg")
