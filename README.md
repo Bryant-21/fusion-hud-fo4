@@ -10,6 +10,21 @@ FO4's own HUD data, hides the stock widgets it redraws, and draws the compass, c
 nameplates, damage numbers, quick loot and item hover. Other mods add their own HUD data (item
 stars, notices, team rows and so on) through its provider API.
 
+## Third-party layout elements
+
+Resolve `FUSIONHUD_RegisterLayoutV1` from `FusionHUD.dll` at startup using
+[`fusionhud::RegisterLayoutV1`](include/fusionhud/Layout.h). Pass a batch of elements
+with stable, mod-specific keys, localized labels, default bounds and draw callbacks.
+Registration copies the strings and accepts the whole batch or returns false.
+Keep your original drawing path available for older hosts or rejected batches.
+Use only one drawing path after registration.
+
+Draw into the current HUD canvas in 1920×1080 stage coordinates. In preview mode
+draw a representative sample even when gameplay would hide the element.
+The editor applies movement, scaling, visibility and snapping. Each style and named
+preset stores its transforms under `provider_<key>` in `hud_layout.toml`.
+The main provider ABI is unchanged.
+
 ## FusionHUD.toml
 
 Lives at `Data/F4SE/Plugins/FusionHUD.toml`. The easy way to change it is in game: pause menu, MOD SETTINGS, Hud. Most changes apply at once or the next time the menu or screen opens; the two Pip-Boy Tabs keys need a restart. Booleans are `true` or `false`. Missing keys use the defaults below. A feature's own switch is `bEnabled`; turning it off leaves that part of the game to Fallout 4 or another UI mod.

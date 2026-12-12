@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "core/HudParts.h"
 #include "hud/Client.h"
 #include "hud/Pull.h"
 #include "hud/Overlay.h"
@@ -160,6 +161,7 @@ public:
                     frame->model.enemy->screenPosition = point ? fo4hud::Project(point->x, point->y, point->z, ImVec2{1, 1}) : std::nullopt;
                 }
                 hud::Draw(frame->model, palette);
+                fusionhud::parts::Draw();
                 lastDrawn = published.load();
             }
             if (extras) {

@@ -3,6 +3,7 @@
 // hide is saved; H (or a row's eye) hides a piece only while editing, to reach what it covers.
 #include "fusionhud/Hud.h"
 #include "core/HudLayout.h"
+#include "core/HudParts.h"
 #include "core/HudLayoutEditorRules.h"
 
 #include <array>
@@ -10,6 +11,7 @@
 #include <vector>
 
 namespace fusionui::screens::hudlayout {
+    namespace parts = fusionhud::parts;
     namespace hl = core::hudlayout;
 
     class Editor {
@@ -32,20 +34,20 @@ namespace fusionui::screens::hudlayout {
         bool Save();
         void LoadPresets();
         void DrawSamples(const hud::Palette& palette) const;
-        void HandleCanvas(const std::array<hl::Rect, hl::kCount>& boxes, float base);
+        void HandleCanvas(const std::array<hl::Rect, parts::total>& boxes, float base);
         void HandleKeys(Result& result);
-        void DrawOverlay(const std::array<hl::Rect, hl::kCount>& boxes, float base) const;
-        void DrawPanel(Result& result, float base, const std::array<hl::Rect, hl::kCount>& defaults);
+        void DrawOverlay(const std::array<hl::Rect, parts::total>& boxes, float base) const;
+        void DrawPanel(Result& result, float base, const std::array<hl::Rect, parts::total>& defaults);
         void DrawList(const std::vector<fusionhud::layouteditor::Row>& rows);
         void DrawSelection();
         void Pick(hl::Id id, bool add);
         bool Selected(hl::Id id) const;
 
         hl::Family family_{};
-        hl::Layout working_, dragOrigin_;
-        hl::History history_;
+        parts::State working_, dragOrigin_;
+        parts::History history_;
         std::vector<hl::Id> selected_;
-        std::array<bool, hl::kCount> editorHidden_{};
+        std::array<bool, parts::total> editorHidden_{};
         bool grid_ = true, snap_ = true, dragging_ = false, opened_ = false, panelMinimized_ = false, presetsOpen_ = false;
         std::array<bool, fusionhud::layouteditor::kAreaCount> areaOpen_{};
         hl::Id reveal_ = hl::Id::None, listHovered_ = hl::Id::None;

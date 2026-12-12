@@ -40,6 +40,7 @@ namespace fusionui::screens::hudlayout {
         bool Pressed(ImGuiKey key) { return ImGui::IsKeyPressed(key, false); }
 
         std::string Name(hl::Id id) {
+            if (static_cast<std::size_t>(id) >= hl::kCount) return std::string(parts::Components()[static_cast<std::size_t>(id) - 1].label);
             const auto& info = hl::InfoOf(id);
             return fusionhud::i18n::Text("$FusionHUD_LayoutPart_" + std::string(info.key), info.label);
         }
@@ -63,7 +64,8 @@ namespace fusionui::screens::hudlayout {
 
     void Editor::Open() {
         family_ = fo4hud::layout::CurrentFamily();
-        working_ = fo4hud::layout::Saved(family_);
+        working_ = parts::Read(hl::Load(fo4hud::layout::File()), family_);
+        working_.builtin = fo4hud::layout::Saved(family_);
         history_.Reset(working_);
         selected_.clear();
         editorHidden_ = {};
@@ -85,12 +87,13 @@ namespace fusionui::screens::hudlayout {
     bool Editor::Save() {
         const auto family = family_;
         const auto layout = working_;
-        if (!hl::Update(fo4hud::layout::File(), [&](hl::cfg::Document& document) { hl::Write(document, family, layout); })) {
+        if (!hl::Update(fo4hud::layout::File(), [&](hl::cfg::Document& document) { parts::Write(document, family, layout); })) {
             const auto file = fo4hud::layout::File().filename().string();
             status_ = std::vformat(fusionhud::i18n::Text("$FusionHUD_CouldNotSaveFile", "Could not save {}"), std::make_format_args(file));
             return false;
         }
-        fo4hud::layout::SetSaved(family_, working_);
+        fo4hud::layout::SetSaved(family_, working_.builtin);
+        parts::Invalidate();
         return true;
     }
 
@@ -148,7 +151,7 @@ namespace fusionui::screens::hudlayout {
         const float base = hl::StageScale(io.DisplaySize.x, io.DisplaySize.y, fo4::kFo76Stage.w, fo4::kFo76Stage.h);
 
         std::erase_if(selected_, [&](hl::Id id) { return editorHidden_[static_cast<std::size_t>(id)]; });
-        const auto shown = fusionhud::layouteditor::Shown(working_, editorHidden_);
+        const auto shown = fusionhud::layouteditor::Shown(working_.builtin, editorHidden_);
         fo4hud::layout::Use(&shown, 0.25F);
         fo4hud::Begin("##hud-layout-editor", fo4::kFo76Stage);
         if (grid_) {
@@ -160,13 +163,14 @@ namespace fusionui::screens::hudlayout {
             list->AddLine({0, io.DisplaySize.y / 2}, {io.DisplaySize.x, io.DisplaySize.y / 2}, IM_COL32(255, 255, 255, 40));
         }
         DrawSamples(palette);
-        std::array<hl::Rect, hl::kCount> boxes{}, defaults{};
+        std::array<hl::Rect, parts::total> boxes{}, defaults{};
         for (const auto& info : hl::kComponents) {
             if (!hl::Editable(family_, info.id)) continue;
             const auto index = static_cast<std::size_t>(info.id);
             defaults[index] = fo4hud::layout::DefaultBox(info.id);
             if (!editorHidden_[index]) boxes[index] = fo4hud::layout::Box(info.id);
         }
+        parts::Preview(working_, editorHidden_, boxes, defaults);
         HandleCanvas(boxes, base);
         DrawOverlay(boxes, base);
         fo4hud::End();
@@ -179,14 +183,14 @@ namespace fusionui::screens::hudlayout {
         return result;
     }
 
-    void Editor::HandleCanvas(const std::array<hl::Rect, hl::kCount>& boxes, float base) {
+    void Editor::HandleCanvas(const std::array<hl::Rect, parts::total>& boxes, float base) {
         const auto& io = ImGui::GetIO();
         const auto mouse = io.MousePos;
         const bool overPanel = panel_.Contains(mouse.x, mouse.y);
         hovered_ = hl::Id::None;
         if (!overPanel && !dragging_) {
             float smallest = FLT_MAX;
-            for (const auto& info : hl::kComponents) {
+            for (const auto& info : parts::Components()) {
                 const auto& box = boxes[static_cast<std::size_t>(info.id)];
                 if (!box.Empty() && box.Contains(mouse.x, mouse.y) && box.Area() < smallest) {
                     smallest = box.Area();
@@ -229,7 +233,7 @@ namespace fusionui::screens::hudlayout {
                 }
                 if (snap_ && !io.KeyAlt) {
                     std::vector<float> xs{0, io.DisplaySize.x / 2, io.DisplaySize.x}, ys{0, io.DisplaySize.y / 2, io.DisplaySize.y};
-                    for (const auto& info : hl::kComponents) {
+                    for (const auto& info : parts::Components()) {
                         const auto& box = boxes[static_cast<std::size_t>(info.id)];
                         if (box.Empty() || Selected(info.id)) continue;
                         xs.insert(xs.end(), {box.x0, (box.x0 + box.x1) / 2, box.x1});
@@ -283,11 +287,11 @@ namespace fusionui::screens::hudlayout {
         }
     }
 
-    void Editor::DrawOverlay(const std::array<hl::Rect, hl::kCount>& boxes, float base) const {
+    void Editor::DrawOverlay(const std::array<hl::Rect, parts::total>& boxes, float base) const {
         auto* list = fo4::Canvas();
         const auto& io = ImGui::GetIO();
         const ImU32 accent = fo76::theme::MenuInk() | IM_COL32_A_MASK;
-        for (const auto& info : hl::kComponents) {
+        for (const auto& info : parts::Components()) {
             const auto& box = boxes[static_cast<std::size_t>(info.id)];
             if (box.Empty()) continue;
             const bool selected = Selected(info.id), hovered = info.id == hovered_ || info.id == listHovered_,
@@ -313,7 +317,7 @@ namespace fusionui::screens::hudlayout {
         else selected_.push_back(id);
     }
 
-    void Editor::DrawPanel(Result& result, float base, const std::array<hl::Rect, hl::kCount>& defaults) {
+    void Editor::DrawPanel(Result& result, float base, const std::array<hl::Rect, parts::total>& defaults) {
         namespace theme = modern::theme;
         namespace w = modern::w;
         namespace icon = modern::icon;
@@ -385,14 +389,15 @@ namespace fusionui::screens::hudlayout {
             }
             ImGui::SameLine();
             if (w::Button(fusionhud::i18n::Text("$FusionHUD_Minimal", "Minimal").c_str())) {
-                working_ = hl::Minimal();
+                working_ = {};
+                working_.builtin = hl::Minimal();
                 Commit();
             }
             std::string remove;
             for (const auto& name : presets_) {
                 ImGui::PushID(name.c_str());
                 if (w::Button(name.c_str())) {
-                    working_ = hl::Read(hl::Load(fo4hud::layout::File()), family_, name);
+                    working_ = parts::Read(hl::Load(fo4hud::layout::File()), family_, name);
                     Commit();
                 }
                 ImGui::SameLine(0, theme::Px(2));
@@ -411,7 +416,7 @@ namespace fusionui::screens::hudlayout {
             if (w::Button(fusionhud::i18n::Text("$FusionHUD_SavePreset", "Save preset").c_str(), !name.empty(), {saveWidth, 0})) {
                 const auto family = family_;
                 const auto layout = working_;
-                if (hl::Update(fo4hud::layout::File(), [&](hl::cfg::Document& document) { hl::Write(document, family, layout, name); })) {
+                if (hl::Update(fo4hud::layout::File(), [&](hl::cfg::Document& document) { parts::Write(document, family, layout, name); })) {
                     presetName_[0] = '\0';
                     LoadPresets();
                 } else {
@@ -427,7 +432,7 @@ namespace fusionui::screens::hudlayout {
         ImGui::BeginChild("##components", {0, -footer});
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {style.FramePadding.x, theme::Px(2)});
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {style.ItemSpacing.x, theme::Px(3)});
-        DrawList(fusionhud::layouteditor::Rows(defaults, fo4::kFo76Stage.w, fo4::kFo76Stage.h));
+        DrawList(fusionhud::layouteditor::Rows(defaults, fo4::kFo76Stage.w, fo4::kFo76Stage.h, parts::Components()));
         ImGui::PopStyleVar(2);
         ImGui::EndChild();
         ImGui::Separator();
@@ -538,7 +543,7 @@ namespace fusionui::screens::hudlayout {
             Commit();
         }
         // World markers ride their world point: shown or hidden, never moved or scaled.
-        if (std::ranges::all_of(selected_, [](hl::Id id) { return hl::InfoOf(id).group == hl::Group::World; })) {
+        if (std::ranges::all_of(selected_, [](hl::Id id) { return static_cast<std::size_t>(id) < hl::kCount && hl::InfoOf(id).group == hl::Group::World; })) {
             w::Muted(fusionhud::i18n::Text("$FusionHUD_LayoutWorldOnly", "Follows its place in the world: show or hide only"));
             return;
         }

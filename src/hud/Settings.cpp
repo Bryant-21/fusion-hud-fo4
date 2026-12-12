@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "core/HudParts.h"
 #include "hud/Settings.h"
 #include "hud/ConfigRules.h"
 #include "hud/ConfigMigration.h"
@@ -138,7 +139,9 @@ namespace fusionhud::settings {
         fusionui::colorblind::Save("off");
         fusionui::uicolors::Save({});
         namespace hl = fusionui::core::hudlayout;
-        hl::Update(fusionui::fo4::hud::layout::File(), layouteditor::ResetLayouts);
+        if (hl::Update(fusionui::fo4::hud::layout::File(), [](hl::cfg::Document& doc) {
+            for (std::size_t i = 0; i < hl::kFamilyCount; ++i) fusionhud::parts::Write(doc, static_cast<hl::Family>(i), {});
+        })) fusionhud::parts::Invalidate();
         for (std::size_t family = 0; family < hl::kFamilyCount; ++family) fusionui::fo4::hud::layout::SetSaved(static_cast<hl::Family>(family), {});
         std::lock_guard lock(effectiveMutex);
         effectiveCache.reset();

@@ -15,7 +15,7 @@ namespace fusionhud::layouteditor {
     // far off the stage instead; give the layout draw a per-piece skip if the editor ever needs it on screen.
     inline constexpr float kOffStage = 100000.0F;
 
-    inline hl::Layout Shown(hl::Layout layout, const std::array<bool, hl::kCount>& hidden) {
+    inline hl::Layout Shown(hl::Layout layout, std::span<const bool> hidden) {
         for (std::size_t i = 0; i < hl::kCount; ++i)
             if (hidden[i]) layout.parts[i].x += kOffStage;
         return layout;
@@ -31,7 +31,7 @@ namespace fusionhud::layouteditor {
     inline constexpr std::size_t kAreaCount = static_cast<std::size_t>(Area::Count);
 
     inline Area AreaOf(hl::Id id, const hl::Rect& box, float stageWidth, float stageHeight) {
-        if (hl::InfoOf(id).group == hl::Group::World) return Area::World;
+        if (static_cast<std::size_t>(id) < hl::kCount && hl::InfoOf(id).group == hl::Group::World) return Area::World;
         const auto third = [](float centre, float size) { return std::clamp(static_cast<int>(centre * 3 / size), 0, 2); };
         return static_cast<Area>(third((box.y0 + box.y1) / 2, stageHeight) * 3 + third((box.x0 + box.x1) / 2, stageWidth));
     }
@@ -40,9 +40,9 @@ namespace fusionhud::layouteditor {
         hl::Id id;
         Area area;
     };
-    inline std::vector<Row> Rows(std::span<const hl::Rect, hl::kCount> defaults, float stageWidth, float stageHeight) {
+    inline std::vector<Row> Rows(std::span<const hl::Rect> defaults, float stageWidth, float stageHeight, std::span<const hl::Info> components = hl::kComponents) {
         std::vector<Row> rows;
-        for (const auto& info : hl::kComponents) {
+        for (const auto& info : components) {
             const auto& box = defaults[static_cast<std::size_t>(info.id)];
             if (info.group != hl::Group::World && box.Empty()) continue;
             rows.push_back({info.id, AreaOf(info.id, box, stageWidth, stageHeight)});
@@ -56,7 +56,7 @@ namespace fusionhud::layouteditor {
         return rows;
     }
 
-    inline void ToggleArea(hl::Layout& layout, std::span<const Row> rows, Area area) {
+    inline void ToggleArea(auto& layout, std::span<const Row> rows, Area area) {
         const auto in = [&](const Row& row) { return row.area == area && hl::Hideable(row.id); };
         const bool show = std::ranges::none_of(rows, [&](const Row& row) { return in(row) && layout[row.id].visible; });
         for (const auto& row : rows)
