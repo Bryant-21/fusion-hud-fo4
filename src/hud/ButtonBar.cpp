@@ -252,7 +252,11 @@ namespace fusionhud::buttonbar {
         };
 
         void AdvanceButtonBar(RE::IMenu* menu, float delta, std::uint64_t time) {
-            g_advance(menu, delta, time);
+            const auto examine = menurefs::Get<RE::ExamineMenu>();
+            // Item inspection owns input and Fusion HUD supplies its hint row. Do not dispatch the same keys through
+            // the underlying movie.
+            const bool inspecting = examine && examine->inspectMode && menurefs::IsOpen<RE::ExamineMenu>();
+            if (!inspecting) g_advance(menu, delta, time);
             Sync(*menu);
         }
     }
