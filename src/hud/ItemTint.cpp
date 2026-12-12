@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "hud/ItemTint.h"
 #include "core/IconTint.h"
+#include "core/PathText.h"
+#include "fusionframework/Paths.h"
 #include "hud/ColorSets.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
@@ -94,11 +96,12 @@ namespace fusionhud::itemtint {
     std::vector<std::string> ColorSetNames() {
         std::vector<std::string> names{std::string(colorsets::kDefaultName)};
         std::error_code error;
-        for (const auto& entry : std::filesystem::directory_iterator(colorsets::kFolder, error)) {
-            auto extension = entry.path().extension().string();
-            std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (!entry.is_regular_file(error) || extension != ".toml") continue;
-            if (auto name = entry.path().stem().string(); name != colorsets::kDefaultName) names.push_back(std::move(name));
+        for (const auto& entry : pathtext::Entries(colorsets::kFolder)) {
+            // Read back through a narrow path: a name the ANSI code page cannot hold is skipped.
+            auto file = fusionframework::paths::AnsiName(entry.path().filename());
+            std::ranges::transform(file, file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (file.empty() || !entry.is_regular_file(error) || !file.ends_with(".toml")) continue;
+            if (auto name = fusionframework::paths::AnsiName(entry.path().stem()); name != colorsets::kDefaultName) names.push_back(std::move(name));
         }
         std::sort(names.begin() + 1, names.end());
         return names;

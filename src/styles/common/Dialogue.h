@@ -29,15 +29,12 @@ namespace fusionhud::dialogue {
 
     struct HistoryView {
         std::vector<history::Entry> entries;
-        int offset{};
+        std::size_t added{};  // Log::Added
+        int steps{};          // scrolled since the last frame, towards the older lines
         bool shown{};
         std::string toggleKey;
     };
-    struct HistoryDrawn {
-        bool over{};
-        int limit{};
-    };
-    HistoryDrawn DrawHistory(const View& view, const HistoryView& history, std::optional<ImVec2> cursor);
+    bool DrawHistory(const HistoryView& history, history::Scroll& scroll, std::optional<ImVec2> cursor);
     // Where the cursor starts for a conversation, in pixels: the screen centre carried by the player's dialogue layout.
     // Call between fusionui::fo4::hud::Begin and End.
     ImVec2 Centre();

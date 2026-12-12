@@ -22,7 +22,8 @@ public:
         const auto* player = RE::PlayerCharacter::GetSingleton();
         const auto& hit = event.hitData;
         auto* actor = event.target ? event.target->As<RE::Actor>() : nullptr;
-        if (!actor) actor = hit.target.get().get();  // player hits carry the victim only in HitData
+        const auto victim = hit.target.get();  // held: the victim's last reference can drop during dispatch
+        if (!actor) actor = victim.get();  // player hits carry the victim only in HitData
         const bool playerCaused = player && (event.cause.get() == player || hit.aggressor.get().get() == player);
         if (player && actor == player && !playerCaused && damage::ValidHit(true, true, true, false, hit.flags.underlying(), hit.healthDamage)) {
             const auto aggressor = hit.aggressor.get();

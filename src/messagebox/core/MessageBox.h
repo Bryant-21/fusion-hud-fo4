@@ -1,14 +1,16 @@
 #pragma once
-// The message box's text and list rules. The stock MessageBoxMenu has no cancel (a Papyrus menu's last button may
-// be anything), so neither does this; the first frames after a message appears ignore Accept, as the stock list's
-// disableInput does, so the key that raised the box doesn't also answer it.
+// The message box's text and list rules. The stock MessageBoxMenu has no cancel; this one's Esc / B presses the last
+// button (Cancel, No or Exit by convention) so no box can trap the player. The first frames after a message appears
+// ignore Accept, as the stock list's disableInput does, so the key that raised the box doesn't also answer it.
 #include "core/HintBarMirror.h"
 #include "fusionui/PadText.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fusionhud::messagebox {
@@ -31,7 +33,7 @@ namespace fusionhud::messagebox {
         return first == std::string::npos ? std::string{} : body.substr(first);
     }
 
-    // A $Controller_Buttons letter as the button it draws (155 UIUtils::GetButtonHTMLFromUserEvent's ButtonCodeToCharMap:
+    // A $Controller_Buttons letter as the button it draws (UIUtils::GetButtonHTMLFromUserEvent's ButtonCodeToCharMap:
     // Xbox upper case, PlayStation lower case, the D-pad t-w); empty for a letter the font has no button for.
     inline std::string_view ControllerButtonName(char glyph) {
         static constexpr std::pair<char, std::string_view> kNames[]{
@@ -70,7 +72,8 @@ namespace fusionhud::messagebox {
             if (html[i] == '&') {
                 static constexpr std::pair<std::string_view, char> kEntities[]{
                     {"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}, {"&nbsp;", ' '}};
-                const auto entity = std::ranges::find_if(kEntities, [&](const auto& e) { return html.substr(i).starts_with(e.first); });
+                // Flash's htmlText getter writes entities in upper case (&NBSP;).
+                const auto entity = std::ranges::find_if(kEntities, [&](const auto& e) { return lower(html.substr(i, e.first.size())) == e.first; });
                 if (entity != std::end(kEntities)) {
                     text += entity->second;
                     i += entity->first.size();
@@ -86,13 +89,17 @@ namespace fusionhud::messagebox {
         return text;
     }
 
+    // Some mods hand the stock button list htmlText (NEC's repair rows: <P ALIGN="CENTER"><TEXTFORMAT TABSTOPS=...>).
+    inline std::string ButtonLabel(std::string_view text) {
+        return text.find("</") == std::string_view::npos ? std::string(text) : CleanBody(TextFromHtml(text));
+    }
+
     // One answer per message. The stock menu stays open while the engine shows its next queued message, so each new
     // message (session) re-arms after kArmSeconds; only the message already answered stays disarmed.
     struct Answer {
         std::uint64_t session{};
         std::uint64_t answered{};
         float age{};
-        // True when `next` is a new message.
         bool Show(std::uint64_t next) {
             if (next == session) return false;
             session = next;
@@ -101,6 +108,23 @@ namespace fusionhud::messagebox {
         }
         bool Armed() const { return age >= kArmSeconds && answered != session; }
         void Press() { answered = session; }
+    };
+
+    // A press waits here for the main thread, and only for the message it was made on: a new message or the menu closing
+    // drops it, so it never answers the next box.
+    struct PendingPress {
+        std::uint64_t session{};
+        std::optional<int> press;
+        void Next() {
+            ++session;
+            press.reset();
+        }
+        bool Press(std::uint64_t on, int button) {
+            if (on != session) return false;
+            press = button;
+            return true;
+        }
+        std::optional<int> Take() { return std::exchange(press, std::nullopt); }
     };
 
     inline int Move(int selected, int delta, int count) { return count <= 0 ? 0 : std::clamp(selected + delta, 0, count - 1); }

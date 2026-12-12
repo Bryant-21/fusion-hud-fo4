@@ -34,6 +34,8 @@ namespace fusionhud::itemicons {
     Lookup Thrown(RE::TESBoundObject& item);
     Runs StackRuns(RE::TESBoundObject& item, const RE::ExtraDataList* extra);
     std::uint64_t Revision();
+    // Any thread. Drops every rendered icon, so each is drawn again when next shown.
+    void Rebuild();
     // Main thread, each HUD or list frame.
     void Tick();
     // Any thread. While true the icon renderer drives the engine's inventory 3D: a 3D preview on screen meanwhile

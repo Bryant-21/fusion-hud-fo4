@@ -38,7 +38,7 @@ namespace fusionhud::rewards {
         return PresentationFor(settings::Effective()->GetString("Notifications", "sRewardPresentation", "auto"));
     }
 
-    std::optional<hud::Reward> Advance(std::optional<hud::Reward> facts, bool gameplay) {
+    std::optional<hud::Reward> Advance(std::optional<hud::Reward> facts, bool gameplay, bool featured) {
         // An item reward without stars from its provider: FusionFramework's legendary answer (B21_Legendary, else the game's).
         if (facts && facts->kind == hud::RewardKind::Item && facts->stars <= 0) {
             auto legendary = fusionframework::items::Legendary(static_cast<const RE::TESBoundObject*>(facts->form),
@@ -47,7 +47,7 @@ namespace fusionhud::rewards {
             if (facts->lines.empty())
                 for (auto& line : legendary.effects) facts->lines.push_back(std::move(line.text));
         }
-        auto shown = facts ? Present(std::move(*facts), Current()) : Shown{};
+        auto shown = facts ? Present(std::move(*facts), Current(), featured) : Shown{};
         if (!shown.message.empty() && gameplay && posted != std::pair{facts->id, shown.message}) {
             posted = {facts->id, shown.message};
             RE::SendHUDMessage::ShowHUDMessage(Added(shown.message).c_str(), nullptr, false, false);

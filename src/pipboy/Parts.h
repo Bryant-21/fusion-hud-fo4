@@ -4,7 +4,10 @@
 #include <string_view>
 #include <vector>
 
+#include "pipboy/core/ItemClass.h"
+
 namespace F4SE { class SerializationInterface; }
+namespace RE { class TESBoundObject; }
 namespace fusionhud::pull { struct Hotkey; }
 
 namespace fusionhud::pipboy {
@@ -26,6 +29,7 @@ namespace fusionhud::pipboy {
     namespace itemclass {
         bool Install(bool classify);
         bool Armed();
+        core::ItemFacts FactsOf(const RE::TESBoundObject* object);
     }
     namespace effecticons {
         bool Install();
@@ -57,7 +61,8 @@ namespace fusionhud::pipboy {
         void Revert();
     }
     namespace tabs {
-        void Install();
+        // The movie also serves the item list, so it loads with tabsOn false and only the tabs stay vanilla.
+        void Install(bool tabsOn, bool questTabsOn);
     }
     namespace mapareas {
         void Install();
@@ -69,6 +74,9 @@ namespace fusionhud::pipboy {
         std::vector<std::uint32_t> ShownPads();
     }
     namespace menuperformance {
+        void Install();
+    }
+    namespace healpreview {
         void Install();
     }
     bool InstallItemCardInput();

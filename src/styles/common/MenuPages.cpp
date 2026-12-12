@@ -1,7 +1,7 @@
 #include "styles/common/MenuPages.h"
-#include "messagebox/core/MessageBox.h"
 #include "styles/common/MenuParts.h"
 #include "hud/UiText.h"
+#include "lockterm/core/LockTerm.h"
 
 #include <algorithm>
 
@@ -9,6 +9,8 @@ namespace fusionhud::menupages {
     using namespace menuparts;
 
     namespace {
+        int g_first{};  // render thread
+
         struct Look {
             Rect list, detail;
             float pitch, font, title, body;
@@ -52,7 +54,8 @@ namespace fusionhud::menupages {
 
         const int count = static_cast<int>(topics.rows.size());
         const int visible = std::max(1, static_cast<int>(list.height / look.pitch));
-        const int first = messagebox::FirstVisible(topics.selected, count, visible);
+        // Scrolls only when the selection leaves the list, so the row under the mouse stays put once the pointer selects it.
+        const int first = g_first = lockterm::ListFirst(g_first, topics.selected, count, visible);
         const bool mouseMoved = ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0;
         kit::Canvas()->PushClipRect(At(list.x, list.y), At(list.x + list.width, list.y + list.height), true);
         for (int i = first; i < count && i < first + visible; ++i) {

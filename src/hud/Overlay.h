@@ -66,9 +66,11 @@ struct VaultBoyBox {
 void Register();
 // Any thread.
 void Publish(std::optional<hud::Frame> frame, std::optional<Extras> extras, std::optional<WorldPoint> enemyWorld = {});
+// Any thread.
+std::vector<hud::HudMessage> Messages();
 bool Drawing();
 bool ExtrasDrawing();
-// The Fallout 76 scheme's cream under that scheme, else 0. Any thread.
+// The fo76 scheme's cream under that scheme, else 0. Any thread.
 ImU32 StockInk();
 // Any thread.
 std::optional<VaultBoyBox> VaultBoySlot();

@@ -5,10 +5,27 @@
 // Only a larger grid's miss (the Favorites wheel's 128 grid) asks for a fresh full render.
 #include "fusionframework/icons/Cache.h"
 
+#include <deque>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 
 namespace fusionhud::itemicons {
+    // The front is worked from a copy with the lock free, and stays queued so no row queues it again. Only the stepping
+    // thread may remove entries. True: that was the last one.
+    template <class Request, class Work, class Popped>
+    bool StepFront(std::mutex& mutex, std::deque<Request>& queue, Work&& work, Popped&& popped) {
+        std::unique_lock lock(mutex);
+        if (queue.empty()) return false;
+        const Request request = queue.front();
+        lock.unlock();
+        if (!work(request)) return false;
+        lock.lock();
+        queue.pop_front();
+        popped();
+        return queue.empty();
+    }
+
     class RenderedIcons {
     public:
         bool Wanted(const std::string& key) { return !full.Find(key) && (larger.contains(key) || !list.Find(key)); }

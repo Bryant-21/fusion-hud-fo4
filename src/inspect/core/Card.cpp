@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <map>
 #include <limits>
 #include <utility>
 
@@ -157,6 +158,17 @@ namespace fusionhud::inspect {
             return value;
         }
 
+        std::string PerProjectile(double damage) {
+            return damage < 10.0 ? std::format("{}", std::round(damage * 10.0) / 10.0) : std::to_string(std::lround(damage));
+        }
+
+        std::string Lasting(std::string value, double duration) {
+            const long seconds = std::lround(duration);
+            if (value.empty() || seconds <= 0) return value;
+            if (seconds < 60) return std::format("{} / {}s", value, seconds);
+            return seconds % 60 ? std::format("{} / {}m {}s", value, seconds / 60, seconds % 60) : std::format("{} / {}m", value, seconds / 60);
+        }
+
         int Compare(int diffRating) { return std::clamp(diffRating, -3, 3); }
 
         // Shown once the change reaches the row's last decimal, as the difference of the values the card shows (FO4 cuts
@@ -179,6 +191,44 @@ namespace fusionhud::inspect {
     }
 
     bool ShowsCharge(const WeaponStats& weapon) { return weapon.holdToCharge && weapon.fullPowerSeconds > 0.0; }
+
+    void CompareDamage(std::vector<SourceRow>& rows, std::span<const std::pair<int, double>> original) {
+        if (original.empty()) return;
+        for (auto& row : rows) {
+            if (PlaceOf(row) != Place::kDamage || !row.number) continue;
+            const auto was = std::ranges::find(original, row.damageType, &std::pair<int, double>::first);
+            row.originalValue = was == original.end() ? 0.0 : was->second;
+            row.difference = *row.number - *row.originalValue;
+            if (row.diffRating * row.difference <= 0.0) row.diffRating = row.difference > 0.0 ? 1 : row.difference < 0.0 ? -1 : 0;
+        }
+    }
+
+    void ClearComparison(std::vector<SourceRow>& rows) {
+        for (auto& row : rows) {
+            row.difference = 0.0;
+            row.diffRating = 0;
+            row.originalValue.reset();
+        }
+    }
+
+    SustenanceChange SustenanceOf(const Sustenance& item) {
+        // The script floors, raises a gain to the stage's least and caps it.
+        const auto change = [&](double share) { return static_cast<int>(std::floor(item.price * share)); };
+        const auto gain = [](int amount, std::span<const int, 6> least, int stage, int most) {
+            return std::clamp(amount, least[static_cast<std::size_t>(std::clamp(stage, 0, 5))], most);
+        };
+        constexpr std::array leastFood{12, 12, 12, 24, 24, 56}, leastWater{8, 8, 10, 18, 24, 30};
+        SustenanceChange out;
+        if (item.food) out.food += gain(change(1.0), leastFood, item.hungerStage, 231);
+        else if (item.hungers) out.food += change(-0.65);
+        if (item.quenches) out.water += gain(change(1.0), leastWater, item.thirstStage, 167);
+        else if (item.parches) out.water += change(-0.5);
+        if (item.cola) {
+            out.food += change(-0.2);
+            out.water += gain(change(0.4), leastWater, item.thirstStage, 167);
+        }
+        return out;
+    }
 
     Card BuildCard(const CardInput& input) {
         Card card{.title = input.title,
@@ -215,6 +265,15 @@ namespace fusionhud::inspect {
             at(place).push_back(FromSource(row));
             // Weight keeps both decimals; a plain number would lose its trailing zeros.
             if (place == Place::kWeight && row.number) at(place).back().value = std::format("{:.2f}", *row.number);
+        }
+        if (input.kind == ItemKind::kWeapon && input.weapon) {
+            card.projectiles = input.weapon->projectiles;
+            // The strongest of each type: an effect often comes again under other conditions.
+            std::map<int, std::pair<long, int>> overTime;
+            for (const auto& effect : input.weapon->overTime)
+                overTime[effect.damageType] = std::max(overTime[effect.damageType], std::pair{std::lround(effect.perSecond * effect.seconds), effect.seconds});
+            for (const auto& [type, effect] : overTime)
+                if (effect.first > 0) damage.parts.push_back({.value = std::format("{} / {}s", effect.first, effect.second), .damageType = type, .overTime = true});
         }
         if (!damage.parts.empty()) at(Place::kDamage).push_back(std::move(damage));
         if (!resist.parts.empty()) at(Place::kResist).push_back(std::move(resist));
@@ -296,16 +355,20 @@ namespace fusionhud::inspect {
             case 4: return "damage.energy";
             case 5: return "damage.cold";
             case 6: return "damage.radiation";
+            case kBleedDamageType: return "damage.bleed";
             default: return weapon ? "stat.damage" : "";
         }
     }
 
     std::string StatLabel(std::string_view key, const Translate& translate) {
-        if (key == "$dmg") return fusionhud::i18n::Text("$dmg", "Damage");
+        // Fallout 4's own Japanese table has these four in English.
+        if (key == "$dmg") return fusionhud::i18n::Text("$FusionHUD_CardDamage", "Damage");
+        if (key == kFood) return fusionhud::i18n::Text("$FusionHUD_CardFood", "Food");
+        if (key == kWater) return fusionhud::i18n::Text("$FusionHUD_CardWater", "Water");
         if (key == "$dr") return fusionhud::i18n::Text("$FusionHUD_DamageResist", "Damage Resist");
-        if (key == "$ROF") return fusionhud::i18n::Text("$ROF", "Fire Rate");
-        if (key == "$rng") return fusionhud::i18n::Text("$rng", "Range");
-        if (key == "$acc") return fusionhud::i18n::Text("$acc", "Accuracy");
+        if (key == "$ROF") return fusionhud::i18n::Text("$FusionHUD_CardFireRate", "Fire Rate");
+        if (key == "$rng") return fusionhud::i18n::Text("$FusionHUD_CardRange", "Range");
+        if (key == "$acc") return fusionhud::i18n::Text("$FusionHUD_CardAccuracy", "Accuracy");
         if (key == "$APCost") return fusionhud::i18n::Text("$FusionHUD_APCost", "AP Cost");
         if (key == "$CAPACITY") return fusionhud::i18n::Text("$FusionHUD_Capacity", "Capacity");
         if (key == "$ATTACKMODE") return fusionhud::i18n::Text("$FusionHUD_FireMode", "Fire Mode");
@@ -377,7 +440,11 @@ namespace fusionhud::inspect {
                     const bool weapon = row.label == "$dmg";
                     bool first = true;
                     for (const auto& part : row.parts) {
-                        item.stats.push_back({first ? StatLabel(row.label, translate) : std::string{}, part.value, {},
+                        // FO4's damage is the whole shot's, split between its projectiles.
+                        const auto total = part.number ? part.number : Number(part.value);
+                        const auto shown = weapon && card.projectiles > 1 && !part.overTime && total
+                                               ? std::format("{} x {}", PerProjectile(*total / card.projectiles), card.projectiles) : part.value;
+                        item.stats.push_back({first ? StatLabel(row.label, translate) : std::string{}, shown, {},
                                               std::string(DamageIcon(part.damageType, weapon)), compare(part.diffRating),
                                               change(row.label, part)});
                         first = false;
@@ -388,12 +455,17 @@ namespace fusionhud::inspect {
                     item.stats.push_back({StatLabel(row.label, translate), value(row), "stat.ammo", {}, 0, change(row.label, row)});
                     break;
                 default:
+                    if (!row.components.empty()) {
+                        for (const auto& part : row.components)
+                            item.stats.push_back({StatLabel(part.text, translate), std::to_string(part.count), part.taggedForSearch ? "item.tagged" : ""});
+                        break;
+                    }
                     if (row.label == "$wt") {
                         if (const auto n = Number(row.value)) item.weight = static_cast<float>(*n);
                         item.weightDelta = change(row.label, row);
                         break;
                     }
-                    item.stats.push_back({StatLabel(row.label, translate), value(row), {}, {}, compare(row.diffRating), change(row.label, row)});
+                    item.stats.push_back({StatLabel(row.label, translate), Lasting(value(row), row.duration), {}, {}, compare(row.diffRating), change(row.label, row)});
                     break;
             }
         }

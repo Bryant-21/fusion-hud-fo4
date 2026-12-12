@@ -39,10 +39,15 @@ public:
     void Draw(const fusionui::FrameContext& frame) override
     {
         table::Begin(frame.d3d, fusionframework::paths::GameRoot() / "Data");
-        // The snapshot also lets the opponent take its due move, so it is read every frame.
-        const auto needed = g_api->snapshot(nullptr, 0);
-        text_.resize(needed);
-        g_api->snapshot(text_.data(), needed);
+        // The snapshot also lets the opponent take its due move, so it is read every frame; that move can grow it
+        // between the size query and the read.
+        auto needed = g_api->snapshot(nullptr, 0);
+        for (int tries = 0; tries < 3; ++tries) {
+            text_.resize(needed);
+            const auto got = g_api->snapshot(text_.data(), needed);
+            if (got <= needed) break;
+            needed = got;
+        }
         if (std::string_view(text_.c_str()) != last_) {
             last_ = text_.c_str();
             session_ = nlohmann::json::parse(last_, nullptr, false);
@@ -54,7 +59,14 @@ public:
         }
         // The dim stays: the tables have no backing panel, so the cards and chips would sit straight on the live world.
         fusionui::fo4::BeginMenu("##fusionhud-minigames", 0.65F, fusionui::fo4::kFo76Stage);
-        const auto intent = view::Draw(session_, state_, frame.deltaSeconds, age_ >= messagebox::kArmSeconds, refused_);
+        view::Intent intent;
+        try {
+            intent = view::Draw(session_, state_, frame.deltaSeconds, age_ >= messagebox::kArmSeconds, refused_);
+        } catch (const nlohmann::json::exception& e) {
+            // A field of a type this build does not read: leave the table, as the player could no longer.
+            spdlog::error("Legends minigames: snapshot unreadable ({}); left the table", e.what());
+            intent = {.leave = true};
+        }
         fusionui::fo4::EndMenu();
         refused_ = false;
         if (intent.leave) {

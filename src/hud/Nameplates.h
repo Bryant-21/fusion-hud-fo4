@@ -22,15 +22,19 @@ struct Target {
     std::string healthText;
     std::vector<fusionui::screens::hud::Resistance> resistances;
     int encounter{};  // hudrules::EncounterLevel
+    std::string weapon;
 };
 
 overlay::WorldPoint HeadAnchor(RE::Actor& actor);
+bool Pet(RE::Actor& actor, bool teammate);
 void Sample(RE::PlayerCharacter* player, RE::Actor* target, Options options);
 // Game thread, every frame.
 void Track();
 void Clear();
 // Empty while nameplates are off or the sample is stale. Any thread.
 std::vector<Plate> Plates();
+// Any thread.
+bool Any();
 std::optional<Target> CurrentTarget();
 // Game thread.
 std::vector<std::string> Dots(RE::Actor& actor);

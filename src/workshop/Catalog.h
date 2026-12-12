@@ -27,10 +27,17 @@ namespace fusionhud::workshop::engine {
     };
 
     Tree ReadTree();
+    // The engine builds its menu tree only in Workshop::StartWorkshop, so a tree read once holds until this moves
+    // (every WorkshopModeEvent bumps it).
+    std::uint64_t TreeGeneration();
+    void WorkshopModeChanged();
     Node* Resolve(const Entry& entry);
     bool Within(const Entry& entry, const std::vector<std::uint32_t>& folder);
 
     RecipeFacts Facts(const Entry& entry, RE::TESObjectREFR* workshop, bool queryCosts);
+    // The base a recipe names. A turret built from a leveled list wears a temporary base of its own (GetObjectReference),
+    // as TESObjectREFR::GetOriginalObjectReference, which the engine's workshop matches recipes by.
+    const RE::TESForm* RecipeBase(const RE::TESObjectREFR& ref);
     std::uint32_t StoredCount(const RE::TESForm* object);
     std::uint32_t AvailableCount(const Entry& entry, RE::TESObjectREFR* workshop);
     bool StageReplacement(const Entry& entry);
@@ -50,7 +57,7 @@ namespace fusionhud::workshop::engine {
 
     struct EditTarget {
         std::uint32_t id{};
-        RE::TESObjectREFR* ref{};  // valid this frame only
+        RE::ObjectRefHandle ref;  // kept across reads: stores, scraps and Sim Settlements 2 plot rebuilds delete it
         bool holding{}, wire{}, canWire{}, canRepair{};
         std::string label;
         std::uint32_t built{}, stored{};

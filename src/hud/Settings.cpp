@@ -28,7 +28,13 @@ namespace fusionhud::settings {
         void MigrateOnce() {
             static std::once_flag migrated;
             std::call_once(migrated, [] {
-                if (auto doc = Store().Load(); MigrateCrosshairStates(doc)) Store().Update([](auto& file) { MigrateCrosshairStates(file); });
+                auto doc = Store().Load();
+                const bool crosshair = MigrateCrosshairStates(doc), icons = MigrateItemIcons(doc), pipboyList = MigratePipboyList(doc);
+                if (crosshair || icons || pipboyList) Store().Update([](auto& file) {
+                    MigrateCrosshairStates(file);
+                    MigrateItemIcons(file);
+                    MigratePipboyList(file);
+                });
             });
         }
     }
@@ -66,8 +72,17 @@ namespace fusionhud::settings {
     }
     namespace {
         std::mutex effectiveMutex;
-        std::shared_ptr<const fusionframework::config::Document> effectiveCache;
-        std::chrono::steady_clock::time_point effectiveUntil;
+        std::shared_ptr<const fusionframework::config::Document> effectiveCache, loadedCache;
+        std::chrono::steady_clock::time_point effectiveUntil, loadedUntil;
+    }
+
+    std::shared_ptr<const fusionframework::config::Document> Loaded() {
+        const auto now = std::chrono::steady_clock::now();
+        std::lock_guard lock(effectiveMutex);
+        if (loadedCache && now < loadedUntil) return loadedCache;
+        loadedCache = std::make_shared<const fusionframework::config::Document>(Load());
+        loadedUntil = now + std::chrono::seconds(1);
+        return loadedCache;
     }
 
     std::shared_ptr<const fusionframework::config::Document> Effective() {
@@ -77,6 +92,8 @@ namespace fusionhud::settings {
         auto document = Load();
         for (const auto& row : config::OverridesFor(config::ParseElements(document.GetString("General", "sElements", "on"))))
             document.Set(std::string(row.section), std::string(row.key), row.value);
+        if (document.GetBool("Workbench", "bUseOriginalMenus", false))
+            for (const auto& row : config::OriginalWorkbenchOverrides()) document.Set(std::string(row.section), std::string(row.key), row.value);
         effectiveCache = std::make_shared<const fusionframework::config::Document>(std::move(document));
         effectiveUntil = now + std::chrono::seconds(1);
         return effectiveCache;
@@ -87,7 +104,7 @@ namespace fusionhud::settings {
         static std::atomic<config::Elements> value{config::Elements::On};
         const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
         if (now >= next.load(std::memory_order_relaxed)) {
-            value = config::ParseElements(Load().GetString("General", "sElements", "on"));
+            value = config::ParseElements(Store().LoadShared()->GetString("General", "sElements", "on"));
             next = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(1)).count();
         }
         return value;
@@ -112,17 +129,20 @@ namespace fusionhud::settings {
         if (colorblind) fusionui::colorblind::Save(*colorblind);
         std::lock_guard lock(effectiveMutex);
         effectiveCache.reset();
+        loadedCache.reset();
         return written;
     }
     bool Reset() {
         const bool written = Store().Reset();
         gamestyle::Save(gamestyle::Choice{});
         fusionui::colorblind::Save("off");
+        fusionui::uicolors::Save({});
         namespace hl = fusionui::core::hudlayout;
         hl::Update(fusionui::fo4::hud::layout::File(), layouteditor::ResetLayouts);
         for (std::size_t family = 0; family < hl::kFamilyCount; ++family) fusionui::fo4::hud::layout::SetSaved(static_cast<hl::Family>(family), {});
         std::lock_guard lock(effectiveMutex);
         effectiveCache.reset();
+        loadedCache.reset();
         return written;
     }
 }

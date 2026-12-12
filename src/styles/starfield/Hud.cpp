@@ -23,7 +23,7 @@ namespace fusionui::styles::starfield {
         constexpr float kMagickaRow = 26;
 
         constexpr ImU32 sfRed = kRed;
-        ImU32 HostileRed() { return colorblind::Recolor(colorblind::Role::Hostile, sfRed); }
+        ImU32 HostileRed() { return uicolors::Color(uicolors::Role::Enemy, colorblind::Recolor(colorblind::Role::Hostile, sfRed)); }
         std::atomic<bool> starfieldScheme{};
 
         // Flash GlowFilter (blur 10, strength 0.7 on the Health / Boost fills) as stacked translucent rects.
@@ -39,11 +39,8 @@ namespace fusionui::styles::starfield {
             Meter(x, y, width, height, value, ink);
             Glow(x, y, width * std::clamp(value, 0.0F, 1.0F), height, ink);
         }
-        // Health_mc's soft DropShadowFilter (blur 4, distance 4 at 45 degrees) under a #CCCCCC 12-pt label.
         void SoftLabel(float x, float y, std::string_view text, ImU32 ink, Align align) {
             const float alpha = static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255;
-            for (const auto [dx, dy] : {std::pair{1.4F, 1.4F}, {2.4F, 2.4F}, {1.9F, 2.9F}, {2.9F, 1.9F}})
-                Text(x + dx, y + dy, 8, text, Fade(kit::Black, alpha * 0.22F), align, true, 0, 0.2F);
             Text(x, y, 8, text, Fade(ink, alpha * 0.8F), align, true, 0, 0.2F);
         }
         // A mission marker's icon without a colour of its own takes Starfield's cyan (the colorblind palette's quest colour);
@@ -129,7 +126,8 @@ namespace fusionui::styles::starfield {
     void SetScheme(bool starfield) { starfieldScheme = starfield; }
     bool Scheme() { return starfieldScheme.load(); }
 
-    void HealthGroup(const Health& health, const Palette& palette, float alpha, const Fades& fades) {
+    void HealthGroup(const Health& health, const Palette& colors, float alpha, const Fades& fades) {
+        const auto palette = HealthPalette(colors, health);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Health);
         Anchor(Edge::Right);
@@ -139,8 +137,10 @@ namespace fusionui::styles::starfield {
         const auto ink = Fade(palette.hud, alpha);
         constexpr float x = 1553.6F / 1.5F, y = 941.65F / 1.5F;
         const float rads = std::clamp(health.rads, 0.0F, 1.0F);
-        GlowMeter(x, y, 200, 8, std::clamp(health.hp, 0.0F, 1 - rads), ink);
-        Box(x + 200 - rads * 200, y, rads * 200, 8, Fade(palette.hostile, alpha));
+        const float hp = std::clamp(health.hp, 0.0F, 1 - rads);
+        GlowMeter(x, y, 200, 8, hp, Fade(ink, health.flashOpacity.value_or(1)));
+        if (const float healed = health.Healed(); healed > hp) Box(x + 200 * hp, y, 200 * (healed - hp), 8, Fade(ink, 0.45F));
+        Box(x + 200 - rads * 200, y, rads * 200, 8, Fade(RadsInk(palette), alpha * health.radsFlashOpacity.value_or(1)));
         SoftLabel(x, 923.0F / 1.5F, fusionhud::i18n::Text("$FusionHUD_HealthCaps", "HEALTH"), ink, Align::Left);
         SoftLabel(x + 200, 923.0F / 1.5F, health.value, ink, Align::Right);
         if (health.glow > 0) {
@@ -152,10 +152,10 @@ namespace fusionui::styles::starfield {
         }
         fusionui::fo4::hud::Part radiation(fusionui::fo4::hud::LayoutId::Radiation);
         Anchor(Edge::Right);
-        if (health.radiation) Icon("hud.rads", x - 18, y + 4, 20, Fade(palette.hostile, radsAlpha));
+        if (health.radiation) Icon("hud.rads", x - 18, y + 4, 20, Fade(RadsInk(palette), radsAlpha));
         DotRow(health.dots, x + TextWidth(8, fusionhud::i18n::Text("$FusionHUD_HealthCaps", "HEALTH"), true, 0.2F) + 6, 923.0F / 1.5F + 5, 11, 14, ink);
         if (health.radsGained > 0)
-            Text(x - 32, y - 3, 12, std::vformat(fusionhud::i18n::Text("$FusionHUD_RadsGained", "+{} RADS"), std::make_format_args(health.radsGained)), Fade(palette.hostile, radsAlpha), Align::Right);
+            Text(x - 32, y - 3, 12, std::vformat(fusionhud::i18n::Text("$FusionHUD_RadsGained", "+{} RADS"), std::make_format_args(health.radsGained)), Fade(RadsInk(palette), radsAlpha), Align::Right);
     }
 
     void RightGroup(const Right& right, const Palette& palette, float alpha, const Fades& fades) {
@@ -174,11 +174,16 @@ namespace fusionui::styles::starfield {
             Text(1751.0F / 1.5F, 967.4F / 1.5F, 20, clip, ink, Align::Right, true, 0, 0.4F);
             Box(1759.3F / 1.5F, 973.6F / 1.5F, 1 / 1.5F, 15.1F / 1.5F, ink);
             Text(1768.9F / 1.5F, 967.4F / 1.5F, 20, reserve, ink, Align::Left, true, 0, 0.2F);
+            // Grown left from EquippedWeaponIconHolder_mc's slot, which a side render is too long for.
+            if (!right.equippedArt.empty()) {
+                const float x1 = 1751.0F / 1.5F - TextWidth(20, clip, true, 0.4F) - 8, y0 = 973.0F / 1.5F, y1 = 1018.0F / 1.5F;
+                ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 120, y0, x1, y1), y0, x1, y1, ink);
+            }
         }
         ink = Fade(palette.hud, alpha * fades.condition);
         if (right.condition >= 0) {
             // EquippedWeaponIconHolder_mc (51 x 45 at 1567, 973); Starfield has no condition, so its row sits below the counts.
-            Weapon(right, 1592.7F / 1.5F, 995.7F / 1.5F, 34, ink);
+            if (right.equippedArt.empty() || !right.ammo) Weapon(right, 1592.7F / 1.5F, 995.7F / 1.5F, 34, ink);
             Text(1036, 696, 8, fusionhud::i18n::Text("$FusionHUD_ConditionCaps", "CONDITION"), ink, Align::Left, true, 0, 0.2F);
         }
         for (const auto& span : screens::hud::ConditionSpans(right, 1108, 1236, 6)) {
@@ -190,13 +195,6 @@ namespace fusionui::styles::starfield {
                 if (condition.overRepaired) Line(span.x0, 696, span.x1, 696, ink, 1.5F);
             }
         }
-        ink = Fade(palette.hud, alpha * fades.explosives);
-        if (right.explosives >= 0) {
-            // EquippedGrenadeIcon_mc left of VerticalDivider2_mc, EquippedGrenadeCount_tf after it.
-            ExplosiveIcon(right, 1740.4F / 1.5F, 1014.2F / 1.5F, 20 / 1.5F, ink);
-            Box(1759.3F / 1.5F, 1006.6F / 1.5F, 1 / 1.5F, 15.1F / 1.5F, ink);
-            Text(1768.9F / 1.5F, 1002.2F / 1.5F, 17.33F, std::to_string(right.explosives), ink, Align::Left, true, 0, 0.4F);
-        }
         const float lift = core::hud::styles::MagickaDrawn() ? kMagickaRow : 0.0F;
         const bool needs = right.hunger >= 0 || right.thirst >= 0;
         ink = Fade(palette.hud, alpha * fades.overheat);
@@ -206,6 +204,16 @@ namespace fusionui::styles::starfield {
             Text(1553.2F / 1.5F, 870.2F / 1.5F - up, 8, fusionhud::i18n::Text("$FusionHUD_Heat", "HEAT"), Fade(ink, 0.8F), Align::Left, true, 0, 0.2F);
         }
         slant.reset();
+        if (right.explosives >= 0) {
+            // Its own slant, as the needs row below: the piece then measures the tilted counter.
+            fusionui::fo4::hud::Part grenades(fusionui::fo4::hud::LayoutId::Grenades);
+            Slant grenadeSlant;
+            ink = Fade(palette.hud, alpha * fades.explosives);
+            // EquippedGrenadeIcon_mc left of VerticalDivider2_mc, EquippedGrenadeCount_tf after it.
+            ExplosiveIcon(right, 1740.4F / 1.5F, 1014.2F / 1.5F, 20 / 1.5F, ink);
+            Box(1759.3F / 1.5F, 1006.6F / 1.5F, 1 / 1.5F, 15.1F / 1.5F, ink);
+            Text(1768.9F / 1.5F, 1002.2F / 1.5F, 17.33F, std::to_string(right.explosives), ink, Align::Left, true, 0, 0.4F);
+        }
         if (needs) {
             // Its own slant about its own pivot, so a moved row tilts as it did in place; the slant ends before the
             // piece, which then measures the tilted row.
@@ -221,7 +229,7 @@ namespace fusionui::styles::starfield {
             }
         }
         Anchor(Edge::Left);
-        ink = Fade(palette.hud, alpha * fades.ap);
+        ink = Fade(ApInk(palette), alpha * fades.ap);
         {
             fusionui::fo4::hud::Part ap(fusionui::fo4::hud::LayoutId::Ap);
             // O2Anim_mc: a 68..90-unit band over the dial's lower half.
@@ -229,11 +237,14 @@ namespace fusionui::styles::starfield {
             if (end < pi) {
                 Arc(53.2F, pi, end, Fade(ink, 0.1F), 19.8F);
                 Arc(53.2F, pi, end, Fade(ink, 0.16F), 16.8F);
-                Arc(53.2F, pi, end, ink, 14.8F);
+                Arc(53.2F, pi, end, Fade(ink, right.flashOpacity.value_or(1)), 14.8F);
             }
             if (const float spent = pi - pi * std::clamp(right.ap, 0.0F, 1.0F); !right.apCosts.empty() && spent < end)
                 Arc(53.2F, end, spent, Fade(ink, 0.35F), 14.8F);
-            Text(watchX - 53.3F, 617.1F, 8, "AP", ink, Align::Center, true, 0, 0.2F);
+            // The far end of the band that fatigue took, as rads on HP.
+            if (const float fatigue = std::clamp(right.fatigue, 0.0F, 1.0F); fatigue > 0)
+                Arc(53.2F, pi * fatigue, 0.0F, Fade(RadsInk(palette), alpha * fades.ap), 14.8F);
+            Text(watchX - 53.3F, 617.1F, 8, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Center, true, 0, 0.2F);
             Text(watchX + 52.7F, 617.1F, 8, "CO2", ink, Align::Center, true, 0, 0.2F);
         }
         fusionui::fo4::hud::Part effectsPart(fusionui::fo4::hud::LayoutId::Effects);
@@ -248,7 +259,7 @@ namespace fusionui::styles::starfield {
             const float x = 211 + static_cast<float>(i % 8) * 26;
             // The first row's icons stand on the watch disc's bottom (radius 74); later rows stack above.
             const float y = watchY + 74 - 9 - static_cast<float>(i / 8) * 31;
-            const auto color = Fade(effect.negative ? palette.hostile : palette.hud, alpha * fades.effects);
+            const auto color = Fade(effect.negative ? WarningInk(palette) : palette.hud, alpha * fades.effects);
             Icon(effect.icon, x, y, 18, color);
             if (effect.remaining >= 0) Meter(x - 9, y + 13, 18, 2, effect.remaining, color);
             if (effect.count > 1) Text(x + 8, y + 1, 10, std::to_string(effect.count), color);
@@ -260,67 +271,83 @@ namespace fusionui::styles::starfield {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Compass);
         Anchor(Edge::Left);
         const auto ink = Fade(palette.hud, alpha);
-        const auto face = At(watchX, watchY);
         auto* list = kit::Canvas();
-        // WatchFaceComponent_mc settled: black disc at 50% under a 10-unit soft shadow, grey rim at 20%.
-        for (int i = 3; i >= 1; --i)
-            list->AddCircleFilled(face, Px(74 + static_cast<float>(i) * 1.6F), Fade(kit::Black, alpha * 0.06F * static_cast<float>(4 - i)), 96);
-        list->AddCircleFilled(face, Px(74), Fade(kit::Black, alpha * 0.5F), 96);
-        list->AddCircle(face, Px(74), Fade(IM_COL32(103, 103, 103, 255), alpha * 0.2F), 96, Px(2));
-        // WatchPointerRotationClip_mc / WatchInertiaRotationClip_mc: 60 rim ticks, long at the quarters; no letters.
-        list->AddCircle(face, Px(64.3F), ink, 96, Px(1));
-        for (int tick = 0; tick < 60; ++tick) {
-            const float angle = (static_cast<float>(tick) * 6 - compass.heading - 90) * pi / 180;
-            const float c = std::cos(angle), s = std::sin(angle);
-            if (tick == 0) {
-                const float side = 2 / 43.5F;
-                const ImVec2 house[]{At(watchX + c * 44, watchY + s * 44), At(watchX + std::cos(angle + side) * 42.5F, watchY + std::sin(angle + side) * 42.5F),
-                                     At(watchX + std::cos(angle + side) * 40, watchY + std::sin(angle + side) * 40),
-                                     At(watchX + std::cos(angle - side) * 40, watchY + std::sin(angle - side) * 40),
-                                     At(watchX + std::cos(angle - side) * 42.5F, watchY + std::sin(angle - side) * 42.5F)};
-                list->AddConvexPolyFilled(house, 5, ink);
-                continue;
+        if (!compass.dial) {
+            const auto face = At(watchX, watchY);
+            // WatchFaceComponent_mc settled: black disc at 50% under a 10-unit soft shadow, grey rim at 20%.
+            for (int i = 3; i >= 1; --i)
+                list->AddCircleFilled(face, Px(74 + static_cast<float>(i) * 1.6F), Fade(kit::Black, alpha * 0.06F * static_cast<float>(4 - i)), 96);
+            list->AddCircleFilled(face, Px(74), Fade(kit::Black, alpha * 0.5F), 96);
+            list->AddCircle(face, Px(74), Fade(IM_COL32(103, 103, 103, 255), alpha * 0.2F), 96, Px(2));
+            // WatchPointerRotationClip_mc / WatchInertiaRotationClip_mc: 60 rim ticks, long at the quarters; no letters.
+            list->AddCircle(face, Px(64.3F), ink, 96, Px(1));
+            for (int tick = 0; tick < 60; ++tick) {
+                const float angle = (static_cast<float>(tick) * 6 - compass.heading - 90) * pi / 180;
+                const float c = std::cos(angle), s = std::sin(angle);
+                if (tick == 0) {
+                    const float side = 2 / 43.5F;
+                    const ImVec2 house[]{At(watchX + c * 44, watchY + s * 44), At(watchX + std::cos(angle + side) * 42.5F, watchY + std::sin(angle + side) * 42.5F),
+                                         At(watchX + std::cos(angle + side) * 40, watchY + std::sin(angle + side) * 40),
+                                         At(watchX + std::cos(angle - side) * 40, watchY + std::sin(angle - side) * 40),
+                                         At(watchX + std::cos(angle - side) * 42.5F, watchY + std::sin(angle - side) * 42.5F)};
+                    list->AddConvexPolyFilled(house, 5, ink);
+                    continue;
+                }
+                const bool major = tick % 15 == 0;
+                const float inner = major ? 38.8F : 41.4F;
+                Line(watchX + c * inner, watchY + s * inner, watchX + c * 43.5F, watchY + s * 43.5F, Fade(ink, major ? 1.0F : 0.6F), major ? 1.33F : 0.7F);
             }
-            const bool major = tick % 15 == 0;
-            const float inner = major ? 38.8F : 41.4F;
-            Line(watchX + c * inner, watchY + s * inner, watchX + c * 43.5F, watchY + s * 43.5F, Fade(ink, major ? 1.0F : 0.6F), major ? 1.33F : 0.7F);
+            // DayCycle_mc shows the planet; here the place.
+            if (!compass.place.empty() || !compass.placeIcon.empty()) {
+                MarkerIcon(compass.placeIcon.empty() ? "compass.location" : compass.placeIcon, watchX, watchY - 4, 30, ink);
+                ArcText({watchX, watchY}, 31, 8, Upper(compass.place), ink);
+            }
         }
-        // DayCycle_mc shows the planet; here the place.
-        if (!compass.place.empty() || !compass.placeIcon.empty()) {
-            MarkerIcon(compass.placeIcon.empty() ? "compass.location" : compass.placeIcon, watchX, watchY - 4, 30, ink);
-            ArcText({watchX, watchY}, 31, 8, Upper(compass.place), ink);
-        }
+        const auto foot = [&](float position) { return fusionhud::helmetdial::Foot(*compass.dial, position, At, {640, 360}); };
+        // The helmet's dial has more room than the watch's rim.
+        const float grow = compass.dial ? 1.6F : 1.0F;
         // OutlineIconsWidget: mission markers ride the 111-unit rim.
         for (const auto& marker : compass.markers) {
             const float angle = (std::clamp(marker.position, -1.0F, 1.0F) * kCompassHalfView - 90) * pi / 180;
-            const float x = watchX + std::cos(angle) * 74, y = watchY + std::sin(angle) * 74;
-            const auto color = Fade(MarkerInk(marker, palette), alpha * marker.alpha * UndiscoveredAlpha(marker));
+            float x = watchX + std::cos(angle) * 74, y = watchY + std::sin(angle) * 74;
+            const auto color = Fade(compass.dial ? CompassInk(marker, palette) : MarkerInk(marker, palette), alpha * marker.alpha * UndiscoveredAlpha(marker));
             constexpr auto style = fusionhud::hudrules::CompassStyle::kStarfield;
-            const float size = marker.isLocation ? 11 * marker.scale
+            const float size = (marker.icon == "compass.enemy" ? 1.0F : grow) * (marker.isLocation ? 11 * marker.scale
                                : marker.frame == "Corpse" ? fusionhud::hudrules::CompassSizes(style).icon * fusionhud::hudrules::CorpseMarkerScale(style)
-                                                          : fusionhud::hudrules::CompassSizes(style).icon;
-            MarkerIcon(marker.icon, x, y, size, color);
+                                                          : fusionhud::hudrules::CompassSizes(style).icon);
+            if (compass.dial) {
+                const auto at = foot(marker.position);
+                x = at.x, y = at.y - 13;
+            }
+            if (const auto mark = CompassMarkKey(marker); !mark.empty()) icons::Draw(list, mark, At(x, y), Px(compass.dial ? 22.0F : 18.0F), color);
+            else MarkerIcon(marker.icon, x, y, size, color);
             if (!marker.isLocation) HeightArrow(list, At, x, y - size / 2, y + size / 2, marker.height, 2, color);
         }
-        const auto inside = [](const CompassMarker& marker, int row) {
+        const float textSize = compass.dial ? 13.0F : 9.0F;
+        const auto inside = [&](const CompassMarker& marker, int row) -> ImVec2 {
+            if (compass.dial) {
+                const auto at = foot(marker.position);
+                return {at.x, at.y - 34 - static_cast<float>(row) * 15};
+            }
             const float angle = (std::clamp(marker.position, -1.0F, 1.0F) * kCompassHalfView - 90) * pi / 180, radius = 57 - static_cast<float>(row) * 10;
             return ImVec2{watchX + std::cos(angle) * radius, watchY + std::sin(angle) * radius};
         };
         const auto x = [&](const CompassMarker& marker) { return inside(marker, 0).x; };
-        const auto width = [](const CompassMarker& marker, const std::string& text) {
-            return TextWidth(9, text) + CompassArrowWidth(marker, 9) + marker.titleStars * 10.0F;
+        const auto width = [&](const CompassMarker& marker, const std::string& text) {
+            return TextWidth(textSize, text) + CompassArrowWidth(marker, textSize) + static_cast<float>(marker.titleStars) * (textSize + 1);
         };
         CompassTexts(compass.markers, x, width, [&](const CompassMarker& marker, const std::string& text, int row) {
             const auto color = Fade(CompassInk(marker, palette), alpha * marker.alpha * UndiscoveredAlpha(marker));
             const auto at = inside(marker, row);
-            const float y = at.y - 5, left = at.x - width(marker, text) / 2;
-            Text(left, y, 9, text, color);
-            const float after = left + TextWidth(9, text);
-            CompassArrow(list, At, after, y + 5, 9, marker.arrow, compass.chevrons, color);
+            const float y = at.y - textSize * 5 / 9, left = at.x - width(marker, text) / 2;
+            Text(left, y, textSize, text, color);
+            const float after = left + TextWidth(textSize, text);
+            CompassArrow(list, At, after, y + textSize * 5 / 9, textSize, marker.arrow, compass.chevrons, color);
             for (int i = 0; i < marker.titleStars; ++i)
-                Icon("legendary.star", after + CompassArrowWidth(marker, 9) + 5 + static_cast<float>(i) * 10, y + 5, 9, color);
+                Icon("legendary.star", after + CompassArrowWidth(marker, textSize) + textSize * 5 / 9 + static_cast<float>(i) * (textSize + 1), y + textSize * 5 / 9, textSize, color);
         });
-        Text(watchX, 705, 10, fusionhud::i18n::Text("$FusionHUD_ObjectiveArea", "OBJECTIVE AREA"), Fade(ink, AreaCaptionAlpha(insideArea, areaAge)), Align::Center);
+        const ImVec2 caption = compass.dial ? foot(0) : ImVec2{watchX, 686};
+        Text(caption.x, caption.y + 19, compass.dial ? 13.0F : 10.0F, fusionhud::i18n::Text("$FusionHUD_ObjectiveArea", "OBJECTIVE AREA"), Fade(ink, AreaCaptionAlpha(insideArea, areaAge)), Align::Center);
     }
 
     void QuestTracker(const std::vector<Quest>& quests, const Palette& palette, float alpha) {
@@ -332,7 +359,7 @@ namespace fusionui::styles::starfield {
         // All $MAIN_Font_Bold, upper case.
         constexpr float kX = 42.5F / 1.5F, kTile = 58 / 1.5F, kTitleX = kX + 59 / 1.5F, kWidth = 380 / 1.5F;
         const auto ink = Fade(Ink(kWhite, palette.hud), alpha), caption = Fade(Ink(kGrey, palette.hud), alpha);
-        const auto backer = Fade(kBacker, alpha);
+        const auto backer = Fade(modern::theme::SchemeFill(kBacker), alpha);
         float y = 75.05F / 1.5F;
         bool first = true;
         for (const auto& quest : quests) {
@@ -342,8 +369,9 @@ namespace fusionui::styles::starfield {
             const float titleTop = first ? y + 28 / 1.5F : y + 12 / 1.5F;
             if (first) Text(kTitleX + 13 / 1.5F, y + 8.8F / 1.5F, 16 / 1.5F, fusionhud::i18n::Text("$FusionHUD_MissionStatus", "MISSION STATUS"), caption, Align::Left, true, 230);
             const float bottom = QuestTimer(kTitleX + 13 / 1.5F, Wrapped(kTitleX + 13 / 1.5F, titleTop, 22 / 1.5F, 345 / 1.5F, Upper(quest.title), ink, true, Align::Left),
-                                            12, 345 / 1.5F, quest.timer, caption, palette.hostile, Align::Left, true);
-            Icon(QuestIconKey(quest), kX + kTile / 2, y + kTile / 2, 25 * QuestIconScale(quest), QuestIconInk(quest, caption));
+                                            12, 345 / 1.5F, quest.timer, caption, WarningInk(palette), Align::Left, true);
+            if (quest.event) Icon("hud.quest", kX + kTile / 2, y + kTile / 2, 25, caption);
+            else QuestMark(quest, kX + kTile / 2, y + kTile / 2, 25, caption);
             const float height = std::max(first ? kTile : 30 / 1.5F + 22 / 1.5F, bottom - y + 4);
             list->ChannelsSetCurrent(0);
             Box(kX, y, kTile, height, backer);
@@ -357,10 +385,10 @@ namespace fusionui::styles::starfield {
                                    ObjectiveMeterHeight(objective, 12);
                 const float plate = std::max(39 / 1.5F, rows + 12);
                 Box(kTitleX, y, kWidth, plate, backer);
-                float top = Wrapped(kTitleX + 17 / 1.5F, y + (plate - rows) / 2 + 1, 12, 346 / 1.5F, text, ObjectiveInk(objective, ink, palette.hostile), true, Align::Left);
+                float top = Wrapped(kTitleX + 17 / 1.5F, y + (plate - rows) / 2 + 1, 12, 346 / 1.5F, text, ObjectiveInk(objective, ink, WarningInk(palette)), true, Align::Left);
                 if (alert)
                     top = Wrapped(kTitleX + 17 / 1.5F, top, 10.2F, 346 / 1.5F, Upper(objective.alert),
-                                  Fade(palette.hostile, alpha * fusionhud::hudrules::AlertPulse(ImGui::GetTime())), true, Align::Left);
+                                  Fade(WarningInk(palette), alpha * fusionhud::hudrules::AlertPulse(ImGui::GetTime())), true, Align::Left);
                 ObjectiveMeter(kTitleX + 17 / 1.5F, top, 200 / 1.5F, 12, objective, ink, Align::Left);
                 y += plate + 2;
             }
@@ -378,7 +406,7 @@ namespace fusionui::styles::starfield {
         // carrying black 20-pt text.
         const auto plate = stealth.level == StealthLevel::Caution ? IM_COL32(232, 121, 16, 255) :
                            stealth.level == StealthLevel::Detected ? IM_COL32(0, 204, 0, 255) :
-                           stealth.level == StealthLevel::Danger ? IM_COL32(255, 52, 26, 255) : palette.hud;
+                           stealth.level == StealthLevel::Danger ? uicolors::Color(uicolors::Role::Warning, IM_COL32(255, 52, 26, 255)) : palette.hud;
         Box(560.65F, 38, 158.7F, 20, Fade(plate, alpha));
         Text(640, 40, 13.33F, stealth.text, Fade(kit::Black, alpha), Align::Center);
     }
@@ -407,33 +435,43 @@ namespace fusionui::styles::starfield {
         if (enemy.level >= 0)
             Text(x - 42.8F, y - 19.27F, 12.67F, std::to_string(enemy.level), enemy.hostile || enemy.color ? ink : Fade(kit::Black, alpha),
                  Align::Center, true, 24, 0.2F);
-        Text(x - 26.4F, y - 22.43F, 12.67F, enemy.name, ink, Align::Left, true, enemy.boss ? 92.0F : 104.7F);
+        constexpr float kMark = 12.7F;
+        const float marks = (enemy.boss ? kMark : 0) + (enemy.skull ? kMark : 0);
+        Text(x - 26.4F, y - 22.43F, 12.67F, enemy.name, ink, Align::Left, true, 104.7F - marks);
         if (enemy.boss) Icon("hud.team.leader", x + 79, y - 17.5F, 11, ink);
+        if (enemy.skull) Icon(enemy.skullIcon, x + 79 - (enemy.boss ? kMark : 0), y - 17.5F, 11, mark);
         DotRow(enemy.dots, x + 90, y - 7.5F, 11, 14, ink);
         // EnemyHealthBarAnim_mc: black 80% track.
         Box(x - 26.33F, y - 8.77F, 111.53F, 3.34F, Fade(kit::Black, alpha * 0.8F));
+        const auto bar = enemy.hostile ? uicolors::Color(uicolors::Role::Enemy, ink) : enemy.color ? ink : uicolors::Color(uicolors::Role::Friendly, ink);
         const float health = std::clamp(enemy.health, 0.0F, 1.0F);
         const int segment = std::min(static_cast<int>(health * 4), 3);
-        Box(x - 27.2F, y - 9.1F, 111.53F * (rank > 0 ? std::clamp(health * 4 - static_cast<float>(segment), 0.0F, 1.0F) : health), 2.67F, ink);
+        const auto shown = [&](float value) { return rank > 0 ? std::clamp(value * 4 - static_cast<float>(segment), 0.0F, 1.0F) : value; };
+        if (enemy.preview >= 0) {
+            const float kept = shown(enemy.preview);
+            Box(x - 27.2F, y - 9.1F, 111.53F * kept, 2.67F, bar);
+            Box(x - 27.2F + 111.53F * kept, y - 9.1F, 111.53F * (shown(health) - kept), 2.67F, Fade(bar, DamagePreviewBlink(ImGui::GetTime())));
+        } else Box(x - 27.2F, y - 9.1F, 111.53F * shown(health), 2.67F, bar);
         if (rank > 0) {
             // EnemyHealthBarAnim_Legendary_mc: red reserve under the bar, cut in thirds, stepped by LEGENDARY_FRAME_SEGMENTS.
             static constexpr float reserve[]{0.0F, 0.3156F, 0.6495F, 1.0F};
             Box(x - 26.33F, y - 5.47F, 111.53F, 4.41F, Fade(kit::Black, alpha * 0.8F));
-            Box(x - 27.2F, y - 5.13F, 111.53F * reserve[segment], 2.66F, Fade(sfRed, alpha));
+            Box(x - 27.2F, y - 5.13F, 111.53F * reserve[segment], 2.66F, Fade(uicolors::Color(uicolors::Role::Enemy, sfRed), alpha));
             for (const float third : {10.0F, 47.2F}) Box(x + third - 0.5F, y - 5.1F, 1.03F, 2.67F, Fade(kit::Black, alpha));
         }
         if (!enemy.healthText.empty()) CompactDetailRow(x - 26.33F, rank > 0 ? y : y - 4, 10, enemy.healthText, enemy.resistances, ink);
+        if (!enemy.weapon.empty()) Text(x - 26.33F, (rank > 0 ? y : y - 4) + 13, 10, enemy.weapon, ink, Align::Left, true, 111.53F);
     }
 
-    void CritMeter(const Crit& crit, const Palette& palette, float alpha) {
+    void CritMeter(const Crit& crit, const Palette& palette, float alpha, float lift) {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Crit);
         Anchor(Edge::Center);
         const auto ink = Fade(palette.hud, alpha);
-        Text(640, 590, 12, fusionhud::i18n::Text("$FusionHUD_CriticalCaps", "CRITICAL"), ink, Align::Center);
-        Meter(550, 616, 180, 4, crit.fill, ink);
+        Text(640, 590 - lift, 12, fusionhud::i18n::Text("$FusionHUD_CriticalCaps", "CRITICAL"), ink, Align::Center);
+        Meter(550, 616 - lift, 180, 4, crit.fill, Fade(ink, crit.flashOpacity.value_or(1)));
         for (int i = 0; i < crit.maxBanks; ++i)
-            Icon(i < crit.banks ? "legendary.star" : "legendary.star.empty", 621 + static_cast<float>(i) * 19, 638, 13, ink);
+            Icon(i < crit.banks ? "legendary.star" : "legendary.star.empty", 621 + static_cast<float>(i) * 19, 638 - lift, 13, ink);
     }
 
     void EncounterBar(const Encounter& encounter, const Palette& palette, float alpha, int row) {
@@ -443,9 +481,9 @@ namespace fusionui::styles::starfield {
         const auto ink = Fade(palette.hud, alpha);
         const float dy = 40.0F * static_cast<float>(row);
         // Starfield has no boss bar or skull; its notable-enemy mark is the red rank-1 pennant.
-        Pennant(430 - 9.5F / 1.5F, 163 - 15.5F / 1.5F + dy, 1, Fade(sfRed, alpha), Fade(kit::Black, alpha * 0.8F));
+        Pennant(430 - 9.5F / 1.5F, 163 - 15.5F / 1.5F + dy, 1, Fade(uicolors::Color(uicolors::Role::Enemy, sfRed), alpha), Fade(kit::Black, alpha * 0.8F));
         Text(640, 140 + dy, 16, encounter.name, ink, Align::Center, true, 380);  // under the location banner (54..120)
-        Meter(450, 168 + dy, 380, 5, encounter.health, ink);
+        Meter(450, 168 + dy, 380, 5, encounter.health, uicolors::Color(uicolors::Role::Enemy, ink));
     }
 
     void ExperienceMeter(const Experience& xp, const Palette& palette, float alpha) {
@@ -543,7 +581,7 @@ namespace fusionui::styles::starfield {
         if (!hold.title.empty()) {
             Box(kX, kY, 423 / 1.5F, 30 / 1.5F, ink);
             Text(kX + 17 / 1.5F, kY + (30 / 1.5F - 13 * core::styles::FontEm(modern::theme::Family::Starfield, true)) / 2, 13, Upper(hold.title),
-                 Fade(hold.crime ? HostileRed() : kInkOnLight, alpha), Align::Left, true, 380 / 1.5F);
+                 Fade(hold.crime ? uicolors::Color(uicolors::Role::Warning, colorblind::Recolor(colorblind::Role::Hostile, sfRed)) : kInkOnLight, alpha), Align::Left, true, 380 / 1.5F);
         }
         const std::string key(core::hud::styles::HintKey(hold.key)), secondKey(core::hud::styles::HintKey(hold.secondKey));
         std::vector<std::string> extraKeys, extraActions;
@@ -579,9 +617,8 @@ namespace fusionui::styles::starfield {
 
     void Draw(const Frame& frame, const Palette& palette) {
         const float alpha = frame.alpha;
-        const ShadowScope shadow(TextShadow::Drop);
         const auto& fades = frame.fades;
-        starfield::CompassGroup(frame.compass, palette, alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
+        starfield::CompassGroup(frame.compass, CompassPalette(frame.compass, palette), alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
         if (frame.magicka && !frame.powerArmor) starfield::MagickaBar(*frame.magicka, palette, alpha * fades.magicka);
         if (!frame.powerArmor) starfield::HealthGroup(frame.health, palette, alpha, fades);
         if (!frame.powerArmor) starfield::RightGroup(frame.right, palette, alpha, fades);
@@ -589,7 +626,7 @@ namespace fusionui::styles::starfield {
         starfield::QuestTracker(frame.quests, palette, alpha * fades.quests);
         if (frame.enemy) starfield::EnemyGroup(*frame.enemy, palette, alpha);
         else if (frame.stealth) starfield::StealthBrackets(*frame.stealth, palette, alpha);
-        if (frame.crit) starfield::CritMeter(*frame.crit, palette, alpha);
+        if (frame.crit) starfield::CritMeter(*frame.crit, palette, alpha, frame.compass.dial ? 35.0F : 0.0F);  // clear of the helmet's dial
         for (int row = 0; row < static_cast<int>(frame.encounters.size()); ++row)
             starfield::EncounterBar(frame.encounters[row], palette, alpha, row);
         if (frame.xp) starfield::ExperienceMeter(*frame.xp, palette, alpha * fades.xp);

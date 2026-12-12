@@ -52,12 +52,6 @@ namespace {
         return settings;
     }
 
-    void ReleaseHandle(Entry& entry) {
-        static REL::Relocation<void (*)(RE::InventoryInterface::Handle*)> release{ids::Favorites::ReleaseHandle};
-        release(&entry.invHandle);
-        entry.invHandle.id = 0xFFFFFFFF;
-    }
-
     struct Source {
         RE::ObjectRefHandle owner;
         RE::TESBoundObject* object{};
@@ -169,7 +163,7 @@ namespace {
     constexpr std::uint32_t kEntryAdded = 0;
     constexpr std::int32_t kModeLoot = 0;  // QuickContainerMode::kLoot
 
-    // HUDQuickContainerDataModel (not in CommonLibF4); offsets verified on 1.10.155 and 1.11.221.
+    // HUDQuickContainerDataModel (not in CommonLibF4); offsets checked on AE 1.11.221.
     namespace quick {
         constexpr std::size_t kContainer = 0xD0;   // ObjectRefHandle
         constexpr std::size_t kMode = 0xF4;        // QuickContainerMode
@@ -190,6 +184,35 @@ namespace {
     bool g_stackItems{};
     bool g_refreshQuick{};
 
+    // A dead actor's weapon lies in the world; the engine lists it only for the corpse being looted, as a temporary item
+    // it adds on open and removes on close. Area loot does the same for the other corpses. Both lists may hold one corpse.
+    using Temps = std::vector<RE::ObjectRefHandle>;
+    Temps g_containerTemps, g_quickTemps;
+    std::unordered_map<std::uint32_t, std::uint32_t> g_tempHolds;  // corpse handle bits -> lists holding it
+
+    void HoldDroppedWeapons(RE::Actor& corpse, RE::ObjectRefHandle handle, Temps& temps) {
+        temps.push_back(handle);
+        if (g_tempHolds[handle.get_handle()]++ || !corpse.extraList) return;
+        bool added{};
+        struct {
+            RE::TESObjectREFR* container;
+            bool* added;
+        } functor{&corpse, &added};
+        static REL::Relocation<void (*)(RE::ExtraDataList*, void*)> addTemp{ids::AreaLoot::AddTempDroppedItems};
+        addTemp(corpse.extraList.get(), &functor);
+    }
+
+    void ReleaseDroppedWeapons(Temps& temps) {
+        static REL::Relocation<void (*)(RE::TESObjectREFR*)> removeTemp{ids::AreaLoot::TESObjectREFR_RemoveTemporaryInventoryItems};
+        for (auto& handle : temps) {
+            const auto held = g_tempHolds.find(handle.get_handle());
+            if (held == g_tempHolds.end() || --held->second) continue;
+            g_tempHolds.erase(held);
+            if (const auto ref = handle.get()) removeTemp(ref.get());
+        }
+        temps.clear();
+    }
+
     // Taking from the transfer menu changes what quick loot should list next time.
     class MenuEvents final : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
     public:
@@ -198,6 +221,7 @@ namespace {
                 std::lock_guard lock(g_groupsMutex);
                 g_containerGroups.clear();
                 g_containerOwners.clear();
+                ReleaseDroppedWeapons(g_containerTemps);
                 g_refreshQuick = true;
             }
             return RE::BSEventNotifyControl::kContinue;
@@ -227,14 +251,18 @@ namespace {
 
     // Appends one entry per lootable stack of every other nearby corpse. The engine frees the entries in ClearEntries;
     // the handle constructor registers the inventory agent.
-    void InjectForeignEntries(RE::InventoryUserUIInterface& inv, const RE::Actor& target, Owners& owners, bool notify) {
+    void InjectForeignEntries(RE::InventoryUserUIInterface& inv, const RE::Actor& target, Owners& owners, Temps& temps, bool notify) {
         static REL::Relocation<HandleCtorFn> makeHandle{ids::AreaLoot::InventoryHandle_ctor};
         owners.clear();
+        // Held before the old holds go, so a corpse still in range keeps its weapon without a remove and re-add.
+        Temps previous = std::move(temps);
+        temps.clear();
         std::size_t added = 0;
         for (const auto& corpse : NearbyCorpses(GetSettings().distance)) {
             const auto owner = corpse.actor.get();
             auto* actor = owner ? owner->As<RE::Actor>() : nullptr;
             if (!actor || actor == &target) continue;
+            HoldDroppedWeapons(*actor, corpse.actor, temps);
             pull::LootContainer(actor, actor, false);
             corpses::ForEachLootableStack(*actor, [&](RE::TESBoundObject* object, std::uint32_t stackIndex) {
                 auto& entry = Entries(inv).emplace_back();
@@ -249,6 +277,7 @@ namespace {
                 ++added;
             });
         }
+        ReleaseDroppedWeapons(previous);
         if (added) spdlog::debug("area loot: injected {} foreign entries", added);
     }
 
@@ -269,9 +298,10 @@ namespace {
         if (!inContainer) return;
         if (!corpse) {
             g_containerOwners.clear();
+            ReleaseDroppedWeapons(g_containerTemps);
             return;
         }
-        InjectForeignEntries(menu->containerInv, *corpse, g_containerOwners, true);
+        InjectForeignEntries(menu->containerInv, *corpse, g_containerOwners, g_containerTemps, true);
         if (GetSettings().stackItems) StackEntries(menu->containerInv, g_containerOwners, g_containerGroups, true);
     }
 
@@ -333,6 +363,8 @@ void QuickLootUpdate(void* model, const void* target, std::int32_t phase) {
     }
     if (phase == 1) {
         g_quickGroups.clear();
+        // Before the engine adds the new target's own dropped weapon, which may be one held here.
+        ReleaseDroppedWeapons(g_quickTemps);
         const auto& handle = *static_cast<const RE::ObjectRefHandle*>(target);
         if (loot) {
             if (const auto reference = handle.get()) pull::LootContainer(reference.get(), CorpseFor(handle), true);
@@ -343,7 +375,7 @@ void QuickLootUpdate(void* model, const void* target, std::int32_t phase) {
     g_quickOwners.clear();
     if (!loot) return;
     if (auto* corpse = CorpseFor(inv.inventoryRef)) {
-        if (g_quickLootEnabled) InjectForeignEntries(inv, *corpse, g_quickOwners, false);
+        if (g_quickLootEnabled) InjectForeignEntries(inv, *corpse, g_quickOwners, g_quickTemps, false);
         if (g_quickLootEnabled && g_stackItems) StackEntries(inv, g_quickOwners, g_quickGroups, false);
     }
 }
@@ -386,6 +418,14 @@ bool QuickLootTake(void* model) {
     return true;
 }
 
+std::vector<RE::BSTSmartPointer<RE::BGSInventoryItem::Stack>> QuickLootStacks(const RE::InventoryUserUIInterfaceEntry& entry) {
+    std::lock_guard lock(g_groupsMutex);
+    std::vector<RE::BSTSmartPointer<RE::BGSInventoryItem::Stack>> stacks;
+    if (const auto* group = FindGroup(g_quickGroups, entry))
+        for (const auto& source : group->sources) stacks.insert(stacks.end(), source.stacks.begin(), source.stacks.end());
+    return stacks;
+}
+
 float Distance() { return GetSettings().distance; }
 
 // The hooks are always installed; [AreaLoot] is read per menu update so the settings apply live.
@@ -407,5 +447,8 @@ void BeforeLoad() {
     g_quickGroups.clear();
     g_containerOwners.clear();
     g_quickOwners.clear();
+    g_containerTemps.clear();
+    g_quickTemps.clear();
+    g_tempHolds.clear();
 }
 }

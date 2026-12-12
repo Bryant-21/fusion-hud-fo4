@@ -1,6 +1,7 @@
 #include "styles/fo76/Hud.h"
 #include "styles/fo76/HudExtras.h"
 #include "core/HudStyles.h"
+#include "core/Fo76Markers.h"
 #include "hud/HudRules.h"
 #include "core/HudAnim.h"
 #include "core/OverlayStyles.h"
@@ -23,15 +24,13 @@ namespace fusionui::fo76::hud {
         using namespace draw;
 
         constexpr ImU32 kBlack = IM_COL32(0, 0, 0, 255);
-        constexpr DropShadow kStealthCopy{kBlack, 45.0F, 3.0F, 0.0F, 1.0F};
-        constexpr DropShadow kAreaText{kBlack, 45.0F, 2.0F, 2.0F, 0.5F};
 
         bool Minimal() { return fo4::hud::layout::CurrentFamily() == core::hudlayout::Family::Fo76Minimal; }
 
         void NeedIcon(const char* icon, float cx, float cy, float size, float value, const Palette& palette, float alpha) {
             const auto look = core::hud::styles::NeedIcon(value);
             if (!look.shown) return;
-            const ImU32 ink = look.low ? palette.hostile : palette.hud;
+            const ImU32 ink = look.low ? WarningInk(palette) : palette.hud;
             const float a = alpha;
             Icon(icon, cx, cy, size, ink, a * 0.3F, kDrop);
             auto* list = fo4::Canvas();
@@ -52,14 +51,15 @@ namespace fusionui::fo76::hud {
         }
     }
 
-    void HealthGroup(const Health& health, const Palette& palette, float alpha, const Fades& fades) {
+    void HealthGroup(const Health& health, const Palette& colors, float alpha, const Fades& fades) {
+        const auto palette = HealthPalette(colors, health);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Health);
         Anchor(Edge::Left);
         const float radsAlpha = alpha * fades.rads;
         alpha *= fades.hp;
         const auto hud = Fade(palette.hud, alpha);
-        Caps(73, 996, 17, "HP", hud, false, Align::Left, 0.0F, kGlowHalo);
+        Caps(73, 996, 17, fusionhud::i18n::Text("$FusionHUD_HP", "HP"), hud, true, Align::Left, 0.0F, kDrop);
         constexpr float kInner0 = 118, kInner1 = 426, kTop = 1002, kBottom = 1010, kWidth = kInner1 - kInner0;
         const float rads = std::clamp(health.rads, 0.0F, 1.0F);
         const float hp = std::clamp(health.hp, 0.0F, 1.0F - rads);
@@ -71,8 +71,9 @@ namespace fusionui::fo76::hud {
             Panel(115, 999, 429, 1013, Fade(kTrack, alpha), Fade(kBlack, alpha));
         }
         // HUD colour at 95% (243,209,115 on the default cream).
-        if (hp > 0) Fill(kInner0, kTop, kInner0 + kWidth * hp, kBottom, Mix(palette.hud, kBlack, 0.05F), alpha);
-        if (rads > 0) Fill(kInner1 - kWidth * rads, kTop, kInner1, kBottom, palette.hostile, alpha);
+        if (hp > 0) Fill(kInner0, kTop, kInner0 + kWidth * hp, kBottom, Mix(palette.hud, kBlack, 0.05F), alpha * health.flashOpacity.value_or(1));
+        if (const float healed = health.Healed(); healed > hp) Fill(kInner0 + kWidth * hp, kTop, kInner0 + kWidth * healed, kBottom, palette.hud, alpha * 0.45F);
+        if (rads > 0) Fill(kInner1 - kWidth * rads, kTop, kInner1, kBottom, RadsInk(palette), alpha * health.radsFlashOpacity.value_or(1));
         if (glow > 0) {
             const float x1 = kInner0 + kWidth * glow;
             Box(x1 + 1, kTop, kInner1, kBottom, Fade(IM_COL32(142, 229, 57, 255), alpha * 0.25F));
@@ -84,30 +85,30 @@ namespace fusionui::fo76::hud {
                                     Fade(IM_COL32(173, 223, 77, 255), alpha));
             list->PopClipRect();
         }
-        for (int i = 1; i < 5; ++i) {
+        for (int i = 1; health.segments && i < 5; ++i) {
             const float x = std::round(kInner0 + kWidth * static_cast<float>(i) / 5);
             Box(x - 1, 999, x, 1013, Fade(IM_COL32(24, 28, 29, 140), alpha));
         }
-        Caps(447, 998, 18, health.value, hud, false, Align::Left, 0.0F, kGlowOnly);
+        Caps(447, 998, 18, health.value, hud, false, Align::Left, 0.0F, kDrop);
         float dot = 447 + CapsWidth(18, health.value) + 14;
         for (const auto& key : health.dots) {
-            Icon(key, dot + 10, 1006, 20, palette.hud, alpha, kGlowOnly);
+            Icon(key, dot + 10, 1006, 20, palette.hud, alpha, kDrop);
             dot += 24;
         }
         fusionui::fo4::hud::Part radiation(fusionui::fo4::hud::LayoutId::Radiation);
         Anchor(Edge::Left);
         if (health.radsGained > 0)
-            Caps(429, 972, 16, std::vformat(fusionhud::i18n::Text("$FusionHUD_RadsGained", "+{} RADS"), std::make_format_args(health.radsGained)), Fade(palette.hostile, radsAlpha), false, Align::Right, 1.3F, kGlowHalo);
+            Caps(429, 972, 16, std::vformat(fusionhud::i18n::Text("$FusionHUD_RadsGained", "+{} RADS"), std::make_format_args(health.radsGained)), Fade(RadsInk(palette), radsAlpha), false, Align::Right, 1.3F, kDrop);
         if (health.radiation) {
             alpha = radsAlpha;
             auto* list = fo4::Canvas();
             const auto center = fo4::Stage(464.5F, 972.5F);
             for (int ring = 12; ring >= 1; --ring) {
                 const float t = static_cast<float>(ring) / 12.0F;
-                list->AddCircle(center, fo4::Px(20.5F + static_cast<float>(ring)), Fade(IM_COL32(255, 75, 50, 255), alpha * (0.30F - 0.28F * t)), 0,
+                list->AddCircle(center, fo4::Px(20.5F + static_cast<float>(ring)), Fade(uicolors::Color(uicolors::Role::Rads, IM_COL32(255, 75, 50, 255)), alpha * (0.30F - 0.28F * t)), 0,
                                 fo4::Px(1.0F));
             }
-            list->AddCircleFilled(center, fo4::Px(20.5F), Fade(palette.hostile, alpha), 48);
+            list->AddCircleFilled(center, fo4::Px(20.5F), Fade(RadsInk(palette), alpha), 48);
             list->AddCircle(center, fo4::Px(20.0F), Fade(IM_COL32(0, 0, 0, 255), alpha), 48, fo4::Px(1.5F));
             // The rads icon: blades 60 degrees wide from 0.21 to 0.9 of the radius round a 0.13 hub.
             const auto ink = Fade(IM_COL32(0, 0, 0, 150), alpha);
@@ -138,14 +139,21 @@ namespace fusionui::fo76::hud {
         alpha = base * fades.explosives;
         hud = Fade(palette.hud, alpha);
         if (right.explosives >= 0) {
+            fusionui::fo4::hud::Part grenades(fusionui::fo4::hud::LayoutId::Grenades);
             if (right.explosiveRuns.empty()) Icon(right.explosiveIcon, 1768, 865, 32, palette.hud, alpha, kDrop);
             else Runs(right.explosiveRuns, right.explosiveRunsGrid, 1768, 865, 32, palette.hud, alpha, kDrop);
-            Caps(1838, 853, 24, std::to_string(right.explosives), hud, true, Align::Right, 0.0F, kGlowOnly);
+            Caps(1838, 853, 24, std::to_string(right.explosives), hud, true, Align::Right, 0.0F, kDrop);
         }
         if (right.ammo) {
             // Two guns: at full size the line reaches over the condition row below.
             const auto line = screens::hud::AmmoLine(right, 3, " / ", " | ");
-            Caps(1838, 898, line.size() > 16 ? 21.0F : 26.0F, line, Fade(palette.hud, base * fades.ammo), true, Align::Right, 0.0F, kGlowOnly);
+            const float cap = line.size() > 16 ? 21.0F : 26.0F;
+            Caps(1838, 898, cap, line, Fade(palette.hud, base * fades.ammo), true, Align::Right, 0.0F, kDrop);
+            if (!right.equippedArt.empty()) {
+                const float x1 = 1838 - CapsWidth(cap, line, true) - 14;
+                ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 170, 884, x1, 915), 884, x1, 915, palette.hud,
+                             base * fades.ammo, kDrop);
+            }
         }
         alpha = base * fades.condition;
         hud = Fade(palette.hud, alpha);
@@ -194,17 +202,26 @@ namespace fusionui::fo76::hud {
             }
         }
         alpha = base * fades.ap;
-        hud = Fade(palette.hud, alpha);
+        hud = Fade(ApInk(palette), alpha);
         {
             fusionui::fo4::hud::Part ap(fusionui::fo4::hud::LayoutId::Ap);
             const float trail = right.apCosts.empty() ? -1.0F : right.ap;
+            const auto label = fusionhud::i18n::Text("$FusionHUD_AP", "AP");
+            // The end of the meter that fatigue took, as rads on HP.
+            const auto fatigue = [&](float x0, float y0, float x1, float y1) {
+                const Inset inset;
+                const float inner1 = x1 - inset.side, taken = (inner1 - x0 - inset.side) * std::clamp(right.fatigue, 0.0F, 1.0F);
+                if (taken > 0) Fill(inner1 - taken, y0 + inset.top, inner1, y1 - inset.bottom, RadsInk(palette), alpha);
+            };
             if (minimal) {
                 Anchor(Edge::Left);
-                Caps(73, 1025, 17, "AP", hud, false, Align::Left, 0.0F, kGlowHalo);
-                Meter(115, 1028, 429, 1042, ApAfterQueue(right), palette.hud, alpha, false, {}, trail);
+                Caps(73, 1025, 17, label, hud, true, Align::Left, 0.0F, kDrop);
+                Meter(115, 1028, 429, 1042, ApAfterQueue(right), Fade(ApInk(palette), right.flashOpacity.value_or(1)), alpha, false, {}, trail);
+                fatigue(115, 1028, 429, 1042);
             } else {
-                Meter(1490, 999, 1804, 1013, ApAfterQueue(right), palette.hud, alpha, false, {}, trail);
-                Caps(1816, 997, 17, "AP", hud, true, Align::Left, 0.0F, kGlowHalo);
+                Meter(1490, 999, 1804, 1013, ApAfterQueue(right), Fade(ApInk(palette), right.flashOpacity.value_or(1)), alpha, false, {}, trail);
+                fatigue(1490, 999, 1804, 1013);
+                Caps(1816, 997, 17, label, hud, true, Align::Left, 0.0F, kDrop);
             }
         }
         fusionui::fo4::hud::Part effectsPart(fusionui::fo4::hud::LayoutId::Effects);
@@ -213,7 +230,7 @@ namespace fusionui::fo76::hud {
         constexpr float kCard = 29, kPitch = 39, kTop = 1029;
         float x = 1827 - kCard;
         for (auto it = right.effects.rbegin(); it != right.effects.rend(); ++it) {
-            const ImU32 plate = it->negative ? palette.hostile : palette.hud;
+            const ImU32 plate = it->negative ? WarningInk(palette) : palette.hud;
             Box(x - 3, kTop - 3, x + kCard + 2, kTop + kCard + 2, Fade(IM_COL32(0, 0, 0, 64), alpha));
             Box(x, kTop, x + kCard - 1, kTop + kCard - 1, Fade(plate, alpha));
             if (it->negative) Box(x, kTop + kCard / 2, x + kCard - 1, kTop + kCard - 1, Fade(IM_COL32(0, 0, 0, 110), alpha));
@@ -237,15 +254,32 @@ namespace fusionui::fo76::hud {
         constexpr float kLeft = 708, kRight = 1210, kLine = 1010, kSpan = 2 * fusionui::screens::hud::kCompassHalfView;  // degrees across the band
         auto* list = fo4::Canvas();
         const auto hud = Fade(palette.hud, alpha);
+        const auto foot = [&](float position) -> ImVec2 {
+            if (compass.dial) return fusionhud::helmetdial::Foot(*compass.dial, position, fo4::Stage, {960, 540});
+            return {(kLeft + kRight) / 2 + std::clamp(position, -1.0F, 1.0F) * (kRight - kLeft) / 2, kLine};
+        };
         if (!powerArmor)
             list->AddRectFilledMultiColor(fo4::Stage(kLeft + 3, 962), fo4::Stage(kRight - 2, kLine), IM_COL32(24, 28, 29, 0), IM_COL32(24, 28, 29, 0),
                                           Fade(IM_COL32(24, 28, 29, 165), alpha), Fade(IM_COL32(24, 28, 29, 165), alpha));
         if (const auto roll = core::hud::AreaRollPose(insideArea, areaAge); roll.sweep > 0 || roll.text > 0) {
-            // AreaQuest_CompassWithinRect(PA); the gold (#f5cb5b, 75%) flash rises once on entry.
+            // The gold (#f5cb5b, 75%) flash rises once on entry.
             const ImU32 glow = powerArmor ? Fade(palette.hud, alpha * 0.67F) : Fade(Tint(palette.header, palette), alpha * 0.55F);
             const float top = powerArmor ? 965.0F : 975.0F, bottom = powerArmor ? 1014.0F : kLine;
             const float half = ((kRight - 2) - (kLeft + 3)) / 2 * roll.sweep, x0 = 960 - half, x1 = 960 + half;
-            if (half > 0) {
+            if (compass.dial) {
+                constexpr int kPieces = 20;
+                for (int i = 0; i < kPieces; ++i) {
+                    const auto a = foot((static_cast<float>(i) * 2 / kPieces - 1) * roll.sweep), b = foot((static_cast<float>(i + 1) * 2 / kPieces - 1) * roll.sweep);
+                    for (const ImU32 ink : {glow, Fade(Tint(IM_COL32(245, 203, 91, 191), palette), alpha * roll.flash)}) {
+                        if (!(ink >> IM_COL32_A_SHIFT) || b.x <= a.x) continue;
+                        list->AddRectFilledMultiColor(fo4::Stage(a.x, a.y - 45), fo4::Stage(b.x, a.y), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0), ink, ink);
+                        // Its right edge on the next piece's left.
+                        const int last = list->VtxBuffer.Size;
+                        list->VtxBuffer[last - 3].pos.y = fo4::Stage(b.x, b.y - 45).y;
+                        list->VtxBuffer[last - 2].pos.y = fo4::Stage(b.x, b.y).y;
+                    }
+                }
+            } else if (half > 0) {
                 list->AddRectFilledMultiColor(fo4::Stage(x0, top), fo4::Stage(x1, bottom), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0), glow, glow);
                 if (powerArmor) list->AddRectFilled(fo4::Stage(x0, bottom), fo4::Stage(x1, 1050), glow);
                 if (roll.flash > 0) {
@@ -253,57 +287,70 @@ namespace fusionui::fo76::hud {
                     list->AddRectFilledMultiColor(fo4::Stage(x0, top), fo4::Stage(x1, bottom), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0), gold, gold);
                 }
             }
-            Caps(960, 969, 10.5F, fusionhud::i18n::Text("$FusionHUD_InsideObjectiveArea", "INSIDE OBJECTIVE AREA"), Fade(palette.hud, alpha * roll.text), true, Align::Center, 0.6F, {&kAreaText});
-            list->AddCircle(fo4::Stage(956, kLine + 1), fo4::Px(9.5F), Fade(palette.hud, alpha * roll.text), 0, fo4::Px(3.0F));
+            const auto middle = foot(0);
+            Caps(middle.x, compass.dial ? middle.y + 26 : middle.y - 41, 10.5F, fusionhud::i18n::Text("$FusionHUD_InsideObjectiveArea", "INSIDE OBJECTIVE AREA"), Fade(palette.hud, alpha * roll.text), true, Align::Center, 0.6F, kDrop);
+            if (!compass.dial) list->AddCircle(fo4::Stage(956, kLine + 1), fo4::Px(9.5F), Fade(palette.hud, alpha * roll.text), 0, fo4::Px(3.0F));
         }
         static constexpr const char* kLetters[] = {"N", "E", "S", "W"};
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 4 && !compass.dial; ++i) {
             float delta = std::fmod(static_cast<float>(i) * 90.0F - compass.heading + 540.0F, 360.0F) - 180.0F;
             if (std::abs(delta) > kSpan / 2 - 4) continue;
             const float x = std::round((kLeft + kRight) / 2 + delta / kSpan * (kRight - kLeft));
             Box(x - 1, kLine + 1, x, kLine + 9, hud);
-            Caps(x, 1024, 17, kLetters[i], hud, true, Align::Center, 0.0F, kGlowOnly);
+            Caps(x, 1024, 17, kLetters[i], hud, true, Align::Center, 0.0F, kDrop);
         }
+        auto inks = MarkerInks(palette);
+        if (compass.dial) inks = {palette.hud, IM_COL32(186, 138, 44, 255), palette.hud, markers::kDark};
         for (const auto& marker : compass.markers) {
-            const float x = (kLeft + kRight) / 2 + std::clamp(marker.position, -1.0F, 1.0F) * (kRight - kLeft) / 2;
+            const auto [x, line] = foot(marker.position);
+            const float dotX = compass.dial ? x : x + 2;
             const auto tint = CompassInk(marker, palette);
             if (marker.isLocation) {
-                Icon(marker.icon, x, kLine - 3 - 15 * marker.scale, 30 * marker.scale, tint, alpha * marker.alpha * UndiscoveredAlpha(marker), kDrop);
+                Icon(marker.icon, x, line - 3 - 15 * marker.scale, 30 * marker.scale, tint, alpha * marker.alpha * UndiscoveredAlpha(marker), kDrop);
                 continue;
             }
             const auto stage = [](float px, float py) { return fo4::Stage(px, py); };
+            if (marker.icon == "compass.enemy" && marker.pet) {
+                Marker(markers::Shape::Paw, dotX, line - 20, 1.8F, {tint, marker.color ? marker.color : inks.gold, tint, markers::kDark}, alpha);
+                fusionui::screens::hud::HeightArrow(list, stage, dotX, line - 28, line - 12, marker.height, 4, Fade(tint, alpha));
+                continue;
+            }
             if (marker.icon == "compass.enemy") {
-                list->AddCircleFilled(fo4::Stage(x + 2, 990), fo4::Px(6), Fade(tint, alpha));
-                fusionui::screens::hud::HeightArrow(list, stage, x + 2, 984, 996, marker.height, 4, Fade(tint, alpha));
+                list->AddCircleFilled(fo4::Stage(dotX, line - 20), fo4::Px(6), Fade(tint, alpha));
+                fusionui::screens::hud::HeightArrow(list, stage, dotX, line - 26, line - 14, marker.height, 4, Fade(tint, alpha));
                 continue;
             }
             if (marker.frame == "Corpse") {
                 constexpr auto style = fusionhud::hudrules::CompassStyle::kFo76;
-                Icon(marker.icon, x + 2, 990, fusionhud::hudrules::CompassSizes(style).icon * fusionhud::hudrules::CorpseMarkerScale(style), tint, alpha, kDrop);
-                fusionui::screens::hud::HeightArrow(list, stage, x + 2, 984, 996, marker.height, 4, Fade(tint, alpha));
+                Icon(marker.icon, dotX, line - 20, fusionhud::hudrules::CompassSizes(style).icon * fusionhud::hudrules::CorpseMarkerScale(style), tint, alpha, kDrop);
+                fusionui::screens::hud::HeightArrow(list, stage, dotX, line - 26, line - 14, marker.height, 4, Fade(tint, alpha));
                 continue;
             }
-            // Every quest target takes the square (the diamond is an event's), FO4's quest markers too.
-            const std::string_view icon = marker.icon == "compass.quest" ? "compass.quest.main" : std::string_view{marker.icon};
-            // The square keeps its stem down to the line (mapmarkerlibrary.swf 456).
-            Icon(icon, x, 987.5F, 50, tint, alpha, kDrop);
-            fusionui::screens::hud::HeightArrow(list, stage, marker.height > 0 ? x : x + 17, 966, 974, marker.height, 4, Fade(tint, alpha));
+            if (marker.icon.starts_with("compass.quest")) {
+                const auto shape = markers::Pin(marker.mainQuest || marker.icon == "compass.quest.main", marker.icon == "compass.quest.door");
+                const auto box = markers::Bounds(shape);
+                const float scale = 48.0F / (box.bottom - box.top);
+                Marker(shape, x, line + 1.5F - box.bottom * scale, scale, inks, alpha);
+            } else {
+                Icon(marker.icon, x, line - 22.5F, 50, tint, alpha, kDrop);
+            }
+            fusionui::screens::hud::HeightArrow(list, stage, marker.height > 0 ? x : x + 17, line - 44, line - 36, marker.height, 4, Fade(tint, alpha));
         }
-        // The bar over the markers: hudmenu.swf's CompassBar_mc (depth 34) sits above both marker holders (22, 30).
+        // The bar draws over the markers.
         if (!powerArmor) {
             Box(kLeft, kLine, kRight, kLine + 2, hud);
             Box(kLeft, 1002, kLeft + 2, kLine + 2, hud);
             Box(kRight - 2, 1002, kRight, kLine + 2, hud);
         }
-        const auto x = [&](const CompassMarker& marker) { return (kLeft + kRight) / 2 + std::clamp(marker.position, -1.0F, 1.0F) * (kRight - kLeft) / 2; };
+        const auto x = [&](const CompassMarker& marker) { return foot(marker.position).x; };
         const auto width = [](const CompassMarker& marker, const std::string& text) {
             return CapsWidth(17, Upper(text)) + CompassArrowWidth(marker, 17) + marker.titleStars * 20.0F;
         };
         CompassTexts(compass.markers, x, width, [&](const CompassMarker& marker, const std::string& text, int row) {
             const auto tint = CompassInk(marker, palette);
             const float fade = alpha * (marker.isLocation ? marker.alpha * UndiscoveredAlpha(marker) : 1.0F);
-            const float top = 937 - static_cast<float>(row) * 24, left = x(marker) - width(marker, text) / 2;
-            Caps(left, top, 17, Upper(text), Fade(tint, fade), false, Align::Left, 0.0F, kGlowHalo);
+            const float top = foot(marker.position).y - 73 - static_cast<float>(row) * 24, left = x(marker) - width(marker, text) / 2;
+            Caps(left, top, 17, Upper(text), Fade(tint, fade), false, Align::Left, 0.0F, kDrop);
             const float after = left + CapsWidth(17, Upper(text));
             fusionui::screens::hud::CompassArrow(list, [](float px, float py) { return fo4::Stage(px, py); }, after + 2, top + 8.5F, 17, marker.arrow, compass.chevrons,
                          Fade(tint, fade));
@@ -318,7 +365,6 @@ namespace fusionui::fo76::hud {
         Anchor(Edge::Right);
         constexpr float kRight = 1847, kIconX = 1868.5F, kObjectiveCap = 16.4F, kFit = 585;
         // Cap tops: each objective 28 below the title; the next title 42 below the last objective, 64 past an event divider.
-        // The SWF gives titles and icons only the halo; in-game captures also show the game's own drop (kGlow).
         float title = 72;
         for (std::size_t i = 0; i < quests.size() && i < 4; ++i) {
             const auto& quest = quests[i];
@@ -327,29 +373,22 @@ namespace fusionui::fo76::hud {
             const bool fo76Inks = theme::Fo76Inks();
             const auto tracker = core::hud::styles::QuestTrackerInk(palette.hud, alpha);
             const auto gold = fo76Inks ? Fade(theme::Gold, alpha) : tracker.title;
-            Caps(kRight - 1, title - 2, 18, Upper(quest.title), gold, true, Align::Right, 0.35F, kGlowHalo);
+            Caps(kRight - 1, title - 2, 18, Upper(quest.title), gold, true, Align::Right, 0.35F, kDrop);
             if (!quest.event) {
-                const float cy = title + 7;
-                const bool frame = quest.main || quest.side, dot = !quest.side;
-                Filtered(kGlowHalo, gold, [&](float dx, float dy, ImU32 c) {
-                    if (frame) {
-                        Box(kIconX - 6 + dx, cy - 6 + dy, kIconX + 5 + dx, cy - 6 + dy, c);
-                        Box(kIconX - 6 + dx, cy + 5 + dy, kIconX + 5 + dx, cy + 5 + dy, c);
-                        Box(kIconX - 6 + dx, cy - 5 + dy, kIconX - 6 + dx, cy + 4 + dy, c);
-                        Box(kIconX + 5 + dx, cy - 5 + dy, kIconX + 5 + dx, cy + 4 + dy, c);
-                    }
-                    if (dot) Box(kIconX - 3 + dx, cy - 3 + dy, kIconX + 2 + dx, cy + 2 + dy, c);
-                });
+                auto look = MarkerInks(palette);
+                look.gold = gold | IM_COL32_A_MASK;
+                const auto shape = fusionhud::core::fo76markers::Tracker(quest.main);
+                Marker(shape, kIconX, title + 7, shape == markers::Shape::QuestSquare ? 0.85F : 1.0F, look, alpha);
             } else {
-                Icon("item.quest", kIconX, title + 7, 20, palette.hud, alpha, kGlowHalo);
+                Icon("item.quest", kIconX, title + 7, 20, palette.hud, alpha, kDrop);
             }
             const auto objectiveInk = fo76Inks ? Fade(palette.hud, alpha) : tracker.objective;
-            const auto warning = Fade(palette.hostile, alpha);
+            const auto warning = Fade(WarningInk(palette), alpha);
             float last = title;
             if (quest.timer >= 0) {
                 last += 26;
                 Caps(kRight, last - 2, 14, fusionhud::hudrules::TimeRemaining(quest.timer),
-                     fusionhud::questtracker::TimerCritical(quest.timer) ? warning : objectiveInk, false, Align::Right, 0.3F, kGlowOnly);
+                     fusionhud::questtracker::TimerCritical(quest.timer) ? warning : objectiveInk, false, Align::Right, 0.3F, kDrop);
             }
             for (const auto& objective : quest.objectives) {
                 last += 28;
@@ -357,17 +396,16 @@ namespace fusionui::fo76::hud {
                 const float width = CapsWidth(kObjectiveCap, text, false, 0.3F);
                 const float cap = width > kFit ? kObjectiveCap * kFit / width : kObjectiveCap;
                 const auto ink = objective.state == ObjectiveState::Failed ? warning : objective.state == ObjectiveState::Completed ? Fade(objectiveInk, 0.55F) : objectiveInk;
-                Caps(kRight, last - 2 + (kObjectiveCap - cap) / 2, cap, text, ink, false, Align::Right, 0.3F, kGlowOnly);
+                Caps(kRight, last - 2 + (kObjectiveCap - cap) / 2, cap, text, ink, false, Align::Right, 0.3F, kDrop);
                 if (!objective.alert.empty())
                     Caps(kRight - std::min(width, kFit) - 14, last - 2, 14, objective.alert, Fade(warning, fusionhud::hudrules::AlertPulse(ImGui::GetTime())),
-                         true, Align::Right, 0.3F, kGlowOnly);
+                         true, Align::Right, 0.3F, kDrop);
                 if (objective.progress < 0) continue;
-                // HUDQuestTrackerObjective Meter_mc.
                 constexpr float kMeterWidth = 220;
                 if (!objective.left.empty() || !objective.right.empty()) {
                     last += 18;
-                    Caps(kRight - kMeterWidth, last, 11, objective.left, objectiveInk, false, Align::Left, 0.3F, kGlowOnly);
-                    Caps(kRight, last, 11, objective.right, objectiveInk, false, Align::Right, 0.3F, kGlowOnly);
+                    Caps(kRight - kMeterWidth, last, 11, objective.left, objectiveInk, false, Align::Left, 0.3F, kDrop);
+                    Caps(kRight, last, 11, objective.right, objectiveInk, false, Align::Right, 0.3F, kDrop);
                 }
                 last += 18;
                 const auto [from, to] = fusionhud::questtracker::MeterSpan(objective.progress, objective.twoWay);
@@ -392,7 +430,7 @@ namespace fusionui::fo76::hud {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Enemy);
         Anchor(Edge::Center);
-        const ImU32 color = enemy.color ? enemy.color : enemy.hostile ? palette.hostile : palette.hud;
+        const ImU32 color = enemy.color ? enemy.color : enemy.hostile ? EnemyInk(palette) : palette.hud;
         const auto tint = Fade(color, alpha);
         if (enemy.legendary) Icon("hud.enemy.legendary", 830, 44.5F, 26, color, alpha, kDrop);
         if (enemy.level >= 0) {
@@ -400,16 +438,23 @@ namespace fusionui::fo76::hud {
             Caps(830, 65, 14, std::to_string(enemy.level), Fade(kInk, alpha), true, Align::Center);
         }
         const auto name = Upper(enemy.name);
-        Caps(857, 62, 13, name, tint, true, Align::Left, 0.4F, kGlowOnly);
+        Caps(857, 62, 13, name, tint, true, Align::Left, 0.4F, kDrop);
         float x = 857 + CapsWidth(13, name, true, 0.4F) + 14;
         for (int i = 0; i < enemy.stars; ++i, x += 22) Icon("legendary.star", x + 8, 71, 18, color, alpha, kDrop);
         if (enemy.skull) { Icon(enemy.skullIcon, x + 10, 71, 24, color, alpha, kDrop); x += 28; }
         if (enemy.boss) Icon("hud.team.leader", x + 10, 71, 24, color, alpha, kDrop);
-        Meter(804, 92, 1118, 107, enemy.health, color, alpha, false, {}, enemy.trail);
+        Meter(804, 92, 1118, 107, enemy.preview >= 0 ? enemy.preview : enemy.health, color, alpha, false, {}, enemy.trail);
+        if (enemy.preview >= 0) {
+            constexpr Inset inset{};
+            const float x0 = 804 + inset.side, width = 1118 - inset.side - x0;
+            Fill(x0 + width * enemy.preview, 92 + inset.top, x0 + width * enemy.health, 107 - inset.bottom, color,
+                 alpha * fusionui::screens::hud::DamagePreviewBlink(ImGui::GetTime()), false);
+        }
         for (std::size_t i = 0; i < enemy.dots.size(); ++i) Icon(enemy.dots[i], 1138 + static_cast<float>(i) * 24, 99.5F, 20, color, alpha, kDrop);
         if (!enemy.stealth.empty()) fusionui::fo76::hud::StealthBrackets({enemy.stealth, enemy.stealthLevel}, palette, alpha);
-        if (!enemy.healthText.empty())
-            DetailsRow(961, enemy.stealth.empty() ? 107.0F : 143.0F, 1.0F, enemy.healthText, enemy.resistances, color, alpha);
+        const float details = enemy.stealth.empty() ? 107.0F : 143.0F;
+        if (!enemy.healthText.empty()) DetailsRow(961, details, 1.0F, enemy.healthText, enemy.resistances, color, alpha);
+        if (!enemy.weapon.empty()) Caps(961, details + 44, 15, Upper(enemy.weapon), tint, false, Align::Center, 0.0F, kDrop);
     }
 
     void StealthBrackets(const Stealth& stealth, const Palette& palette, float alpha) {
@@ -417,20 +462,20 @@ namespace fusionui::fo76::hud {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Stealth);
         Anchor(Edge::Center);
         const bool alert = stealth.level >= StealthLevel::Caution;
-        Filtered({&kStealthCopy}, Fade(alert ? palette.hostile : palette.hud, alpha), [&](float dx, float dy, ImU32 c) {
+        Filtered(kDrop, Fade(alert ? WarningInk(palette) : palette.hud, alpha), [&](float dx, float dy, ImU32 c) {
             Box(853 + dx, 113 + dy, 854 + dx, 143 + dy, c); Box(855 + dx, 113 + dy, 863 + dx, 114 + dy, c); Box(855 + dx, 142 + dy, 863 + dx, 143 + dy, c);
             Box(1065 + dx, 113 + dy, 1066 + dx, 143 + dy, c); Box(1056 + dx, 113 + dy, 1064 + dx, 114 + dy, c); Box(1056 + dx, 142 + dy, 1064 + dx, 143 + dy, c);
         });
         Caps(959.5F, 121, 14, Upper(stealth.text), alert ? Fade(Tint(IM_COL32(255, 255, 203, 255), palette), alpha) : Fade(palette.hud, alpha), false,
-             Align::Center, 0.0F, {&kStealthCopy});
+             Align::Center, 0.0F, kDrop);
     }
 
     void CritMeter(const Crit& crit, const Palette& palette, float alpha) {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Crit);
         Anchor(Edge::Center);
-        Caps(818, 775, 15, fusionhud::i18n::Text("$CRIT", "CRIT"), Fade(Tint(palette.header, palette), alpha), true, Align::Right, 0.0F, kGlowOnly);
-        Meter(832, 776, 1148, 790, crit.fill, palette.hud, alpha, false, {.side = 4, .frame = 0.5F});
+        Caps(818, 775, 15, fusionhud::i18n::Text("$CRIT", "CRIT"), Fade(Tint(palette.header, palette), alpha), true, Align::Right, 0.0F, kDrop);
+        Meter(832, 776, 1148, 790, crit.fill, Fade(palette.hud, crit.flashOpacity.value_or(1)), alpha, false, {.side = 4, .frame = 0.5F});
         for (int i = 0; i < crit.maxBanks; ++i) {
             const float cx = 1100.5F + 22.0F * static_cast<float>(i), cy = 783;
             Star(cx, cy, 10.0F, Fade(IM_COL32(24, 22, 16, 230), alpha));
@@ -444,9 +489,9 @@ namespace fusionui::fo76::hud {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Encounter);
         Anchor(Edge::Center);
         const float dy = -75.0F * static_cast<float>(row);
-        Icon(encounter.icon, 795, 877.5F + dy, 50, palette.hostile, alpha, kDrop);
-        Caps(892, 878 + dy, 16, Upper(encounter.name), Fade(palette.hostile, alpha), true, Align::Left, 1.0F, kGlowOnly);
-        Meter(643, 908 + dy, 1272, 923 + dy, encounter.health, palette.hostile, alpha, false, {.top = 4});
+        Icon(encounter.icon, 795, 877.5F + dy, 50, EnemyInk(palette), alpha, kDrop);
+        Caps(892, 878 + dy, 16, Upper(encounter.name), Fade(EnemyInk(palette), alpha), true, Align::Left, 1.0F, kDrop);
+        Meter(643, 908 + dy, 1272, 923 + dy, encounter.health, EnemyInk(palette), alpha, false, {.top = 4});
     }
 
     void ExperienceMeter(const Experience& xp, const Palette& palette, float alpha) {
@@ -480,14 +525,14 @@ namespace fusionui::fo76::hud {
             namespace layout = core::hud::styles;
             constexpr float kArtY = layout::kFo76LevelUpArtY, kHalf = layout::kFo76LevelUpArtSize / 2, kHalfWide = kHalf * 316 / 230;
             if (xp.movie) styles::hudDraw::MarkLevelUpMovie(fo4::Stage(959 - kHalfWide, kArtY - kHalf), fo4::Stage(959 + kHalfWide, kArtY + kHalf));
-            else if (icons::HasArt("hud.levelup")) Icon("hud.levelup", 959, kArtY, layout::kFo76LevelUpArtSize, palette.hud, alpha, kGlowOnly);
-            else Icon("hud.levelup", 959, kArtY, 64, palette.hud, alpha * 0.5F, kGlowOnly);
-            Caps(957, layout::kFo76LevelUpTextY, 41, fusionhud::i18n::Text("$LEVEL UP", "LEVEL UP"), Fade(palette.hud, alpha), true, Align::Center, 0.6F, {&kLevelUp});
-            if (!xp.hint.empty()) Caps(957, layout::kFo76LevelUpHintY, 15.5F, xp.hint, Fade(palette.hud, alpha), true, Align::Center, 0.4F, {&kXp});
+            else if (icons::HasArt("hud.levelup")) Icon("hud.levelup", 959, kArtY, layout::kFo76LevelUpArtSize, palette.hud, alpha, kDrop);
+            else Icon("hud.levelup", 959, kArtY, 64, palette.hud, alpha * 0.5F, kDrop);
+            Caps(957, layout::kFo76LevelUpTextY, 41, fusionhud::i18n::Text("$LEVEL UP", "LEVEL UP"), Fade(palette.hud, alpha), true, Align::Center, 0.6F, kDrop);
+            if (!xp.hint.empty()) Caps(957, layout::kFo76LevelUpHintY, 15.5F, xp.hint, Fade(palette.hud, alpha), true, Align::Center, 0.4F, kDrop);
             return;
         }
-        Caps(781, 803, 15.5F, std::vformat(fusionhud::i18n::Text("$FusionHUD_LevelNumberCaps", "LEVEL {}"), std::make_format_args(xp.level)), gold, true, Align::Left, 0.4F, {&kXp});
-        if (xp.gained > 0) Caps(1106, 801, 18.5F, std::format("XP  +{:04}", xp.gained), gold, true, Align::Right, 0.4F, {&kXp});
+        Caps(781, 803, 15.5F, std::vformat(fusionhud::i18n::Text("$FusionHUD_LevelNumberCaps", "LEVEL {}"), std::make_format_args(xp.level)), gold, true, Align::Left, 0.4F, kDrop);
+        if (xp.gained > 0) Caps(1106, 801, 18.5F, std::format("XP  +{:04}", xp.gained), gold, true, Align::Right, 0.4F, kDrop);
     }
 
     void HoldPrompt(const Hold& hold, const Palette& palette, float alpha) {
@@ -502,10 +547,10 @@ namespace fusionui::fo76::hud {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Hold);
         Anchor(Edge::Center);
         auto* list = fo4::Canvas();
-        const auto hud = Fade(hold.crime ? palette.hostile : Tint(theme::Ink, palette), alpha);
+        const auto hud = Fade(hold.crime ? WarningInk(palette) : Tint(theme::Ink, palette), alpha);
         // Keyboard ring at 1.25 scale (r ~21), title cap 20.5.
-        Caps(1175, 551, 20.5F, Upper(hold.title), Fade(hold.crime ? palette.hostile : Tint(theme::Gold, palette), alpha), true, Align::Left,
-             0.6F, kGlowHalo);
+        Caps(1175, 551, 20.5F, Upper(hold.title), Fade(hold.crime ? WarningInk(palette) : Tint(theme::Gold, palette), alpha), true, Align::Left,
+             0.6F, kDrop);
         const auto center = fo4::Stage(1225, 597);
         constexpr float kRadius = 21.25F;
         if (hold.progress >= 0) list->AddCircle(center, fo4::Px(kRadius), Fade(kBlack, alpha * 0.35F), 0, fo4::Px(3.0F));
@@ -515,11 +560,11 @@ namespace fusionui::fo76::hud {
             list->PathArcTo(center, fo4::Px(kRadius), -kTau / 4, -kTau / 4 + kTau * progress, 48);
             list->PathStroke(hud, 0, fo4::Px(3.0F));
         }
-        KeyCaps(1225, 589, 16, core::hud::styles::HintKey(hold.key), hold.pad, hud, Align::Center, kGlowHalo);
-        Caps(1249, 588, 17, Upper(hold.action), hud, true, Align::Left, 0.6F, kGlowHalo);
+        KeyCaps(1225, 589, 16, core::hud::styles::HintKey(hold.key), hold.pad, hud, Align::Center, kDrop);
+        Caps(1249, 588, 17, Upper(hold.action), hud, true, Align::Left, 0.6F, kDrop);
         if (!hold.secondAction.empty()) {
-            KeyCaps(1225, 627, 16, core::hud::styles::HintKey(hold.secondKey), hold.secondPad, hud, Align::Center, kGlowHalo);
-            Caps(1249, 626, 17, Upper(hold.secondAction), hud, true, Align::Left, 0.6F, kGlowHalo);
+            KeyCaps(1225, 627, 16, core::hud::styles::HintKey(hold.secondKey), hold.secondPad, hud, Align::Center, kDrop);
+            Caps(1249, 626, 17, Upper(hold.secondAction), hud, true, Align::Left, 0.6F, kDrop);
         }
     }
 
@@ -531,14 +576,14 @@ namespace fusionui::fo76::hud {
         const auto hud = Fade(palette.hud, a);
         constexpr float kInner0 = 118, kInner1 = 426, kTop = 1031, kBottom = 1039;
         Shifted moved(0, Minimal() ? 29.0F : 0.0F);
-        Caps(73, 1025, 17, magicka.label.empty() ? "MP" : magicka.label, hud, false, Align::Left, 0.0F, kGlowHalo);
+        Caps(73, 1025, 17, magicka.label.empty() ? "MP" : magicka.label, hud, false, Align::Left, 0.0F, kDrop);
         Panel(115, 1028, 429, 1042, Fade(kTrack, a), Fade(kBlack, a));
         const float fill = std::clamp(magicka.fill, 0.0F, 1.0F);
         const auto ink = MagickaInk(magicka, Mix(palette.hud, kBlack, 0.05F));
         if (fill > 0)
             Fill(kInner0, kTop, kInner0 + (kInner1 - kInner0) * fill, kBottom, ink,
                  a * static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255 * magicka.flashOpacity.value_or(1));
-        if (!magicka.value.empty()) Caps(447, 1027, 18, magicka.value, hud, false, Align::Left, 0.0F, kGlowOnly);
+        if (!magicka.value.empty()) Caps(447, 1027, 18, magicka.value, hud, false, Align::Left, 0.0F, kDrop);
     }
 
     void Draw(const Frame& frame, const Palette& palette) {
@@ -549,7 +594,7 @@ namespace fusionui::fo76::hud {
         if (!frame.powerArmor) fusionui::fo76::hud::RightGroup(frame.right, palette, a, fades);
         else if (const auto [right, armored] = screens::hud::PowerArmorEffects(frame.right, fades); !right.effects.empty())
             fusionui::fo76::hud::RightGroup(right, palette, a, armored);
-        fusionui::fo76::hud::CompassGroup(frame.compass, palette, a * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
+        fusionui::fo76::hud::CompassGroup(frame.compass, CompassPalette(frame.compass, palette), a * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
         fusionui::fo76::hud::QuestTracker(frame.quests, palette, a * fades.quests);
         if (frame.enemy) fusionui::fo76::hud::EnemyGroup(*frame.enemy, palette, a);
         else if (frame.stealth) fusionui::fo76::hud::StealthBrackets(*frame.stealth, palette, a);

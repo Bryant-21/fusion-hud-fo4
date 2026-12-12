@@ -39,7 +39,7 @@ namespace fusionui::core::hud::styles {
     struct NoticeReservations {
         int frame{-1};
         std::array<float, 3> bottoms{};
-        std::optional<std::array<float, 2>> card;  // this frame's left quest Vault Boy card: top, right
+        std::optional<std::array<float, 3>> card;  // this frame's left quest Vault Boy card: top, right, bottom
         void Reserve(int currentFrame, float bottom, NoticeGroup group) {
             Fresh(currentFrame);
             auto& occupied = bottoms[static_cast<std::size_t>(group)];
@@ -48,11 +48,11 @@ namespace fusionui::core::hud::styles {
         float Top(int currentFrame, float preferred, NoticeGroup group) const {
             return frame == currentFrame ? std::max(preferred, bottoms[static_cast<std::size_t>(group)] + 12) : preferred;
         }
-        void Card(int currentFrame, float top, float right) {
+        void Card(int currentFrame, float top, float right, float bottom) {
             Fresh(currentFrame);
-            card = std::array{top, right};
+            card = std::array{top, right, bottom};
         }
-        std::optional<std::array<float, 2>> CardNow(int currentFrame) const { return frame == currentFrame ? card : std::nullopt; }
+        std::optional<std::array<float, 3>> CardNow(int currentFrame) const { return frame == currentFrame ? card : std::nullopt; }
 
     private:
         void Fresh(int currentFrame) {
@@ -60,28 +60,25 @@ namespace fusionui::core::hud::styles {
         }
     };
 
-    // In the fo76 style the quest banners (1920 stage) sit under the enemy meter's whole block: FusionHUD adds the
-    // stealth brackets (to 145) and the health and resistance row (to 182) under the meter, which would run into the
-    // banner's header at 153.
+    // In the fo76 style the quest banners (1920 stage) sit under the enemy meter's whole block: the stealth brackets
+    // (to 145) and the health and resistance row (to 182) we add under the meter would run into the banner header at 153.
     inline constexpr float kFo76EnemyBlockBottom = 182, kFo76QuestBannerDrop = 52;
-    // The drop applies only while that block shows (fo76 Hud.cpp reserves it in the centre group); otherwise the banner
-    // keeps its own place near the top. `centerTop` is NoticeTop(0, NoticeGroup::Center) this frame.
+    // The drop applies only while that block shows (fo76 Hud.cpp reserves it in the centre group). `centerTop` is
+    // NoticeTop(0, NoticeGroup::Center) this frame.
     inline float Fo76QuestBannerDrop(float centerTop) { return centerTop > kFo76EnemyBlockBottom ? kFo76QuestBannerDrop : 0.0F; }
-    // The fo76 style's centred quest Vault Boy sits directly under the banner (header and title, to 230 before the drop) and
-    // moves with it (the same drop), so it stays clear of the activate brackets at 540 - 19; its level-up art, LEVEL UP
-    // and hint stack between that card (to 490 with the drop) and the currency flyout (from 697), which they covered
-    // when they sat on the crit meter.
+    // The fo76 style's centred quest Vault Boy sits directly under the banner (to 230 before the drop) and takes the same
+    // drop, clear of the activate brackets at 540 - 19. Its level-up art, LEVEL UP and hint stack fit between that card
+    // (to 490 with the drop) and the currency flyout (from 697).
     inline constexpr float kFo76QuestBannerBottom = 230, kFo76VaultBoyTop = kFo76QuestBannerBottom + 8, kFo76VaultBoyHeight = 200;
-    // Fallout 76 Minimal shrinks the notices about the crosshair's row (StyleFit, pivot 540), which pulled the quest
-    // banner and its Vault Boy card down onto the crosshair. Both are drawn this much higher there, so they shrink
-    // toward the top edge as the enemy block above them does.
+    // The fo76minimal style shrinks the notices about the crosshair's row (StyleFit, pivot 540), which pulls the quest
+    // banner and its Vault Boy card down onto the crosshair. Both are drawn this much higher there.
     inline float Fo76BannerLift(hudlayout::Family family) {
         const auto fit = hudlayout::StyleFit(family, hudlayout::Id::Notifications);
         return fit.pivotY * (1 - fit.scale) / fit.scale;
     }
     inline constexpr float kFo76LevelUpArtY = 560, kFo76LevelUpArtSize = 130, kFo76LevelUpTextY = 628, kFo76LevelUpHintY = 678;
-    // FNV's XP ruler, raised so its gain and LEVEL UP text clear the HEAT and FERAL rows (559-592) under it.
-    inline constexpr float kClassicXpRulerY = 502;
+    // FNV's XP ruler, raised so its gain and LEVEL UP text clear the HEAT and FERAL rows (539-572) under it.
+    inline constexpr float kClassicXpRulerY = 482;
     // FNV's compass, measured on an in-game capture in cardinal cap heights (30 px there, 11 here): enemies are bars
     // 0.3 x 0.67 caps that stand on the cardinals' cap line and rise toward the bracket rule, stopping 0.4 caps under
     // it. The strip dropped 5 from 648 to make that room under the rule (659-661); location pins stay under the strip.
@@ -92,11 +89,15 @@ namespace fusionui::core::hud::styles {
     inline constexpr float kClassicCompassBracketX = 42, kClassicCompassBracketWidth = 400;
     inline constexpr float kClassicCompassCentreX = kClassicCompassBracketX + kClassicCompassBracketWidth * 454 / 1403;
     inline constexpr float kClassicCompassStripX = 45, kClassicCompassStripWidth = 291, kClassicCompassStripPeriod = 291 * 1024.0F / 365;
-    // A pinned (out of view) quest marker rests at the window's nearer edge, as far either side of the centre.
-    inline float ClassicCompassMarkerX(float position, bool pinned, float halfViewDegrees) {
+    // The bracket's inside runs from its left hook (art column 47) to its rule's end (955), off-centre about the notch.
+    inline constexpr float kClassicCompassMarkerLeft = kClassicCompassBracketX + kClassicCompassBracketWidth * 47 / 1403 + 4.5F;
+    inline constexpr float kClassicCompassMarkerRight = kClassicCompassBracketX + kClassicCompassBracketWidth * 955 / 1403 - 4.5F;
+    // An out-of-view quest marker parks where its band end reads, as in the other styles: pinned to the bracket's
+    // ends it jumped right, since the bracket reaches further right of the notch than the view does.
+    inline float ClassicCompassMarkerX(float position, float halfViewDegrees) {
         position = std::clamp(position, -1.0F, 1.0F);
-        constexpr float pinReach = kClassicCompassCentreX - kClassicCompassStripX;
-        return kClassicCompassCentreX + (pinned ? position * pinReach : position * halfViewDegrees / 360 * kClassicCompassStripPeriod);
+        return std::clamp(kClassicCompassCentreX + position * halfViewDegrees / 360 * kClassicCompassStripPeriod, kClassicCompassMarkerLeft,
+                          kClassicCompassMarkerRight);
     }
 
     // Where each notice group starts. FO4's hudmenu.swf has fixed slots: HUDNotificationsGroup_mc's messages at its

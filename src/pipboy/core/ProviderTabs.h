@@ -78,7 +78,7 @@ inline std::vector<ProviderTab> CollectTabs(const std::vector<providers::Entry>&
     for (const auto& entry : entries) {
         if (!entry.provider.pipboyTabs) continue;
         host.provider = &entry.name;
-        entry.provider.pipboyTabs(entry.provider.user, &sink);
+        providers::Call<&FUSIONHUD_Provider::pipboyTabs>(entry, "pipboyTabs", &sink);
     }
     return host.tabs;
 }
@@ -112,7 +112,7 @@ inline TabContent CollectTab(const std::vector<providers::Entry>& entries, const
                                  }};
     for (const auto& entry : entries)
         if (entry.name == provider && entry.provider.pipboyTab) {
-            entry.provider.pipboyTab(entry.provider.user, tab.c_str(), selected, &sink);
+            providers::Call<&FUSIONHUD_Provider::pipboyTab>(entry, "pipboyTab", tab.c_str(), selected, &sink);
             break;
         }
     return content;
@@ -123,8 +123,7 @@ inline bool SendTabAction(const std::vector<providers::Entry>& entries, const st
 {
     for (const auto& entry : entries)
         if (entry.name == provider && entry.provider.pipboyTabAction) {
-            entry.provider.pipboyTabAction(entry.provider.user, tab.c_str(), action.c_str(), row);
-            return true;
+            return providers::Call<&FUSIONHUD_Provider::pipboyTabAction>(entry, "pipboyTabAction", tab.c_str(), action.c_str(), row);
         }
     return false;
 }

@@ -1,9 +1,12 @@
 #pragma once
 #include "core/ItemLockRules.h"
+#include "hud/HudCapture.h"
 
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace F4SE { class SerializationInterface; }
 namespace Scaleform::GFx { class Movie; class Value; }
@@ -21,7 +24,11 @@ namespace fusionhud::itemlocks {
     inline constexpr std::uint32_t kVersion = 1;
 
     bool Locked(const RE::TESBoundObject* object, const RE::ExtraDataList* extra);
+    // Hooked and switched on ([ItemLists] bItemLocks). Off, nothing reads as locked and no lock hint shows.
     bool Installed();
+    // The keyboard lock key from the Keybindings page: its virtual key (0 when unbound) and modifier bits (1 Shift, 2 Ctrl, 4 Alt).
+    std::pair<int, int> LockKey();
+    std::string LockKeyName();
     // Runs on the game's task queue.
     void ToggleStack(RE::TESObjectREFR& owner, RE::TESBoundObject* object, std::uint32_t stackIndex);
     struct Stack {
@@ -45,6 +52,8 @@ namespace fusionhud::quickloot {
     std::string SearchText();
     bool Searching();
     int Mode();
+    // nullopt before the PopulateItemList hook runs.
+    std::optional<std::vector<hudcapture::LootRow>> Rows();
 }
 
 namespace fusionhud::pipboylist {
@@ -56,4 +65,6 @@ namespace fusionhud::pipboylist {
     bool HasQuery();
     // UI thread.
     void Search(bool pad);
+    // Input thread: false when the INV page's list is not in front.
+    bool Jump(bool toEnd);
 }

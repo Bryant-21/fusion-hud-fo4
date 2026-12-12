@@ -1,6 +1,7 @@
 #include "styles/common/Looks.h"
 #include "styles/common/LooksLayout.h"
 #include "styles/common/MenuParts.h"
+#include "fusionui/screens/ColorPicker.h"
 #include "hud/UiText.h"
 
 #include <imgui_internal.h>
@@ -55,6 +56,28 @@ namespace fusionhud::looks {
             }
         }
 
+        std::string SliderName(int slider, bool female) {
+            static constexpr std::pair<std::string_view, std::string_view> kNames[body::kSliders]{
+                {"$FusionHUD_LooksShapeHead", "Head"},
+                {"$FusionHUD_LooksShapeUpperTorso", "Upper torso"},
+                {"$FusionHUD_LooksShapeArms", "Arms"},
+                {"$FusionHUD_LooksShapeLowerTorso", "Lower torso"},
+                {"$FusionHUD_LooksShapeLegs", "Legs"},
+                {"$FusionHUD_LooksShapeBreasts", "Breasts"},
+                {"$FusionHUD_LooksShapeWaist", "Waist"},
+                {"$FusionHUD_LooksShapeBelly", "Belly"},
+                {"$FusionHUD_LooksShapeHips", "Hips"},
+                {"$FusionHUD_LooksShapeButt", "Butt"},
+                {"$FusionHUD_LooksShapeThighs", "Thighs"},
+                {"$FusionHUD_LooksShapeCalves", "Calves"},
+                {"$FusionHUD_LooksShapeUpperArms", "Upper arms"},
+                {"$FusionHUD_LooksShapeForearms", "Forearms"},
+                {"$FusionHUD_LooksShapeNeck", "Neck"},
+            };
+            if (slider == static_cast<int>(body::kRegions) && !female) return Tr("$FusionHUD_LooksShapeChest", "Chest");
+            return Tr(kNames[slider].first, kNames[slider].second);
+        }
+
         bool Pressed(std::initializer_list<ImGuiKey> keys) {
             return std::ranges::any_of(keys, [](ImGuiKey key) { return ImGui::IsKeyPressed(key, false); });
         }
@@ -70,7 +93,7 @@ namespace fusionhud::looks {
         }
 
         bool Field(const char* id, Rect r, std::string& text, const std::string& hint, ImU32 ink, bool& focus) {
-            Box(r.x, r.y, r.width, r.height, IM_COL32(0, 0, 0, 120));
+            Box(r.x, r.y, r.width, r.height, fusionui::modern::theme::SchemeFill(IM_COL32(0, 0, 0, 120)));
             kit::Canvas()->AddRect(At(r.x, r.y), At(r.x + r.width, r.y + r.height), Fade(ink, 0.7F), 0, 0, Px(1));
             char buffer[128]{};
             text.copy(buffer, sizeof(buffer) - 1);
@@ -158,8 +181,8 @@ namespace fusionhud::looks {
         const float bodyBottom = kPanelY + panelH - 30;
         const float pitch = family == Family::Skyrim ? 24.0F : 22.0F, font = family == Family::Skyrim ? 16.0F : 15.0F;
 
-        const Tab tab = L::ShownTab(view.editMode, view.tab);
-        const auto tabs = L::TabsFor(view.editMode);
+        const Tab tab = L::ShownTab(view.editMode, view.tab, view.fixedHead);
+        const auto tabs = L::TabsFor(view.editMode, view.fixedHead);
         const auto sections = L::Sections(view, tab);
         int& sec = page.section[static_cast<std::size_t>(tab)];
         sec = std::clamp(sec, 0, std::max(0, static_cast<int>(sections.size()) - 1));
@@ -170,6 +193,7 @@ namespace fusionhud::looks {
             page.filter.clear();
             page.askedRegion = kNoRegion;
             page.deleteAsked = -1;
+            page.color.index = page.adjusting = -1;
         };
         if (view.selectedRegion != page.seenRegion) {
             page.seenRegion = view.selectedRegion;
@@ -178,7 +202,7 @@ namespace fusionhud::looks {
         const L::Section* section = sections.empty() ? nullptr : &sections[static_cast<std::size_t>(sec)];
         if (section && section->kind == L::SectionKind::Region && live && view.selectedRegion != section->region && page.askedRegion != section->region)
             out.push_back(action::SelectRegion{section->region}), page.askedRegion = section->region;
-        const auto rows = section ? L::Rows(view, *section, page.filter) : std::vector<L::Row>{};
+        const auto rows = section ? L::Rows(view, *section, page.filter, page.adjusting) : std::vector<L::Row>{};
         page.row = std::clamp(page.row, 0, std::max(0, static_cast<int>(rows.size()) - 1));
         const Region* region = section && section->kind == L::SectionKind::Region ? L::FindRegion(view, section->region) : nullptr;
         if (region && view.selectedRegion != region->id) region = nullptr;
@@ -187,6 +211,54 @@ namespace fusionhud::looks {
             if (next != tab) out.push_back(action::SetTab{next});
             page.inRows = false;
             page.discardAsked = false;
+        };
+        const bool skinTone = section && section->kind == L::SectionKind::Feature;
+        const bool overlays = section && section->kind == L::SectionKind::Overlays;
+        const auto overlayOf = [&](const L::Row& row) -> const OverlayEntry& { return view.overlays[static_cast<std::size_t>(row.index)]; };
+        const auto tintOf = [&](int index) {
+            if (overlays) return L::OverlayColor(view.overlays[static_cast<std::size_t>(index)].placed);
+            return skinTone ? view.skinTint : view.extras[static_cast<std::size_t>(section->group)].entries[static_cast<std::size_t>(index)].tint;
+        };
+        const auto setColor = [&](const L::Row& row, std::uint32_t color) {
+            if (overlays) out.push_back(action::SetOverlay{overlayOf(row).placed, L::Colored(overlayOf(row).placed, color)});
+            else out.push_back(action::SetCustomColor{skinTone ? action::kSkinTone : section->group, row.index, color});
+        };
+        const auto picked = std::ranges::find_if(rows, [&](const L::Row& row) { return row.kind == L::RowKind::CustomColor && row.index == page.color.index; });
+        const bool picking = page.inRows && picked != rows.end();
+        if (picking) L::Sync(page.color, tintOf(picked->index));
+        else page.color.index = -1;
+        const auto colorTitle = [&] {
+            if (overlays) return overlayOf(*picked).text;
+            return skinTone ? SectionName(*section) : view.extras[static_cast<std::size_t>(section->group)].entries[static_cast<std::size_t>(picked->index)].name;
+        };
+        const auto swatches = [&] {
+            std::vector<std::uint32_t> colors;
+            const auto add = [&](std::uint32_t color) {
+                if (color >> 24 && std::ranges::find(colors, color & 0xFFFFFF) == colors.end()) colors.push_back(color & 0xFFFFFF);
+            };
+            if (overlays) {
+                for (const auto& overlay : view.overlays)
+                    if (overlay.applied && overlay.tintable) add(L::OverlayColor(overlay.placed) | 0xFF000000);
+            } else if (skinTone) {
+                for (const auto& tone : view.skinTone.entries) add(tone.color);
+            } else {
+                for (const auto color : view.extras[static_cast<std::size_t>(section->group)].entries[static_cast<std::size_t>(picked->index)].palette) add(color);
+            }
+            return colors;
+        };
+        const auto setShape = [&](std::size_t slider, float value) {
+            value = body::ClampSlider(slider, value);
+            if (value != (*view.shape)[slider]) out.push_back(action::SetShape{slider, value});
+        };
+        const auto setMorph = [&](int index, float value) {
+            const auto& morph = view.morphs[static_cast<std::size_t>(index)];
+            // A preset's or a script's can lie outside the slider.
+            value = std::clamp(value, morph.low, morph.high);
+            if (value != morph.value) out.push_back(action::SetMorph{index, value});
+        };
+        const auto setOverlay = [&](const L::Row& row, float value) {
+            auto placed = L::Adjusted(overlayOf(row).placed, row.kind, value);
+            if (placed != overlayOf(row).placed) out.push_back(action::SetOverlay{overlayOf(row).placed, std::move(placed)});
         };
         const auto choices = [&]() -> const Choices& {
             return section->kind == L::SectionKind::Region ? view.regionPresets : *L::FeatureChoices(view, section->feature);
@@ -198,6 +270,7 @@ namespace fusionhud::looks {
             case L::RowKind::CharacterPreset: out.push_back(action::SelectCharacterPreset{row.index}); break;
             case L::RowKind::SaveNew: page.focusPresetName = true; break;
             case L::RowKind::Saved: out.push_back(action::LoadPreset{view.savedPresets[static_cast<std::size_t>(row.index)]}); break;
+            case L::RowKind::LooksMenuPreset: out.push_back(action::LoadPreset{view.looksMenuPresets[static_cast<std::size_t>(row.index)]}); break;
             case L::RowKind::Part: page.parts ^= 1u << row.index; break;
             case L::RowKind::RandomizeGo:
             case L::RowKind::RandomizeWild:
@@ -217,6 +290,21 @@ namespace fusionhud::looks {
                 break;
             }
             case L::RowKind::Intensity: out.push_back(action::SetIntensity{1.0F}); break;
+            case L::RowKind::CustomColor: page.color = L::OpenColor(row.index, tintOf(row.index)); break;
+            case L::RowKind::Adjust: page.adjusting = page.adjusting == row.index ? -1 : row.index; break;
+            case L::RowKind::Opacity: break;
+            case L::RowKind::MoveX:
+            case L::RowKind::MoveY: setOverlay(row, 0); break;
+            case L::RowKind::Width:
+            case L::RowKind::Height: setOverlay(row, 1); break;
+            case L::RowKind::Raise:
+            case L::RowKind::Lower: out.push_back(action::OrderOverlay{overlayOf(row).placed.id, row.kind == L::RowKind::Raise ? 1 : -1}); break;
+            case L::RowKind::ResetOverlay: out.push_back(action::ResetOverlay{overlayOf(row).placed.id}); break;
+            case L::RowKind::BodySlider: out.push_back(action::SetShape{static_cast<std::size_t>(row.index), 0.0F}); break;
+            case L::RowKind::ResetShape: out.push_back(action::ResetShape{}); break;
+            case L::RowKind::Morph: out.push_back(action::SetMorph{row.index, 0.0F}); break;
+            case L::RowKind::ResetMorphs: out.push_back(action::ResetMorphs{section->group}); break;
+            case L::RowKind::Overlay: out.push_back(action::ToggleOverlay{row.index}); break;
             }
         };
         const auto adjust = [&](const L::Row& row, float step) {
@@ -230,6 +318,15 @@ namespace fusionhud::looks {
             } else if (row.kind == L::RowKind::Extra) {
                 const auto& extra = view.extras[static_cast<std::size_t>(section->group)].entries[static_cast<std::size_t>(row.index)];
                 out.push_back(action::SetExtra{section->group, row.index, std::clamp(extra.intensity + step, 0.0F, 1.0F)});
+            } else if (L::OverlaySlider(row.kind)) {
+                // Placing a tattoo takes smaller steps.
+                setOverlay(row, L::OverlayValue(overlayOf(row).placed, row.kind) + step * (row.kind == L::RowKind::Opacity ? 1.0F : 0.2F));
+            } else if (row.kind == L::RowKind::BodySlider) {
+                const auto slider = static_cast<std::size_t>(row.index);
+                setShape(slider, (*view.shape)[slider] + step);
+            } else if (row.kind == L::RowKind::Morph) {
+                const auto& morph = view.morphs[static_cast<std::size_t>(row.index)];
+                setMorph(row.index, morph.value + (step < 0 ? -morph.step : morph.step));
             }
         };
 
@@ -239,6 +336,8 @@ namespace fusionhud::looks {
                            : !view.name.empty() ? view.name
                            : !view.race.empty() ? view.race
                                                 : Tr("$FusionHUD_LooksTitle", "Appearance");
+        // Under the panel: its corner shade would darken the colors to pick from.
+        frames::MenuPlate(Caption(Tr("$FusionHUD_LooksTitle", "Appearance")));
         const Rect panel{kPanelX, kPanelY, kPanelW, panelH};
         const float contentTop = frames::TitledPanel(panel.x, panel.y, panel.width, panel.height, title, ink, true);
         const bool overUi = Hover(panel) || Mouse().y > 664;
@@ -272,13 +371,18 @@ namespace fusionhud::looks {
                 Text(kPanelX + 17, TextTop(tabY, 28, 14, false), 14, "Q", Fade(ink, 0.7F), Align::Center, false);
                 Text(kPanelX + kPanelW - 17, TextTop(tabY, 28, 14, false), 14, "E", Fade(ink, 0.7F), Align::Center, false);
             }
-            if (keys && Pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp})) setTab(L::CycleTab(view.editMode, tab, -1));
-            if (keys && Pressed({ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_PageDown})) setTab(L::CycleTab(view.editMode, tab, 1));
+            if (keys && Pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp})) setTab(L::CycleTab(view.editMode, tab, -1, view.fixedHead));
+            if (keys && Pressed({ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_PageDown})) setTab(L::CycleTab(view.editMode, tab, 1, view.fixedHead));
             for (std::size_t i = 0; keys && i < tabs.size(); ++i)
                 if (Pressed({static_cast<ImGuiKey>(ImGuiKey_1 + i)})) setTab(tabs[i]);
         }
         Line(kPanelX + 12, bodyTop - 8, kPanelX + kPanelW - 12, bodyTop - 8, Fade(ink, 0.4F));
 
+        const auto openSection = [&](int index) {
+            setSection(index);
+            if (sections[static_cast<std::size_t>(index)].kind == L::SectionKind::Clothes) out.push_back(action::ToggleClothes{});
+            else page.inRows = true, page.row = 0;
+        };
         bool openedNow = false;  // the opening click also lands on the back title drawn at the same spot this frame
         if (!page.inRows) {
             const int count = static_cast<int>(sections.size());
@@ -293,7 +397,7 @@ namespace fusionhud::looks {
                 else if (Hover(r)) Highlight(r, Fade(ink, 0.25F));
                 const auto color = current && !page.inRows ? OnHighlight(ink) : ink;
                 Text(r.x + 8, TextTop(r.y, r.height, 16, current), 16, Caption(SectionName(sections[static_cast<std::size_t>(i)])), color, Align::Left, current, r.width - 14);
-                if (live && Click(r)) setSection(i), page.inRows = true, openedNow = true;
+                if (live && Click(r)) openSection(i), openedNow = true;
             }
             if (page.sectionFirst > 0) Arrow(list.x + list.width / 2 - 6, list.y - 8, true, ink);
             if (page.sectionFirst + visible < count) Arrow(list.x + list.width / 2 - 6, bodyBottom - 4, false, ink);
@@ -304,10 +408,10 @@ namespace fusionhud::looks {
         if (section && page.inRows) {
             const Rect title{kContentX, rowsTop, kContentW, 24};
             if (Hover(title)) Highlight(title, Fade(ink, 0.25F));
-            Text(kContentX + 4, rowsTop, 18, Caption("< " + std::string(SectionName(*section))), ink, Align::Left, true, kContentW - 8);
-            if (live && !openedNow && Click(title)) page.inRows = false;
+            Text(kContentX + 4, rowsTop, 18, Caption("< " + (picking ? colorTitle() : SectionName(*section))), ink, Align::Left, true, kContentW - 8);
+            if (live && !openedNow && Click(title)) (picking ? page.color.index = -1 : page.inRows = false);
             rowsTop += 26;
-            if (L::Filterable(*section)) {
+            if (!picking && L::Filterable(*section)) {
                 const auto before = page.filter;
                 Field("looks-filter", {kContentX, rowsTop, kContentW, 24}, page.filter,
                       Tr("$FusionHUD_LooksFilter", "Filter") + (view.gamepadConnected ? "  ( L3 )" : "  ( / )"), ink, page.focusFilter);
@@ -316,7 +420,12 @@ namespace fusionhud::looks {
                 rowsTop += 32;
             }
         }
-        if (section && page.inRows && section->kind == L::SectionKind::Weight) {
+        page.weightOpen = section && page.inRows && section->kind == L::SectionKind::Weight;
+        if (picking) {
+            rowsTop += 4;
+            if (fusionui::screens::ColorPicker(page.color.picker, {kContentX, rowsTop, kContentW, bodyBottom - rowsTop}, swatches(), nav, live) && page.color.index >= 0)
+                setColor(*picked, page.color.picker.Color());
+        } else if (page.weightOpen) {
             const float size = std::min(kContentW - 40, 260.0F), ox = kContentX + (kContentW - size) / 2, oy = rowsTop + 30;
             const auto corner = [&](float u, float v) { return At(ox + u * size, oy + v * size); };
             constexpr float h = L::kTriangleHeight;
@@ -391,6 +500,12 @@ namespace fusionhud::looks {
                     mark(entry.applied || row.index == options.selected);
                     break;
                 }
+                case L::RowKind::Overlay: {
+                    const auto& overlay = view.overlays[static_cast<std::size_t>(row.index)];
+                    label(overlay.text, r.width - 30);
+                    mark(overlay.applied);
+                    break;
+                }
                 case L::RowKind::CharacterPreset:
                     label(view.characterPresets[static_cast<std::size_t>(row.index)], r.width - 30);
                     mark(row.index == view.characterPreset);
@@ -410,15 +525,17 @@ namespace fusionhud::looks {
                 case L::RowKind::Saved: {
                     const float buttonW = 70;
                     const bool asked = page.deleteAsked == row.index;
-                    label(view.savedPresets[static_cast<std::size_t>(row.index)], r.width - buttonW - 16);
+                    const auto& saved = view.savedPresets[static_cast<std::size_t>(row.index)];
+                    label(saved.name, r.width - buttonW - 16);
                     const Rect del{r.x + r.width - buttonW - 4, r.y + 1, buttonW, r.height - 2};
                     const bool deleting = Button(del, asked ? Tr("$FusionHUD_LooksDeleteSure", "Sure?") : Tr("$FusionHUD_LooksDelete", "Delete"), ink, live) ||
                                           (cursor && keys && Pressed({ImGuiKey_Delete, ImGuiKey_GamepadL2}));
                     if (Hover(del)) clickedRow = false;
-                    if (deleting && asked) out.push_back(action::DeletePreset{view.savedPresets[static_cast<std::size_t>(row.index)]}), page.deleteAsked = -1;
+                    if (deleting && asked) out.push_back(action::DeletePreset{saved}), page.deleteAsked = -1;
                     else if (deleting) page.deleteAsked = row.index;
                     break;
                 }
+                case L::RowKind::LooksMenuPreset: label(view.looksMenuPresets[static_cast<std::size_t>(row.index)].name, r.width - 30); break;
                 case L::RowKind::Part: {
                     const bool on = (page.parts >> row.index) & 1u;
                     const float bx = r.x + 8, by = r.y + (r.height - 12) / 2;
@@ -429,10 +546,14 @@ namespace fusionhud::looks {
                 }
                 case L::RowKind::RandomizeGo:
                 case L::RowKind::RandomizeWild:
+                case L::RowKind::ResetShape:
+                case L::RowKind::ResetMorphs:
                 case L::RowKind::ClearExtras: {
-                    const bool rolls = row.kind != L::RowKind::ClearExtras;
+                    const bool rolls = row.kind == L::RowKind::RandomizeGo || row.kind == L::RowKind::RandomizeWild;
                     const auto text = row.kind == L::RowKind::RandomizeGo     ? Tr("$FusionHUD_LooksRandomizeNow", "Randomize selected")
                                       : row.kind == L::RowKind::RandomizeWild ? Tr("$FusionHUD_LooksRandomizeWild", "Wild randomize")
+                                      : row.kind == L::RowKind::ResetShape    ? Tr("$FusionHUD_LooksResetShape", "Reset body shape")
+                                      : row.kind == L::RowKind::ResetMorphs   ? Tr("$FusionHUD_LooksResetMorphs", "Reset these sliders")
                                                                               : Tr("$FusionHUD_LooksClearExtras", "Clear all");
                     Text(r.x + r.width / 2, ty, font, Caption(text), Fade(color, rolls && !page.parts ? 0.4F : 1.0F),
                          Align::Center, true, r.width - 16);
@@ -456,6 +577,63 @@ namespace fusionhud::looks {
                         value && live)
                         out.push_back(action::SetIntensity{*value});
                     clickedRow = false;
+                    break;
+                }
+                case L::RowKind::BodySlider: {
+                    const auto slider = static_cast<std::size_t>(row.index);
+                    label(SliderName(row.index, view.female), r.width * 0.42F);
+                    if (const auto value = Slider({r.x + r.width * 0.46F, r.y, r.width * 0.5F, r.height}, (*view.shape)[slider], -1, 1, ink, i, page.dragging); value && live)
+                        setShape(slider, *value);
+                    if (clickedRow) page.row = i;
+                    clickedRow = false;
+                    break;
+                }
+                case L::RowKind::Morph: {
+                    const auto& morph = view.morphs[static_cast<std::size_t>(row.index)];
+                    label(morph.name, r.width * 0.42F);
+                    if (const auto value = Slider({r.x + r.width * 0.46F, r.y, r.width * 0.5F, r.height}, std::clamp(morph.value, morph.low, morph.high), morph.low, morph.high, ink, i, page.dragging);
+                        value && live)
+                        setMorph(row.index, *value);
+                    if (clickedRow) page.row = i;
+                    clickedRow = false;
+                    break;
+                }
+                case L::RowKind::Opacity:
+                case L::RowKind::MoveX:
+                case L::RowKind::MoveY:
+                case L::RowKind::Width:
+                case L::RowKind::Height: {
+                    label(row.kind == L::RowKind::Opacity  ? Tr("$FusionHUD_LooksOpacity", "Opacity")
+                          : row.kind == L::RowKind::MoveX  ? Tr("$FusionHUD_LooksMoveX", "Move sideways")
+                          : row.kind == L::RowKind::MoveY  ? Tr("$FusionHUD_LooksMoveY", "Move up / down")
+                          : row.kind == L::RowKind::Width  ? Tr("$FusionHUD_LooksOverlayWidth", "Width")
+                                                           : Tr("$FusionHUD_LooksOverlayHeight", "Height"),
+                          r.width * 0.42F, 1.0F, 16.0F);
+                    const auto range = L::RangeOf(row.kind);
+                    if (const auto value = Slider({r.x + r.width * 0.46F, r.y, r.width * 0.5F, r.height}, L::OverlayValue(overlayOf(row).placed, row.kind), range.low, range.high,
+                                                  ink, i, page.dragging);
+                        value && live)
+                        setOverlay(row, *value);
+                    if (clickedRow) page.row = i;
+                    clickedRow = false;
+                    break;
+                }
+                case L::RowKind::Raise:
+                case L::RowKind::Lower:
+                case L::RowKind::ResetOverlay:
+                    label(row.kind == L::RowKind::Raise   ? Tr("$FusionHUD_LooksOverlayRaise", "Bring forward")
+                          : row.kind == L::RowKind::Lower ? Tr("$FusionHUD_LooksOverlayLower", "Send back")
+                                                          : Tr("$FusionHUD_Reset", "Reset"),
+                          r.width - 30, 1.0F, 16.0F);
+                    break;
+                case L::RowKind::Adjust:
+                    label(Tr("$FusionHUD_LooksOverlayAdjust", "Adjust"), r.width - 56, 1.0F, 16.0F);
+                    Arrow(r.x + r.width - 20, r.y + r.height / 2 - 4, page.adjusting == row.index, color);
+                    break;
+                case L::RowKind::CustomColor: {
+                    const float side = r.height - 8;
+                    label(Tr("$FusionHUD_LooksCustomColor", "Custom color"), r.width - 56, 1.0F, skinTone ? 0.0F : 16.0F);
+                    Box(r.x + r.width - side - 8, r.y + 4, side, side, tintOf(row.index) | 0xFF000000);
                     break;
                 }
                 case L::RowKind::Extra: {
@@ -511,10 +689,12 @@ namespace fusionhud::looks {
         if (!page.inRows && !sections.empty()) {
             const int count = static_cast<int>(sections.size());
             if (nav.dy != 0) setSection(((sec + nav.dy) % count + count) % count), page.discardAsked = false;
-            if (nav.dx > 0 || nav.accept) page.inRows = true, page.row = 0, page.discardAsked = false;
+            const bool clothes = sections[static_cast<std::size_t>(sec)].kind == L::SectionKind::Clothes;
+            if (nav.accept || (nav.dx > 0 && !clothes)) openSection(sec), page.discardAsked = false;
         }
 
-        if (live && !overUi && !typing) {
+        // The pad has no pointer: the hidden cursor would keep picking whatever it rests on.
+        if (live && !overUi && !typing && !pad) {
             // Every frame: the engine drops its pick when Hover stops for a few frames (there is no "leave").
             out.push_back(action::Hover{io.MousePos.x, io.MousePos.y});
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && view.hoveredRegion != kNoRegion) {
@@ -551,20 +731,20 @@ namespace fusionhud::looks {
         };
         if (canChangeSex) hints.insert(hints.end() - 1, fusionui::fo4::Hint{FUSIONUI_PAD_RS, "F", sexLabel.c_str(), live});
         const int clicked = ScreenHints(hints, ink);
-        frames::MenuPlate(Caption(Tr("$FusionHUD_LooksTitle", "Appearance")));
         const auto hint = [&](std::uint32_t button) { return clicked >= 0 && hints[static_cast<std::size_t>(clicked)].padButton == button; };
 
         if (hint(FUSIONUI_PAD_RS)) out.push_back(action::ChangeSex{});
         if ((hint(FUSIONUI_PAD_X) || (keys && Pressed({ImGuiKey_GamepadFaceLeft, ImGuiKey_R}))) && hints[2].enabled)
             out.push_back(action::Randomize{page.parts, io.KeyShift || ImGui::IsKeyDown(ImGuiKey_GamepadL2)});
         if ((hint(FUSIONUI_PAD_Y) || (keys && (Pressed({ImGuiKey_GamepadFaceUp, ImGuiKey_T})))) && live) out.push_back(action::Undo{});
-        if (hint(FUSIONUI_PAD_A) && !rows.empty() && page.inRows) activate(rows[static_cast<std::size_t>(page.row)]);
+        if (hint(FUSIONUI_PAD_A) && !rows.empty() && page.inRows && !picking) activate(rows[static_cast<std::size_t>(page.row)]);
         if ((hint(FUSIONUI_PAD_START) || (keys && Pressed({ImGuiKey_GamepadStart, ImGuiKey_Space}))) && view.confirmReady()) {
             if (view.wantsName && !page.name.empty() && page.name != view.name) out.push_back(action::CommitName{page.name});
             out.push_back(action::Confirm{});
         }
         if (hint(FUSIONUI_PAD_B) || nav.cancel) {
-            if (page.inRows) page.inRows = false;
+            if (picking) page.color.index = -1;
+            else if (page.inRows) page.inRows = false;
             else if (!view.dirty || page.discardAsked) out.push_back(action::Cancel{});
             else page.discardAsked = true;
         }

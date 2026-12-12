@@ -31,7 +31,7 @@ namespace fusionhud::sleepwait {
                 canvas->PathStroke(color, 0, Px(thickness));
             };
             const float ring = radius - 8, band = 13;
-            const auto backing = IM_COL32(0, 0, 0, FamilyNow() == Family::Starfield ? 150 : 110);
+            const auto backing = fusionui::modern::theme::SchemeFill(IM_COL32(0, 0, 0, FamilyNow() == Family::Starfield ? 150 : 110));
             if (full) canvas->AddCircleFilled(At(cx, cy), Px(radius + 10), backing, 64);
             else {
                 canvas->PathArcTo(At(cx, cy), Px(radius + 10), kPi, 2 * kPi, 48);

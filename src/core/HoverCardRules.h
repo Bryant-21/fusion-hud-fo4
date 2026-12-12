@@ -17,39 +17,54 @@ namespace fusionhud::hovercard {
     }
 
     template <class Measure>
-    std::vector<std::vector<std::size_t>> Lines(std::span<const Component> components, float width, float tag, float gap,
-                                                Measure&& measure) {
-        std::vector<std::vector<std::size_t>> lines;
-        float used = 0;
+    std::string Joined(std::span<const Component> components, float width, Measure&& measure) {
+        std::string text;
         for (std::size_t i = 0; i < components.size(); ++i) {
-            const float size = measure(Label(components[i])) + (components[i].tagged ? tag : 0);
-            if (lines.empty() || used + gap + size > width) {
-                lines.push_back({i});
-                used = size;
-            } else {
-                lines.back().push_back(i);
-                used += gap + size;
-            }
+            const auto next = (text.empty() ? "" : text + ", ") + Label(components[i]);
+            if (measure(i + 1 < components.size() ? next + "..." : next) > width) return text.empty() ? text : text + "...";
+            text = next;
         }
-        return lines;
+        return text;
     }
 
     struct Stat {
         std::string label, value, icon;
     };
-    // Condition is a meter, not a row.
-    inline std::vector<Stat> Stats(float damage, float armor, float weight, int value) {
+    // < 0 or empty leaves a row out.
+    struct Facts {
+        float damage = -1, armor = -1, weight = -1;
+        int value = -1;
+        bool valuePerWeight = false;
+        std::string ammo;
+        int ammoCount = -1;
+        std::vector<Component> components;
+    };
+    inline Facts FactsOf(const fusionui::screens::hud::ItemHover& item) {
+        return {item.damage, item.armor, item.weight, item.value, item.valuePerWeight, item.ammo, item.ammoCount, item.components};
+    }
+    inline Facts FactsOf(const fusionui::screens::hud::LootRow& row, bool valuePerWeight) {
+        return {row.damage, row.armor, row.weight, row.value, valuePerWeight, row.ammo, row.ammoCount};
+    }
+    inline std::vector<Stat> Stats(const Facts& item) {
         using fusionui::core::inventory::FormatNumber;
         std::vector<Stat> rows;
-        if (damage >= 0) rows.push_back({fusionhud::i18n::Text("$dmg", "Damage"), FormatNumber(damage, 0), "damage.ballistic"});
-        if (armor >= 0) rows.push_back({fusionhud::i18n::Text("$FusionHUD_Armor", "Armor"), FormatNumber(armor, 0), "resist.ballistic"});
-        if (weight >= 0) rows.push_back({fusionhud::i18n::Text("$wt", "Weight"), FormatNumber(weight), "item.weight"});
-        if (value >= 0) rows.push_back({fusionhud::i18n::Text("$val", "Value"), std::to_string(value), "currency.caps"});
+        if (item.damage >= 0) rows.push_back({fusionhud::i18n::Text("$FusionHUD_CardDamage", "Damage"), FormatNumber(item.damage, 0), "damage.ballistic"});
+        if (item.armor >= 0) rows.push_back({fusionhud::i18n::Text("$FusionHUD_Armor", "Armor"), FormatNumber(item.armor, 0), "resist.ballistic"});
+        if (!item.ammo.empty() && item.ammoCount >= 0) rows.push_back({item.ammo, std::to_string(item.ammoCount), "item.type.ammo"});
+        for (const auto& part : item.components) rows.push_back({part.name, std::to_string(part.count), part.tagged ? "item.tagged" : ""});
+        if (item.weight >= 0) rows.push_back({fusionhud::i18n::Text("$wt", "Weight"), FormatNumber(item.weight), "item.weight"});
+        if (item.value >= 0) rows.push_back({fusionhud::i18n::Text("$val", "Value"), std::to_string(item.value), "currency.caps"});
+        if (item.valuePerWeight && item.weight > 0 && item.value >= 0)
+            rows.push_back({fusionhud::i18n::Text("$FusionHUD_ValuePerWeight", "Value per Weight"),
+                            fusionui::core::inventory::ValuePerWeight(item.value, item.weight), "currency.caps"});
         return rows;
     }
 
-    inline bool StatsCardShown(bool enabled, float weight, int value, float condition = -1, float damage = -1, float armor = -1) {
-        return enabled && (weight >= 0 || value >= 0 || condition >= 0 || damage >= 0 || armor >= 0);
+    inline std::vector<Stat> Rows(bool stats, const Facts& item, std::span<const std::pair<std::string, std::string>> more) {
+        if (!stats) return Stats({.components = item.components});
+        auto rows = Stats(item);
+        for (const auto& [label, value] : more) rows.push_back({label, value, {}});
+        return rows;
     }
 
     inline const char* GlyphIcon(int glyph) {

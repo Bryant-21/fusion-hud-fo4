@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "fnvui/FnvUi.h"
 #include "core/FnvTiles.h"
+#include "core/PathText.h"
 #include "fnvui/core/FnvGameRules.h"
 #include "GameIDs.h"
 #include "fusionframework/Hooks.h"
@@ -223,7 +224,6 @@ namespace fusionhud::fnvui {
         public:
             void OnContextCreated(const fusionui::FrameContext&) override {
                 fusionui::fo4::InitContext();
-                mono_ = fusionui::common::LoadFont(fusionui::AssetDir() / "fonts" / "ShareTechMono-Regular.ttf");
             }
             void Draw(const fusionui::FrameContext& frame) override {
                 if (!g_terminalOpen) return;
@@ -232,7 +232,7 @@ namespace fusionhud::fnvui {
                 g_bridge.NextFrame();
                 if (!root || !AnyShown(*root)) return;
                 const float scale = frame.height * 0.9F / kTerminalH;
-                Screen screen{.scale = scale, .d3d = frame.d3d, .origin = {(frame.width - kTerminalW * scale) / 2, frame.height * 0.05F}, .font = mono_,
+                Screen screen{.scale = scale, .d3d = frame.d3d, .origin = {(frame.width - kTerminalW * scale) / 2, frame.height * 0.05F}, .font = fusionui::modern::theme::TerminalFont(),
                               .ink = kTerminalInk};
                 g_bridge.screenH = 960.0F;
                 g_bridge.screenW = kTerminalW;
@@ -243,9 +243,6 @@ namespace fusionhud::fnvui {
                 fnvui::Draw(list, screen, items);
                 list.PopClipRect();
             }
-
-        private:
-            ImFont* mono_{};
         };
         TerminalLayer g_terminal;
 
@@ -369,10 +366,9 @@ namespace fusionhud::fnvui {
 
         // UIO (User Interface Organizer): each Data\uio\public\*.txt line "prefab.xml::menu" injects menus\prefabs\prefab.xml.
         void LoadUio() {
-            std::error_code error;
             const auto folder = fusionframework::paths::GameRoot() / "Data" / "uio" / "public";
-            for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
-                if (Lower(entry.path().extension().string()) != ".txt") continue;
+            for (const auto& entry : pathtext::Entries(folder)) {
+                if (Lower(pathtext::Utf8(entry.path().extension())) != ".txt") continue;
                 std::ifstream file(entry.path());
                 for (std::string line; std::getline(file, line);) {
                     const auto split = line.find("::");

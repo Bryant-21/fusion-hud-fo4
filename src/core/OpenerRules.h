@@ -5,12 +5,12 @@ namespace fusionhud::opener {
 
     // Opener's waiting, with FusionUI's IsOpen and Open passed in (`ask` false: the request was refused). A refusal is
     // asked again: a modal closing this frame (a message box over a menu) gives up focus only when its queued close runs,
-    // so the menu under it was refused for that frame. Failed stays Failed, still asking, so a caller that steps on (the
-    // message boxes' stock fallback) does not flicker.
+    // so the menu under it was refused for that frame. An accepted open is asked again too: a close queued before it can
+    // run after it, and waiting on that lost open held a message box back for the whole wait. Failed stays Failed, still
+    // asking, so a caller that steps on (the message boxes' stock fallback) does not flicker.
     struct Retry {
         static constexpr int kWaitFrames = 30;
         int frames{};
-        bool asked{};
 
         template <class Ask>
         State Step(bool open, Ask&& ask) {
@@ -18,12 +18,11 @@ namespace fusionhud::opener {
                 *this = {};
                 return State::Open;
             }
-            if (!asked) asked = ask();
+            ask();
             if (frames < kWaitFrames) {
                 ++frames;
                 return State::Pending;
             }
-            asked = false;
             return State::Failed;
         }
     };

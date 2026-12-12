@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 
 // The Pip-Boy DATA tab of a quest nobody categorises: its own TESQuest::data.questType. 0 main, 1 side, 2 misc.
 namespace fusionhud::pipboy::core {
@@ -7,5 +8,9 @@ namespace fusionhud::pipboy::core {
         if (type == 1) return 0;
         if ((type >= 2 && type <= 5) || type == 7 || (type >= 8 && type <= 14)) return 1;
         return 2;
+    }
+
+    inline std::uint32_t QuestTab(std::optional<int> claimed, std::int8_t type) {
+        return claimed && *claimed >= 0 && *claimed <= 4 ? static_cast<std::uint32_t>(*claimed) : ClassifyFo4QuestType(type);
     }
 }

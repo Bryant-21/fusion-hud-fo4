@@ -1,10 +1,14 @@
 #include "pch.h"
 #include "lists/Lists.h"
 #include "lists/Parts.h"
+#include "lists/Typing.h"
 #include "GameIDs.h"
 #include "fusionframework/Hooks.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "hud/InputHandlers.h"
+#include "hud/Settings.h"
+#include "hud/UiText.h"
+#include "fusionui/Keybindings.h"
 
 #include <RE/E/ExtraUniqueID.h>
 
@@ -39,6 +43,16 @@ namespace fusionhud::itemlocks {
             RE::SendHUDMessage::ShowHUDMessage(text.c_str(), nullptr, true, false);
         }
         void LockedNotice() { Notice("$FusionHUD_ItemLocked", "Item locked"); }
+
+        bool Enabled() { return settings::Effective()->GetBool("ItemLists", "bItemLocks", true); }
+
+        constexpr const char* kProvider = "FusionHUD";
+        constexpr const char* kKeyID = "lockItemKey";
+
+        int HeldModifiers() {
+            const auto held = [](int vk) { return (::GetAsyncKeyState(vk) & 0x8000) != 0; };
+            return (held(VK_SHIFT) ? 1 : 0) | (held(VK_CONTROL) ? 2 : 0) | (held(VK_MENU) ? 4 : 0);
+        }
 
         bool Modal() {
             return !RE::UI::GetSingleton() || menurefs::IsOpen<RE::Console>() || menurefs::IsOpen<RE::PauseMenu>() ||
@@ -109,6 +123,9 @@ namespace fusionhud::itemlocks {
 
         bool HasLockedStacks(RE::TESObjectREFR& owner, RE::TESBoundObject* object, std::span<const std::uint32_t> indices) {
             if (!owner.inventoryList) return false;
+            // Every item the player loses comes through here, and most saves lock nothing.
+            if (std::lock_guard lock(g_mutex); g_locks.keys.empty()) return false;
+            if (!Enabled()) return false;
             RE::BSAutoReadLock read{owner.inventoryList->rwLock};
             for (const auto& item : owner.inventoryList->data) {
                 if (object && item.object != object) continue;
@@ -121,8 +138,13 @@ namespace fusionhud::itemlocks {
             return false;
         }
 
+        // Scrapping is refused before the bench credits the components (WorkbenchScrap), and selling before the barter offer.
+        bool Refused(RE::ITEM_REMOVE_REASON reason) {
+            return Refuses(static_cast<RemoveReason>(std::to_underlying(reason)), menurefs::IsOpen<RE::ContainerMenu>());
+        }
+
         RE::ObjectRefHandle* RemoveItem(RE::TESObjectREFR* owner, RE::ObjectRefHandle* result, RE::TESObjectREFR::RemoveItemData& remove) {
-            if (remove.object && HasLockedStacks(*owner, remove.object, {remove.stackData.data(), remove.stackData.size()})) {
+            if (remove.object && Refused(remove.reason) && HasLockedStacks(*owner, remove.object, {remove.stackData.data(), remove.stackData.size()})) {
                 LockedNotice();
                 *result = {};
                 return result;
@@ -131,8 +153,8 @@ namespace fusionhud::itemlocks {
         }
 
         void RemoveAllItems(RE::TESObjectREFR* owner, RE::TESObjectREFR* destination, RE::ITEM_REMOVE_REASON reason) {
-            // Stock RemoveAllItems retries an unchanged inventory row forever when RemoveItem refuses it.
-            if (owner && owner == RE::PlayerCharacter::GetSingleton() && HasLockedStacks(*owner, nullptr, {})) {
+            // Stock RemoveAllItems hands its reason to RemoveItem and retries an unchanged row forever when that refuses it.
+            if (owner && owner == RE::PlayerCharacter::GetSingleton() && Refused(reason) && HasLockedStacks(*owner, nullptr, {})) {
                 LockedNotice();
                 return;
             }
@@ -173,11 +195,16 @@ namespace fusionhud::itemlocks {
         class Watch : public RE::BSInputEventUser, public RE::BSTEventSink<UIDChange> {
             bool ShouldHandleEvent(const RE::InputEvent* event) override { return event && event->eventType == RE::INPUT_EVENT_TYPE::kButton; }
             void OnButtonEvent(const RE::ButtonEvent* event) override {
-                if (!event || !event->QJustPressed()) return;
+                if (!event || event->disabled || !event->QJustPressed() || lists::typing::Active(lists::typing::Target::Pipboy) ||
+                    lists::typing::Active(lists::typing::Target::Workbench))
+                    return;
                 // The pad's lock is R3, on the Inspect screen only: no stock Inspect button takes it (InspectCard's lock hint).
                 const auto code = event->GetBSButtonCode();
                 const bool examine = menurefs::IsOpen<RE::ExamineMenu>();
-                if (code != RE::BS_BUTTON_CODE::kL && !(code == RE::BS_BUTTON_CODE::kRStick && event->device == RE::INPUT_DEVICE::kGamepad && examine)) return;
+                const auto [key, modifiers] = LockKey();
+                const bool keyboard = event->device == RE::INPUT_DEVICE::kKeyboard && key && static_cast<int>(event->idCode) == key &&
+                                      (!modifiers || modifiers == HeldModifiers());
+                if (!Installed() || (!keyboard && !(code == RE::BS_BUTTON_CODE::kRStick && event->device == RE::INPUT_DEVICE::kGamepad && examine))) return;
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 if (const auto selected = Selected(); selected && player) ToggleStack(*player, selected->object, selected->stackIndex);
             }
@@ -192,12 +219,27 @@ namespace fusionhud::itemlocks {
 
     bool Locked(const RE::TESBoundObject* object, const RE::ExtraDataList* extra) {
         const auto key = Identity(object, extra);
-        if (!key.uid) return false;
+        if (!key.uid || !Enabled()) return false;
         std::lock_guard lock(g_mutex);
         return g_locks.Contains(key);
     }
 
-    bool Installed() { return g_installed; }
+    bool Installed() { return g_installed && Enabled(); }
+
+    std::pair<int, int> LockKey() {
+        const auto [key, modifiers] = fusionui::keys::CurrentHotkey(kProvider, kKeyID);
+        // Mouse and pad binds are left to each menu's own pad button.
+        return key > 0 && key < 256 ? std::pair{key, modifiers} : std::pair{0, 0};
+    }
+
+    std::string LockKeyName() {
+        const auto [key, modifiers] = LockKey();
+        if (!key) return {};
+        fusionui::keys::Binding binding;
+        binding.key = fusionui::keys::FromVirtualKey(static_cast<unsigned>(key));
+        binding.modifiers = modifiers;
+        return fusionui::keys::ChordName(binding);
+    }
 
     void ToggleStack(RE::TESObjectREFR& ownerRef, RE::TESBoundObject* object, std::uint32_t stackIndex) {
         if (!object) return;
@@ -320,7 +362,7 @@ namespace fusionhud::itemlocks {
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!found) return fail("no inventory item for the nodeID");
         if (!player || !player->inventoryList) return fail("no player inventory");
-        const auto* item = RE::BGSInventoryInterface::GetSingleton()->RequestInventoryItem(found->handle);
+        const auto item = lists::ItemCopy(found->handle);
         if (!item || item->object != found->object) return fail("the item handle went stale");
         const auto* stack = StackAt(*item, found->stackIndex);
         if (!stack || stack != found->stack) return fail("the stack went stale");
@@ -354,8 +396,15 @@ namespace fusionhud::itemlocks {
         static REL::Relocation<Source> source{ids::ItemLocks::UniqueIDChangeSource};
         source()->RegisterSink(&g_watch);
         inputhandlers::Register(&g_watch);
+        fusionui::keys::RegisterHandledHotkey(kProvider, "Fusion HUD", {kKeyID, i18n::Text("$FusionHUD_KeyLockItem", "Lock / Unlock Item"), 'L'},
+                                              [](fusionui::keys::Binding& binding) {
+                                                  binding.trigger = "press";
+                                                  binding.contexts = {"Pip-Boy", "Inspect", "Containers", "Barter"};
+                                                  binding.conditions = i18n::Text("$FusionHUD_KeyLockItemWhen",
+                                                                                  "Item Locks on; one of your items selected in the Pip-Boy, Inspect or a trade.");
+                                              });
         g_installed = true;
-        spdlog::info("item locks: installed (L locks the selected stack)");
+        spdlog::info("item locks: installed");
     }
 
     void Save(const F4SE::SerializationInterface* serial) {

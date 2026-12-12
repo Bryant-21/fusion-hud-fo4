@@ -12,6 +12,7 @@ namespace fusionhud::layoutsamples {
     struct Samples {
         hud::Health health;
         hud::Right right;
+        hud::FusionCore fusionCore{.charge = 0.62F, .cores = 3};
         hud::Compass compass;
         std::vector<hud::Quest> quests;
         hud::Enemy enemy;
@@ -37,6 +38,7 @@ namespace fusionhud::layoutsamples {
         hud::PowerArmorWarning powerArmorWarning{.text = "No Power. Hold E to Exit."};
         hud::Tutorial tutorial;
         fusionhud::dialogue::View dialogue;  // its layout is set by the caller: the style's own wheel or list
+        fusionhud::dialogue::HistoryView history{.shown = true, .toggleKey = "H"};
         std::vector<fusionui::fo4::Hint> hints;
     };
 
@@ -56,7 +58,9 @@ namespace fusionhud::layoutsamples {
                                  {.position = 0.1F, .icon = "compass.enemy", .hostile = true}}};
         s.quests = {{.title = "The Path to Enlightenment", .main = true, .objectives = {{"Find the Order of Mysteries"}}},
                     {.title = "Signal Strength", .objectives = {{"Repair the signal repeater"}}}};
-        s.enemy = {.name = "RAIDER", .level = 12, .stars = 1, .legendary = true, .skull = true, .boss = true, .health = 0.64F, .trail = 0.72F};
+        // Starfield hangs the meter off the target's screen point; the other styles draw it in place.
+        s.enemy = {.name = "RAIDER", .level = 12, .stars = 1, .legendary = true, .skull = true, .boss = true, .health = 0.64F, .trail = 0.72F,
+                   .screenPosition = ImVec2{0.5F, 0.32F}};
         s.stealth = {"HIDDEN"};
         s.magicka = {.fill = 0.65F, .value = "130"};
         s.crit = {.fill = 0.64F, .banks = 2};
@@ -68,7 +72,7 @@ namespace fusionhud::layoutsamples {
         s.quickLoot = {.title = "Footlocker",
                        .rows = {{.text = "Stimpak", .count = 2, .favorite = true},
                                 {.text = "Combat Rifle", .count = 1, .better = true, .stars = 3, .condition = 0.7F, .unique = true},
-                                {.text = "Typewriter", .count = 1, .components = "Gear (2), Screw, Spring, Steel (3)", .tagged = true}},
+                                {.text = "Typewriter", .count = 1, .components = {{"Gear", 2}, {"Screw"}, {"Spring"}, {"Steel", 3}}, .tagged = true}},
                        .selected = 2,
                        .weight = "183/250",
                        .hints = {{"E", "TAKE"}, {"R", "TAKE ALL"}}};
@@ -86,6 +90,9 @@ namespace fusionhud::layoutsamples {
                               {.id = 1, .slot = 1, .prompt = "Pay up", .text = "Nobody works for free. Make it 200 caps.", .difficulty = 3},
                               {.id = 2, .slot = 2, .prompt = "Maybe", .text = "I'll think about it."},
                               {.id = 3, .slot = 3, .prompt = "What happened?", .text = "What happened to the pump?"}};
+        s.history.entries = {{.speaker = "Codsworth", .text = "Welcome home, sir! It has been a while."},
+                             {.speaker = "Nate", .text = "Codsworth? Is that really you?", .player = true},
+                             {.speaker = "Codsworth", .text = "Of course it's me, sir! Who else would keep the roses from the radroaches?"}};
         s.hints = {{FUSIONUI_PAD_A, "E", "Talk"}, {FUSIONUI_PAD_X, "R", "Transfer"}, {FUSIONUI_PAD_Y, "Q", "Inventory"}};
         return s;
     }

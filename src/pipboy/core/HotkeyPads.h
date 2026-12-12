@@ -70,7 +70,7 @@ inline std::vector<Pad> Assign(const std::vector<Pad>& provided, const std::vect
 // Input thread. The modifier's press and release are the hotkeys' whenever a pad uses it: releasing it with no other
 // button pressed fires its tap, and a button pressed while it is down fires that chord. A button that fired keeps its
 // held repeats and release from the page and from gameplay: an AFTER_CLOSE hint closes the Pip-Boy on the press, and the
-// View release then reached gameplay as TogglePOV, switching the camera under the closing Pip-Boy.
+// View release would then reach gameplay as TogglePOV, switching the camera under the closing Pip-Boy.
 class Chords {
 public:
     struct Step {

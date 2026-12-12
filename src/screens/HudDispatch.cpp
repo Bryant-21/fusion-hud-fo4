@@ -320,8 +320,20 @@ namespace fusionui::screens::hud {
         fusionui::fo76::hud::PromptPanelOverlay(panel, palette, alpha);
     }
 
-    void QuickLootPanel(const QuickLoot& loot, const Palette& palette, float alpha) {
-
+    void QuickLootPanel(const QuickLoot& loot, const Palette& colors, float alpha) {
+        auto palette = colors;
+        if (loot.crime) palette.hud = WarningInk(palette);
+        // FO4 shows a workbench's prompt through quick loot with no list: it goes where the other activate prompts do.
+        if (!loot.framed && loot.rows.empty()) {
+            Hold prompt{.title = loot.title, .progress = -1, .crime = loot.crime};
+            if (!loot.hints.empty()) {
+                prompt.key = loot.hints[0].key;
+                prompt.action = loot.hints[0].label;
+                prompt.pad = loot.hints[0].pad;
+            }
+            for (std::size_t i = 1; i < loot.hints.size(); ++i) prompt.extra.push_back({loot.hints[i].key, loot.hints[i].label, loot.hints[i].pad});
+            return HoldPrompt(prompt, palette, alpha);
+        }
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Loot);
         if (NativeGameStyle()) return styles::inventory::QuickLootPanel(loot, palette, alpha);
         Fallback("Quick loot");

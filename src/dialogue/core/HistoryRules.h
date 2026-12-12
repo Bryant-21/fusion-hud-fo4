@@ -2,9 +2,11 @@
 #include "dialogue/core/DialogueRules.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <numeric>
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,39 +41,41 @@ namespace fusionhud::dialogue::history {
 
         void Clear() { entries_.clear(); }
         const std::deque<Entry>& Entries() const { return entries_; }
+        // Entries ever pushed, dropped ones too.
+        std::size_t Added() const { return added_; }
 
     private:
         void Push(Entry entry) {
             entries_.push_back(std::move(entry));
+            ++added_;
             while (entries_.size() > kCap || entries_.front().Divider()) entries_.pop_front();
         }
 
         std::deque<Entry> entries_;
+        std::size_t added_{};
     };
 
-    // The panel shows the newest entry at its bottom with `offset` newer ones scrolled away below it, and as many older
-    // ones above as fit `maxHeight` (always at least one). `heights` are the entries' heights, oldest first.
-    struct Window {
-        std::size_t first{}, last{};  // [first, last)
-        friend bool operator==(Window, Window) = default;
+    // Where the panel is scrolled to. Its bottom edge lies `drawn` above the end of the newest entry, easing to `target`.
+    struct Scroll {
+        static constexpr float kStep = 60;  // three lines
+
+        float target{}, drawn{};
+        std::size_t seen{};  // Log::Added when last updated
+
+        // `heights` are the entries' heights, oldest first; `steps` towards the older ones.
+        void Update(std::span<const float> heights, std::size_t added, int steps, float viewHeight, float seconds) {
+            const auto fresh = std::min(added - seen, heights.size());
+            seen = added;
+            const float grown = std::accumulate(heights.end() - static_cast<std::ptrdiff_t>(fresh), heights.end(), 0.0F);
+            if (target > 0) target += grown;
+            drawn += grown;
+            const float limit = std::max(std::accumulate(heights.begin(), heights.end(), 0.0F) - viewHeight, 0.0F);
+            target = std::clamp(target + static_cast<float>(steps) * kStep, 0.0F, limit);
+            drawn += (target - drawn) * (1 - std::exp(-18 * seconds));
+            if (std::abs(target - drawn) < 0.5F) drawn = target;
+            drawn = std::clamp(drawn, 0.0F, limit);
+        }
     };
-    inline Window Fit(std::span<const float> heights, int offset, float maxHeight) {
-        if (heights.empty()) return {};
-        const std::size_t last = heights.size() - std::min<std::size_t>(static_cast<std::size_t>(std::max(offset, 0)), heights.size() - 1);
-        std::size_t first = last - 1;
-        float total = heights[first];
-        while (first > 0 && total + heights[first - 1] <= maxHeight) total += heights[--first];
-        return {first, last};
-    }
-
-    inline int Limit(std::span<const float> heights, float maxHeight) {
-        std::size_t fit = 0;
-        float total = 0;
-        while (fit < heights.size() && (fit == 0 || total + heights[fit] <= maxHeight)) total += heights[fit++];
-        return static_cast<int>(heights.size() - fit);
-    }
-
-    inline int Scroll(int offset, int delta, int limit) { return std::clamp(offset + delta, 0, std::max(limit, 0)); }
 
     // H / pad Y show it, Page Up / L1 and Page Down / R1 scroll. FO4's wheel takes Y, so the pad shows it with the
     // right stick. The mouse wheel scrolls it over the panel, and anywhere on FO4's wheel, which has no use for it.

@@ -147,7 +147,6 @@ namespace fusionhud::lists::typing {
                         {
                             std::lock_guard lock(g_mutex);
                             auto text = g_state.Text();
-                            // Drops the last UTF-8 character.
                             while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80) text.pop_back();
                             if (!text.empty()) text.pop_back();
                             g_state.Set(std::move(text));

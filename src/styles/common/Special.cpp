@@ -67,6 +67,16 @@ namespace fusionhud::special {
         }
     }
 
+    std::optional<int> PressOffName(const View& view) {
+        const Stage stage{NoBorder(Width())};
+        if (!view.editing || Hover(stage.R(view.rows[0])) || !HoverHint({stage.X(kPanelX), stage.Y(kPanelTop), stage.S(kPanelWidth), stage.S(kPanelHeight)}) ||
+            !ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            return std::nullopt;
+        for (int i = 1; i < kRows; ++i)
+            if (Hover(stage.R(view.rows[static_cast<std::size_t>(i)]))) return i;
+        return 0;
+    }
+
     void Draw(const View& view) {
         const auto ink = fusionui::fo76::theme::MenuInk();
         const Stage stage{NoBorder(Width())};

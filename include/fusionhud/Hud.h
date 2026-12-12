@@ -1,4 +1,5 @@
 #pragma once
+#include "fusionhud/HelmetDial.h"
 #include "fusionui/screens/HudPalette.h"
 #include "fusionui/screens/IconRun.h"
 
@@ -28,18 +29,31 @@ namespace fusionui::screens::hud {
         bool radiation = false;  // the glowing trefoil beside the value
         float glow = 0.0F;       // fraction of maximum health charged with ghoul glow
         std::optional<float> flashOpacity;
+        std::optional<float> radsFlashOpacity;  // the rads end's own flash (HPMeter_mc.RadsBar_mc)
         std::vector<std::string> dots;  // damage-over-time running on the player (damage.* keys), beside the bar
+        float healing = 0.0F;  // fraction of maximum health still to come from heals in progress
+        bool segments = true;  // Fallout 76 style: the dark dividers across the bar
+
+        // Where those heals leave the bar: at most the health radiation leaves.
+        float Healed() const { return std::clamp(hp + healing, 0.0F, 1.0F - std::clamp(rads, 0.0F, 1.0F)); }
     };
+
+    // The Custom scheme's Warning color takes the bar over at low health.
+    inline bool LowHealth(const Health& health) { return health.hp <= 0.25F && uicolors::Picked(uicolors::Role::Warning); }
+    // `palette` for the health group, its HUD colour in the bar's.
+    inline Palette HealthPalette(Palette palette, const Health& health) {
+        palette.hud = LowHealth(health) ? WarningInk(palette) : HealthInk(palette);
+        return palette;
+    }
 
     struct Effect {
         std::string icon;  // fusionui icon key (effect.*)
         bool negative = false;
         int count = 0;     // stack badge when > 1
-        float remaining = -1.0F;  // 0..1 of the duration left; FO76 drains the plate from the top (< 0: untimed)
+        float remaining = -1.0F;  // 0..1 of the duration left; the 76 style drains the plate from the top (< 0: untimed)
     };
 
-    // FO76's weapon condition meter past 100% stays full and shows its over-repair strip; the strip does not
-    // grow (the 150% and 200% captures are identical).
+    // Past 100% the weapon condition meter stays full and shows an over-repair strip that does not grow.
     struct ConditionLook {
         float fill;
         bool overRepaired;
@@ -50,6 +64,8 @@ namespace fusionui::screens::hud {
 
     struct Right {
         float ap = 1.0F;
+        // The AP that fatigue took (ActionPointMeter's Optional_mc), drawn at the meter's far end like rads on HP.
+        float fatigue = 0.0F;
         // VATS's queued shots, each one's AP cost as a fraction of full AP (HUDMenu ActionPointMeter.AddSegments).
         std::vector<float> apCosts;
         float hunger = -1.0F, thirst = -1.0F;  // 0..1; < 0 hides
@@ -61,6 +77,8 @@ namespace fusionui::screens::hud {
         // [WeaponCondition] sStyle = "weapon": the equipped weapon's side render, drawn in place of the condition bar. Empty
         // draws the bar (the bar setting, a render still queued, or an item that has none).
         std::vector<IconRun> conditionArt;
+        // [Status] bShowEquippedWeapon: the same side render beside the ammo counter. Empty while conditionArt draws it.
+        std::vector<IconRun> equippedArt;
         std::optional<std::pair<int, int>> ammo;  // clip / reserve
         // A weapon in the left hand beside the right hand's (a second gun, an off-hand blade): its condition (< 0 none),
         // its condition art and, for a gun, its clip / reserve. Styles show both hands on the right hand's own rows, the
@@ -101,6 +119,11 @@ namespace fusionui::screens::hud {
         const float unit = std::min((x1 - x0) / static_cast<float>(gx1 - gx0), (y1 - y0) / static_cast<float>(gy1 - gy0));
         const float height = unit * static_cast<float>(gy1 - gy0);
         return ConditionArtFit{gx0, gy0, unit, x0, (y0 + y1 - height) / 2, x0 + unit * static_cast<float>(gx1 - gx0)};
+    }
+    // A box's left edge moved so the art fitted into it ends at x1 (art beside right-aligned ammo counts).
+    inline float ArtEndingAt(const std::vector<IconRun>& runs, float x0, float y0, float x1, float y1) {
+        const auto fit = FitConditionArt(runs, x0, y0, x1, y1);
+        return fit ? x0 + (x1 - fit->right) : x0;
     }
     // Where the lit part ends: it drains from the right (muzzle) end, so full reaches `right` and empty stays at `left`.
     inline float ConditionSplit(float left, float right, float condition) {
@@ -174,6 +197,8 @@ namespace fusionui::screens::hud {
         std::string frame;  // FO4's CompassMarkerWidget frame (Quest, QuestDoor, PlayerSet, Recon, EnemyTargeted, Enemy, Location)
         ImU32 color = 0;    // Advanced Compass team / follower / neutral colour; 0 = hostile or HUD colour
         int arrow = 0;      // Advanced Compass height arrow beside the text: 1 above the player, -1 below
+        bool mainQuest = false;  // a quest or quest-door marker for a main quest
+        bool pet = false;        // an animal teammate's marker
     };
     // Degrees from the compass's centre to a band end: FO4 maps markers over HUDCompassBase::CompassViewAngle_SC.
     inline constexpr float kCompassHalfView = 50;
@@ -187,7 +212,7 @@ namespace fusionui::screens::hud {
     }
 
     inline ImU32 CompassInk(const CompassMarker& marker, const Palette& palette) {
-        return marker.color ? marker.color : marker.hostile ? palette.hostile : palette.hud;
+        return marker.color ? marker.color : marker.hostile ? EnemyInk(palette) : palette.hud;
     }
 
     // The Advanced Compass height arrow after a marker's text: its width at text `size`, then the arrow itself from
@@ -270,9 +295,18 @@ namespace fusionui::screens::hud {
         bool locationIcons = false;  // [Status] bLocationIcons: locations as their map icon where a style draws triangles
         // Where the player is: the current location's name and its map marker's art (the Starfield watch's centre).
         std::string place, placeIcon;
+        // In power armor, the helmet's own compass: every style puts its markers on it, in its ink, in place of the style's
+        // own compass.
+        std::optional<fusionhud::helmetdial::Dial> dial;
     };
+    // The helmet dial's printed ink.
+    inline constexpr ImU32 kDialInk = IM_COL32(255, 228, 110, 255);
+    inline Palette CompassPalette(const Compass& compass, Palette palette) {
+        if (compass.dial) palette.hud = kDialInk;
+        return palette;
+    }
 
-    // FO76's HUDQuestTrackerObjective: a finished row stays a moment, labelled COMPLETED or FAILED.
+    // A finished row stays a moment, labelled COMPLETED or FAILED.
     enum class ObjectiveState : std::uint8_t { Open, Completed, Failed };
     struct Objective {
         std::string text;
@@ -311,9 +345,10 @@ namespace fusionui::screens::hud {
         int level = -1;
         int stars = 0;
         bool legendary = false, skull = false, boss = false;  // boss: the bounty-boss crown after the stars
-        std::string skullIcon = "hud.enemy.skull";  // FO76 skull tier: hud.enemy.skull, hud.enemy.skull.elite, hud.bounty
+        std::string skullIcon = "hud.enemy.skull";  // skull tier: hud.enemy.skull, hud.enemy.skull.elite, hud.bounty
         float health = 1.0F;
         float trail = -1.0F;  // recent damage still draining (> health); < 0 = none
+        float preview = -1.0F;  // VATS: the health its queued shots are expected to leave (< health); < 0 = none
         std::string stealth;  // "HIDDEN", "CAUTION"... empty hides the bracket
         StealthLevel stealthLevel = StealthLevel::Hidden;
         float stealthSpread = 1.0F;  // as Stealth::spread
@@ -322,9 +357,14 @@ namespace fusionui::screens::hud {
         // Expanded target card under the bar: health numbers and resistances (empty healthText hides it).
         std::string healthText;
         std::vector<Resistance> resistances;
+        std::string weapon;  // the target's equipped weapon, a row under the card's resistances (empty hides it)
         std::optional<ImVec2> screenPosition;  // normalized, Y-down; absent when the current target cannot be projected
         std::vector<std::string> dots;  // damage-over-time running on the target (damage.* keys), beside the bar
     };
+    // Blinks on FO4's meter-flash beat, apart from the still AP-cost and damage-trail segments.
+    inline float DamagePreviewBlink(double seconds) {
+        return 0.6F - 0.35F * static_cast<float>(std::cos(seconds * 4 * 3.141592653589793));
+    }
 
     struct Crit {
         float fill = 0.0F;

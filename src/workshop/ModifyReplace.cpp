@@ -163,7 +163,7 @@ void Tick(float seconds)
     if (!player || !old) return Finish(false, "the old object is gone");
     const auto ghost = RE::Workshop::GetCurrentPlacementItemData()->placementItem.get();
     const auto* object = FormOf(swap.candidate.object);
-    if (!ghost || engine::ModifyMode() || ghost->GetObjectReference() != object) {
+    if (!ghost || engine::ModifyMode() || engine::RecipeBase(*ghost) != object) {
         swap.staging += seconds;
         if (swap.staging > 0.5F) Finish(false, "the workshop did not make the replacement");
         return;

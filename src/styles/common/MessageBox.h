@@ -2,8 +2,8 @@
 #include "messagebox/core/MessageBox.h"
 #include "messagebox/core/MultiActivate.h"
 
+#include <array>
 #include <span>
-
 #include <string>
 #include <vector>
 
@@ -20,6 +20,6 @@ namespace fusionhud::messagebox {
     int Draw(const View& view, int& selected, bool armed, int cancel = -1, int* hovered = nullptr);
 
     // Draws only: the stock movie under it takes the keys, the pad and the mouse. The keyboard keys show as the stock
-    // arrows, a pad as its A / B / X / Y.
-    void DrawChoices(std::span<const Choice> choices, bool gamepad);
+    // arrows, a pad as its A / B / X / Y. Returns each button's box on the 1280 x 720 stage, for the stock hints to match.
+    std::array<Box, 4> DrawChoices(std::span<const Choice> choices, bool gamepad);
 }

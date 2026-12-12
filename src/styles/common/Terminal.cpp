@@ -1,6 +1,7 @@
 #include "styles/common/Terminal.h"
 #include "styles/common/MenuParts.h"
 #include "hud/UiText.h"
+#include "core/LineBreak.h"
 
 #include <array>
 #include <cmath>
@@ -54,6 +55,8 @@ namespace fusionhud::terminal {
             return Mono()->CalcTextSizeA(Px(size), FLT_MAX, 0, text.data(), text.data() + text.size()).x / Px(1);
         }
 
+        std::size_t Length(std::string_view text) { return text.size() - static_cast<std::size_t>(std::ranges::count_if(text, lockterm::Continuation)); }
+
         float Advance(float size) { return MonoWidth(size, "0"); }
 
         void MonoText(const Screen& screen, float x, float y, float size, std::string_view text, ImU32 ink, bool glow = true) {
@@ -77,26 +80,16 @@ namespace fusionhud::terminal {
         std::vector<std::string> Wrap(const Screen& screen, std::string_view text, float width) {
             std::vector<std::string> out;
             for (const auto& line : lockterm::SplitLines(text)) {
-                std::string_view rest = line;
-                if (rest.empty()) out.emplace_back();
-                while (!rest.empty()) {
-                    if (Measure(screen, rest) <= width) {
-                        out.emplace_back(rest);
-                        break;
-                    }
-                    std::size_t cut = rest.size();
-                    while (cut > 1 && Measure(screen, rest.substr(0, cut)) > width) --cut;
-                    if (const auto space = rest.substr(0, cut + 1).rfind(' '); space != std::string_view::npos && space > 0) cut = space;
-                    out.emplace_back(rest.substr(0, cut));
-                    rest.remove_prefix(cut);
-                    while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
-                }
+                if (line.empty()) out.emplace_back();
+                for (const auto part : fusionui::core::linebreak::Lines(line, width, [&](const char* a, const char* b) {
+                         return Measure(screen, {a, static_cast<std::size_t>(b - a)});
+                     }))
+                    out.emplace_back(part);
             }
             return out;
         }
 
-        // The Fallout 76 scheme's default HUD colour, which its Pip-Boy and terminals draw in (the on-monitor Pip-Boy
-        // effect gives the same).
+        // The Fallout 76 scheme's default HUD colour, used for terminals (the on-monitor Pip-Boy effect gives the same).
         ImU32 ScreenInk() { return fusionui::fo76::theme::MenuInk(fusionui::fo76::theme::kFo76DefaultHud); }
 
         ImU32 Face(ImU32 ink) {
@@ -301,7 +294,8 @@ namespace fusionhud::terminal {
             const float boardY = screen.mono ? Place{screen}.Y(158.5F) : layout.body + pitch * 1.5F;
             if (view.attempts) {
                 MonoText(screen, layout.left, attemptsY, size, view.attemptsText, ink);
-                const float blocks = screen.mono ? Place{screen}.X(332.7F) : layout.left + MonoWidth(size, view.attemptsText) + adv;
+                const float blocks = screen.mono ? std::max(Place{screen}.X(332.7F), layout.left + MonoWidth(size, view.attemptsText) + adv / 2)
+                                                 : layout.left + MonoWidth(size, view.attemptsText) + adv;
                 const float step = screen.mono ? screen.glass.w / kStageW * 25 : adv * 1.8F;
                 for (int i = 0; i < view.guesses; ++i) {
                     const float x = blocks + static_cast<float>(i) * step;
@@ -312,16 +306,16 @@ namespace fusionhud::terminal {
 
             const int rows = std::max(kBoardRows, static_cast<int>(board.lines.size()));
             for (std::size_t line = 0; line < board.lines.size(); ++line)
-                MonoText(screen, layout.left, boardY + static_cast<float>(line) * pitch, size, board.lines[line], ink);
+                MonoText(screen, layout.left, boardY + static_cast<float>(line) * pitch, size, board.text[line], ink);
             for (const auto& highlight : view.highlights) {
                 if (highlight.index < 0 || highlight.text.empty()) continue;
                 const Cell cell = lockterm::CellAt(board, highlight.index);
                 if (!cell.Valid()) continue;
                 const auto& text = board.lines[static_cast<std::size_t>(cell.line)];
-                const auto length = std::min(highlight.text.size(), text.size() - static_cast<std::size_t>(cell.col));
+                const auto length = std::min(Length(highlight.text), text.size() - static_cast<std::size_t>(cell.col));
                 const float x = layout.left + static_cast<float>(cell.col) * adv, y = boardY + static_cast<float>(cell.line) * pitch;
                 Box(x - 1, y - 1, static_cast<float>(length) * adv + 2, pitch - 1, ink);
-                MonoText(screen, x, y, size, std::string_view(text).substr(static_cast<std::size_t>(cell.col), length), screen.back | IM_COL32_A_MASK, false);
+                MonoText(screen, x, y, size, lockterm::Characters(board.text[static_cast<std::size_t>(cell.line)], static_cast<std::size_t>(cell.col), length), screen.back | IM_COL32_A_MASK, false);
             }
 
             const float logX = layout.left + static_cast<float>(columns) * adv + adv;
@@ -395,16 +389,16 @@ namespace fusionhud::terminal {
         void MonitorBoard(const Screen& screen, const View& view, const Geometry& g) {
             const Board board = lockterm::ParseBoard(view.display);
             for (std::size_t line = 0; line < board.lines.size(); ++line)
-                MonitorText(screen, g.display, static_cast<float>(line) * g.lineHeight, board.lines[line], screen.ink);
+                MonitorText(screen, g.display, static_cast<float>(line) * g.lineHeight, board.text[line], screen.ink);
             for (const auto& highlight : view.highlights) {
                 if (highlight.index < 0 || highlight.text.empty()) continue;
                 const Cell cell = lockterm::CellAt(board, highlight.index);
                 if (!cell.Valid()) continue;
                 const auto& text = board.lines[static_cast<std::size_t>(cell.line)];
-                const auto length = std::min(highlight.text.size(), text.size() - static_cast<std::size_t>(cell.col));
+                const auto length = std::min(Length(highlight.text), text.size() - static_cast<std::size_t>(cell.col));
                 const Spot at{g.display.x + static_cast<float>(cell.col) * g.charWidth, g.display.y + static_cast<float>(cell.line) * g.lineHeight};
                 Box(Unit(at.x + kGutter - 1), Unit(at.y + kGutter), Unit(static_cast<float>(length) * g.charWidth + 2), Unit(g.lineHeight), screen.ink);
-                MonitorText(screen, at, 0, std::string_view(text).substr(static_cast<std::size_t>(cell.col), length), screen.back | IM_COL32_A_MASK, false);
+                MonitorText(screen, at, 0, lockterm::Characters(board.text[static_cast<std::size_t>(cell.line)], static_cast<std::size_t>(cell.col), length), screen.back | IM_COL32_A_MASK, false);
             }
             if (view.attempts) MonitorText(screen, g.attempts, 0, view.attemptsText, screen.ink);
             for (int i = 0; i < view.guesses && i < static_cast<int>(g.guesses.size()); ++i) {

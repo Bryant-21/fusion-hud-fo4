@@ -112,17 +112,19 @@ namespace fusionui::styles::fo4 {
         constexpr float kRowStep = 30;
         constexpr float kMagickaY = geo::kBarY - kRowStep;
 
-        void HealthParts(const Health& health, const Palette& palette, float alpha, const Fades& fades) {
+        void HealthParts(const Health& health, const Palette& colors, float alpha, const Fades& fades) {
+            const auto palette = HealthPalette(colors, health);
             fusionui::fo4::hud::Part part(Layout::Health);
             Anchor(Edge::Left);
             const float meter = alpha * fades.hp;
             const auto hud = Fade(palette.hud, meter);
-            Field(61, 644, 95, 25, "HP", hud, Align::Left);
+            Field(61, 644, 95, 25, fusionhud::i18n::Text("$FusionHUD_HP", "HP"), hud, Align::Left);
             // RadsBar_mc is right-justified over the end of the bar that radiation took.
             const float rads = Clamp01(health.rads);
             const float hp = std::clamp(Clamp01(health.hp), 0.0F, 1.0F - rads);
             Fill(geo::MeterFill(geo::kHpX, hp), geo::kBarY, Fade(hud, health.flashOpacity.value_or(1)));
-            Fill(geo::MeterFill(geo::kHpX, rads, true), geo::kBarY, Fade(palette.hostile, meter));
+            Fill({geo::MeterFill(geo::kHpX, hp).x1, geo::MeterFill(geo::kHpX, health.Healed()).x1}, geo::kBarY, Fade(hud, 0.5F));
+            Fill(geo::MeterFill(geo::kHpX, rads, true), geo::kBarY, Fade(RadsInk(palette), meter * health.radsFlashOpacity.value_or(1)));
             if (health.glow > 0) {
                 const auto green = Fade(IM_COL32(142, 229, 57, 255), meter);
                 const float end = geo::kHpX + geo::kMeterWidth * std::clamp(health.glow, 0.0F, hp);
@@ -136,7 +138,7 @@ namespace fusionui::styles::fo4 {
             fusionui::fo4::hud::Part radiation(Layout::Radiation);
             Anchor(Edge::Left);
             if (health.radiation) {
-                const auto warning = Fade(palette.hostile, alpha * fades.rads);
+                const auto warning = Fade(RadsInk(palette), alpha * fades.rads);
                 Icon("hud.rads", geo::kRadsIconX, geo::kRadsIconY, geo::kRadsIconSize, warning);
                 const float y = core::hud::styles::MagickaDrawn() ? 610 + kMagickaY - geo::kBarY : 610;
                 if (health.radsGained > 0) {
@@ -151,10 +153,12 @@ namespace fusionui::styles::fo4 {
             Anchor(Edge::Right);
             {
                 fusionui::fo4::hud::Part ap(Layout::Ap);
-                const auto ink = Fade(palette.hud, alpha * fades.ap);
-                Field(1188, 644, 1220, 25, "AP", ink, Align::Left);
+                const auto ink = Fade(ApInk(palette), alpha * fades.ap);
+                Field(1188, 644, 1220, 25, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Left);
                 const auto fill = Fade(ink, right.flashOpacity.value_or(1));
                 Fill(geo::MeterFill(geo::kApX, ApAfterQueue(right), true), geo::kBarY, fill);
+                // Optional_mc, left-justified over the end of the bar that fatigue took.
+                Fill(geo::MeterFill(geo::kApX, Clamp01(right.fatigue)), geo::kBarY, Fade(RadsInk(palette), alpha * fades.ap));
                 for (const auto span : ApCostSpans(right))
                     Fill({geo::kApX + geo::kMeterWidth * (1 - span.to), geo::kApX + geo::kMeterWidth * (1 - span.from)}, geo::kBarY, Fade(fill, 0.5F));
                 Bracket(geo::kApX, geo::kBarY, ink);
@@ -172,8 +176,13 @@ namespace fusionui::styles::fo4 {
                 };
                 counter(0, *right.ammo);
                 if (right.leftAmmo) counter(-58, *right.leftAmmo);
+                if (!right.equippedArt.empty()) {
+                    const float x1 = right.leftAmmo ? 1105.0F : 1163.0F, y0 = 572 - lift, y1 = 624 - lift;
+                    ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 130, y0, x1, y1), y0, x1, y1, ink);
+                }
             }
             if (right.explosives >= 0) {
+                fusionui::fo4::hud::Part grenades(fusionui::fo4::hud::LayoutId::Grenades);
                 const auto ink = Fade(palette.hud, alpha * fades.explosives);
                 ExplosiveIcon(right, 1167.5F, 534 - lift, 28.8F, ink);
                 Field(1164, 512.8F - lift, 1216, 32, std::to_string(right.explosives), ink, Align::Right);
@@ -191,7 +200,7 @@ namespace fusionui::styles::fo4 {
                 const int column = static_cast<int>(i % geo::kMaxEffects), row = static_cast<int>(i / geo::kMaxEffects);
                 const float x = geo::EffectLeft(column) + geo::kEffectSize / 2;
                 const float y = geo::EffectTop(row) + geo::kEffectSize / 2;
-                const auto ink = Fade(effect.negative ? palette.hostile : palette.hud, alpha * fades.effects);
+                const auto ink = Fade(effect.negative ? WarningInk(palette) : palette.hud, alpha * fades.effects);
                 // HUDActiveEffectClip: bUseShadedBackground, 23-unit clip.
                 Fo4Shaded(x - geo::kEffectSize / 2, y - geo::kEffectSize / 2, x + geo::kEffectSize / 2, y + geo::kEffectSize / 2, ink);
                 Icon(effect.icon, x, y, 18, ink);
@@ -234,7 +243,7 @@ namespace fusionui::styles::fo4 {
             fusionui::fo4::hud::Part part(Layout::Stealth);
             Anchor(Edge::Center);
             const bool danger = stealth.level == StealthLevel::Caution || stealth.level == StealthLevel::Danger;
-            const auto ink = Fade(danger ? palette.hostile : palette.hud, alpha);
+            const auto ink = Fade(danger ? WarningInk(palette) : palette.hud, alpha);
             Text(geo::kCompassX, FieldTop(129.6F, 20), 20, stealth.text, ink, Align::Center, false);
             const auto brackets = geo::StealthBrackets(TextWidth(20, stealth.text, false), stealth.spread);
             SquareBracket(brackets.x0, geo::kStealthY, true, ink);
@@ -245,7 +254,7 @@ namespace fusionui::styles::fo4 {
             {
                 fusionui::fo4::hud::Part part(Layout::Enemy);
                 Anchor(Edge::Center);
-                const auto ink = Fade(enemy.color ? enemy.color : enemy.hostile ? palette.hostile : palette.hud, alpha);
+                const auto ink = Fade(enemy.color ? enemy.color : enemy.hostile ? EnemyInk(palette) : palette.hud, alpha);
                 // DisplayText_tf: 25 bold; the legendary star then the skull follow its right edge.
                 constexpr float fit = 430;
                 const float width = std::min(TextWidth(25, enemy.name), fit);
@@ -259,7 +268,12 @@ namespace fusionui::styles::fo4 {
                 if (enemy.level >= 0)
                     Text(geo::kCompassX - (width + 4) / 2 - 4, 39, 16, std::to_string(enemy.level), ink, Align::Right, true);
                 if (enemy.trail > enemy.health) Fill(geo::MeterFill(geo::kEnemyX, enemy.trail), geo::kEnemyY, Fade(ink, 0.5F));
-                Fill(geo::MeterFill(geo::kEnemyX, enemy.health), geo::kEnemyY, ink);
+                const auto health = geo::MeterFill(geo::kEnemyX, enemy.health);
+                if (enemy.preview >= 0) {
+                    const auto left = geo::MeterFill(geo::kEnemyX, enemy.preview);
+                    Fill(left, geo::kEnemyY, ink);
+                    Fill({left.x1, health.x1}, geo::kEnemyY, Fade(ink, DamagePreviewBlink(ImGui::GetTime())));
+                } else Fill(health, geo::kEnemyY, ink);
                 Bracket(geo::kEnemyX, geo::kEnemyY, ink);
                 DotRow(enemy.dots, geo::kEnemyX + geo::kMeterWidth + 10, geo::kEnemyY + 3, 16, 20, ink);
                 if (!enemy.healthText.empty()) {
@@ -271,6 +285,9 @@ namespace fusionui::styles::fo4 {
                         x += 56;
                     }
                 }
+                // Small enough to clear the stealth brackets under it (geo::kStealthY).
+                if (!enemy.weapon.empty())
+                    Text(geo::kCompassX, enemy.resistances.empty() ? 95.0F : 114.0F, 12, enemy.weapon, ink, Align::Center, false, fit);
             }
             if (!enemy.stealth.empty())
                 StealthParts({enemy.stealth, enemy.stealthLevel, enemy.stealthSpread}, palette, stealthAlpha);
@@ -292,7 +309,7 @@ namespace fusionui::styles::fo4 {
             fusionui::fo4::hud::Part part(Layout::Hold);
             Anchor(Edge::Center);
             constexpr float centre = 893, bar = 388;
-            const auto ink = Fade(hold.crime ? palette.hostile : palette.hud, alpha);
+            const auto ink = Fade(hold.crime ? WarningInk(palette) : palette.hud, alpha);
             Text(centre, FieldTop(374 - 4 - 20 * 1.171875F, 20), 20, hold.title, ink, Align::Center, true, 321);
             const auto keyText = [](const std::string& key) { return key.empty() ? std::string{} : std::string(core::hud::styles::HintKey(key)) + ")"; };
             const auto hintWidth = [&](const std::string& key, std::uint32_t pad, const std::string& action) {
@@ -341,6 +358,10 @@ namespace fusionui::styles::fo4 {
         splitter_.SetCurrentChannel(list_, 0);
         const auto& hud = splitter_._Channels[1];
         const auto& display = ImGui::GetIO().DisplaySize;
+        // The tap alpha depends only on the vertex's alpha byte: one pow per byte value, not per vertex and tap.
+        std::array<ImU32, 256> tapAlpha;
+        for (std::size_t ink = 0; ink < tapAlpha.size(); ++ink)
+            tapAlpha[ink] = static_cast<ImU32>(geo::ShadowTapAlpha(static_cast<float>(ink) / 255, opacity_) * 255 + 0.5F) << IM_COL32_A_SHIFT;
         for (int k = -geo::kShadowTaps / 2; k <= geo::kShadowTaps / 2; ++k) {
             // The shader samples up-left of each pixel, so the copy lands down-right.
             const ImVec2 offset{display.x * (geo::kShadowX - static_cast<float>(k) * geo::kShadowStep),
@@ -356,13 +377,11 @@ namespace fusionui::styles::fo4 {
                     list_->PrimReserve(count, count);
                     for (int i = from; i < from + count; ++i) {
                         const auto vertex = list_->VtxBuffer[static_cast<int>(cmd.VtxOffset) + hud._IdxBuffer[static_cast<int>(cmd.IdxOffset) + i]];
-                        const float ink = static_cast<float>(vertex.col >> IM_COL32_A_SHIFT) / 255;
                         const auto channel = [&](int shift) {
                             return static_cast<ImU32>(static_cast<float>((vertex.col >> shift) & 0xFF) * geo::kShadowTint) << shift;
                         };
-                        const auto alpha = static_cast<ImU32>(geo::ShadowTapAlpha(ink, opacity_) * 255 + 0.5F);
                         const ImU32 tint = channel(IM_COL32_R_SHIFT) | channel(IM_COL32_G_SHIFT) | channel(IM_COL32_B_SHIFT) |
-                                           (alpha << IM_COL32_A_SHIFT);
+                                           tapAlpha[(vertex.col >> IM_COL32_A_SHIFT) & 0xFF];
                         list_->PrimVtx({vertex.pos.x + offset.x, vertex.pos.y + offset.y}, vertex.uv, tint);
                     }
                 }
@@ -381,32 +400,44 @@ namespace fusionui::styles::fo4 {
         RightParts(right, palette, alpha, fades);
     }
 
+    namespace {
+        ImVec2 CompassFoot(const Compass& compass, float position) {
+            if (compass.dial) return fusionhud::helmetdial::Foot(*compass.dial, position, At, {640, 360});
+            return {geo::CompassX(position), geo::kCompassY};
+        }
+    }
+
     void CompassGroup(const Compass& compass, const Palette& palette, float alpha, bool insideArea, bool, float areaAge) {
         fusionui::fo4::hud::Part part(Layout::Compass);
         Anchor(Edge::Center);
         const auto hud = Fade(palette.hud, alpha);
-        constexpr float line = geo::kCompassY;
-        // CompassBGHolder_mc (shape 582): a 300 x 22 strip over the rule; vanilla reads it as a faint dark shadow, not tinted ink.
-        Fo4Shaded(geo::kCompassX - 150, line - 22, geo::kCompassX + 150, line, Fade(IM_COL32_BLACK, alpha), geo::kCompassShadeShare);
-        // CompassBar_mc (shape 591): the 304-unit rule with 8-unit end posts.
-        Box(geo::kCompassX - 152, line - 2, 304, 2, hud);
-        Box(geo::kCompassX - 152, line - 8, 2, 6, hud);
-        Box(geo::kCompassX + 150, line - 8, 2, 6, hud);
-        // DirectionMarkerWidgets: 2x7 tick, letter 19 bold.
-        static constexpr const char* letters[]{"N", "E", "S", "W"};
-        for (int i = 0; i < 4; ++i)
-            if (const auto x = geo::DirectionX(compass.heading, static_cast<float>(i) * 90.0F)) {
-                Box(*x - 1, line + 0.1F, 2, 7, hud);
-                Field(*x - 32, line + 3.8F, *x + 32, 19, letters[i], hud, Align::Center);
-            }
+        if (!compass.dial) {
+            constexpr float line = geo::kCompassY;
+            // CompassBGHolder_mc (shape 582): a 300 x 22 strip over the rule; vanilla reads it as a faint dark shadow, not tinted ink.
+            Fo4Shaded(geo::kCompassX - 150, line - 22, geo::kCompassX + 150, line, Fade(IM_COL32_BLACK, alpha), geo::kCompassShadeShare);
+            // CompassBar_mc (shape 591): the 304-unit rule with 8-unit end posts.
+            Box(geo::kCompassX - 152, line - 2, 304, 2, hud);
+            Box(geo::kCompassX - 152, line - 8, 2, 6, hud);
+            Box(geo::kCompassX + 150, line - 8, 2, 6, hud);
+            // DirectionMarkerWidgets: 2x7 tick, letter 19 bold.
+            static constexpr const char* letters[]{"N", "E", "S", "W"};
+            for (int i = 0; i < 4; ++i)
+                if (const auto x = geo::DirectionX(compass.heading, static_cast<float>(i) * 90.0F)) {
+                    Box(*x - 1, line + 0.1F, 2, 7, hud);
+                    Field(*x - 32, line + 3.8F, *x + 32, 19, letters[i], hud, Align::Center);
+                }
+        }
         for (const auto& marker : compass.markers) {
-            const float x = geo::CompassX(marker.position);
+            const auto [x, line] = CompassFoot(compass, marker.position);
             const auto ink = Fade(CompassInk(marker, palette), alpha * marker.alpha * UndiscoveredAlpha(marker));
             const auto kind = marker.frame.empty() ? (marker.icon == "compass.enemy" ? geo::Marker::Enemy
                                                       : marker.isLocation             ? geo::Marker::Location
                                                                                       : geo::Marker::Quest)
                                                    : geo::MarkerOf(marker.frame);
-            switch (kind) {
+            if (const auto mark = CompassMarkKey(marker); !mark.empty()) {
+                const float size = marker.pet ? 14.0F : kind == geo::Marker::QuestDoor ? 38.5F : 35.0F;
+                icons::Draw(kit::Canvas(), mark, At(x, marker.pet ? line - 15 : line - size / 2), Px(size), ink);
+            } else switch (kind) {
                 case geo::Marker::Quest: Pin(x, line, false, ink); break;
                 case geo::Marker::PlayerSet: Pin(x, line, true, ink); break;
                 case geo::Marker::QuestDoor: DoorPin(x, line, ink); break;
@@ -427,7 +458,9 @@ namespace fusionui::styles::fo4 {
                 Chevron(x, line + (marker.height > 0 ? look.chevronAbove : look.chevronBelow), marker.height > 0, ink);
         }
         CompassLabels(compass, palette, alpha);
-        Text(geo::kCompassX, 693, 14, fusionhud::i18n::Text("$FusionHUD_InsideObjectiveArea", "INSIDE OBJECTIVE AREA"), Fade(hud, AreaCaptionAlpha(insideArea, areaAge)), Align::Center);
+        // On the helmet's dial the caption goes under its scale.
+        const ImVec2 caption = compass.dial ? CompassFoot(compass, 0) : ImVec2{geo::kCompassX, 674};
+        Text(caption.x, caption.y + 19, 14, fusionhud::i18n::Text("$FusionHUD_InsideObjectiveArea", "INSIDE OBJECTIVE AREA"), Fade(hud, AreaCaptionAlpha(insideArea, areaAge)), Align::Center);
     }
 
     // Distance_tf: 16 regular, -1 tracking; a second row stacks above when texts collide.
@@ -435,7 +468,7 @@ namespace fusionui::styles::fo4 {
         fusionui::fo4::hud::Part part(Layout::Compass);
         Anchor(Edge::Center);
         constexpr float size = 16, tracking = -1;
-        const auto x = [](const CompassMarker& marker) { return geo::CompassX(marker.position); };
+        const auto x = [&](const CompassMarker& marker) { return CompassFoot(compass, marker.position).x; };
         const auto width = [&](const CompassMarker& marker, const std::string& text) {
             return TextWidth(size, text, false, tracking) + CompassArrowWidth(marker, size) + static_cast<float>(marker.titleStars) * 13.0F;
         };
@@ -444,7 +477,7 @@ namespace fusionui::styles::fo4 {
             const auto kind = geo::MarkerOf(marker.frame);
             const auto look = geo::LookOf(kind == geo::Marker::Location ? geo::Marker::Quest : kind);
             const float top = std::isfinite(look.textTop) ? (marker.height < 0 ? look.textTopBelow : look.textTop) : -54.1F;
-            const float y = FieldTop(geo::kCompassY + top, size) - static_cast<float>(row) * 17, left = x(marker) - width(marker, text) / 2;
+            const float y = FieldTop(CompassFoot(compass, marker.position).y + top, size) - static_cast<float>(row) * 17, left = x(marker) - width(marker, text) / 2;
             Text(left, y, size, text, ink, Align::Left, false, 0, tracking);
             const float after = left + TextWidth(size, text, false, tracking);
             CompassArrow(kit::Canvas(), [](float px, float py) { return At(px, py); }, after, y + 9, size, marker.arrow, compass.chevrons, ink);
@@ -465,10 +498,10 @@ namespace fusionui::styles::fo4 {
                 Line(850, y - 7, 1216, y - 7, Fade(hud, 0.5F));
                 y += 6;
             }
-            // FO4 has no HUD tracker to copy, and its only quest art is the compass marker, which reads as a stray "T" here.
+            if (!quest.event) QuestMark(quest, 1229, y + 12, 17, hud);
             y = Wrapped(1216, y, 19, 370, quest.title, hud, true);
-            y = QuestTimer(1216, y, 15, 370, quest.timer, ink.objective, palette.hostile, Align::Right);
-            for (const auto& objective : quest.objectives) y = ObjectiveRow(1216, y, 16, 370, objective, ink.objective, palette.hostile, Align::Right);
+            y = QuestTimer(1216, y, 15, 370, quest.timer, ink.objective, WarningInk(palette), Align::Right);
+            for (const auto& objective : quest.objectives) y = ObjectiveRow(1216, y, 16, 370, objective, ink.objective, WarningInk(palette), Align::Right);
             y += 13;
         }
     }
@@ -493,7 +526,7 @@ namespace fusionui::styles::fo4 {
     void EncounterBar(const Encounter& encounter, const Palette& palette, float alpha, int row) {
         fusionui::fo4::hud::Part part(Layout::Encounter);
         Anchor(Edge::Center);
-        const auto ink = Fade(palette.hostile, alpha);
+        const auto ink = Fade(EnemyInk(palette), alpha);
         // Under FO4's stealth meter (y 128..160); further bars stack downward.
         const float dy = 40.0F * static_cast<float>(row);
         Icon(encounter.icon, 426, 192 + dy, 22, ink);
@@ -533,7 +566,7 @@ namespace fusionui::styles::fo4 {
         StyleShadow(alpha, [&](ImVec2 offset, ImU32 tint) {
             ReticleParts(kit::Canvas(), {centre.x + offset.x, centre.y + offset.y}, Px(1.0F / 1.5F), parts, tint);
         });
-        ReticleParts(kit::Canvas(), centre, Px(1.0F / 1.5F), parts, Fade(crosshair.hostile ? palette.hostile : palette.hud, alpha));
+        ReticleParts(kit::Canvas(), centre, Px(1.0F / 1.5F), parts, Fade(crosshair.hostile ? EnemyInk(palette) : palette.hud, alpha));
         ReticleArt(crosshair, palette, alpha, 80 / 1.5F, "", "", "", "",
                    [](const core::hud::ReticleLayer&, ImU32, const core::hud::ReticleFrame&) { return true; });
     }
@@ -545,7 +578,7 @@ namespace fusionui::styles::fo4 {
         if (!frame.powerArmor) HealthParts(frame.health, palette, alpha, fades);
         if (!frame.powerArmor) RightParts(frame.right, palette, alpha, fades);
         else if (const auto [right, armored] = PowerArmorEffects(frame.right, fades); !right.effects.empty()) RightParts(right, palette, alpha, armored);
-        fusionui::styles::fo4::CompassGroup(frame.compass, palette, alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
+        fusionui::styles::fo4::CompassGroup(frame.compass, CompassPalette(frame.compass, palette), alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
         fusionui::styles::fo4::QuestTracker(frame.quests, palette, alpha * fades.quests);
         if (frame.enemy) EnemyParts(*frame.enemy, palette, alpha * fades.enemy, alpha * fades.stealth);
         else if (frame.stealth) StealthParts(*frame.stealth, palette, alpha * fades.stealth);

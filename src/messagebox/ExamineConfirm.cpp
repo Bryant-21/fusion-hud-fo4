@@ -11,7 +11,9 @@
 #include "hud/Client.h"
 #include "hud/Settings.h"
 #include "inspect/WorkbenchQuantity.h"
+#include "lockterm/Stock.h"
 #include "lists/Parts.h"
+#include "lists/ItemSorter.h"
 
 #include <mutex>
 #include <optional>
@@ -48,7 +50,11 @@ namespace fusionhud::messagebox {
         // Frames the stock movie may take to fill in while it stays hidden; one that never fills in is shown so it can be answered.
         constexpr int kFillFrames = 30;
 
-        bool Enabled() { return settings::Effective()->GetBool("MessageBoxes", "bEnabled", true); }
+        // Only workbenches open ExamineConfirmMenu, so FO4's own workbench menus keep its box too.
+        bool Enabled() {
+            const auto config = settings::Effective();
+            return config->GetBool("MessageBoxes", "bEnabled", true) && !config->GetBool("Workbench", "bUseOriginalMenus", false);
+        }
         bool PanelEnabled() { return settings::Effective()->GetBool("Workbench", "bConfirmPanel", true); }
 
         std::uint32_t Count(const Value& object, const char* name, std::uint32_t fallback) {
@@ -66,32 +72,21 @@ namespace fusionhud::messagebox {
 
         template <class F>
         void ForEachChild(Value& clip, F&& visit) {
-            Value count;
-            if (!clip.IsDisplayObject() || !clip.GetMember("numChildren", &count) || !count.IsNumber()) return;
-            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(count.GetNumber()); ++i) {
+            if (!clip.IsDisplayObject()) return;
+            // AS3 hands numChildren back as an int, which a Number-only read took for no children.
+            for (std::uint32_t i = 0, count = Count(clip, "numChildren", 0); i < count; ++i) {
                 Value child;
                 const Value index{i};
                 if (clip.Invoke("getChildAt", &child, &index, 1) && child.IsDisplayObject()) visit(child);
             }
         }
 
-        // ConfirmPanel keeps its accept / cancel hints private and redirects them to ButtonBarMenu, whose bar draws one
-        // BSButtonHint per hint in that order: accept, then cancel unless the confirm has none (repair failure).
-        std::vector<std::string> StockButtons() {
+        // The panel's own bar: accept, then cancel unless the confirm has none (repair failure). The engine never redirects
+        // this one to ButtonBarMenu, which keeps the workbench's hints while the confirm asks.
+        std::vector<std::string> StockButtons(const Value& panel) {
             std::vector<std::string> labels;
-            const auto bar = menurefs::Get("ButtonBarMenu");
-            Value holder, hints;
-            if (!bar || !bar->menuObj.IsObject() || !bar->menuObj.GetMember("ButtonBarHolder_mc", &holder) || !holder.IsDisplayObject() ||
-                !holder.GetMember("ButtonHintBar_mc", &hints))
-                return labels;
-            ForEachChild(hints, [&](Value& inner) {
-                ForEachChild(inner, [&](Value& hint) {
-                    Value field, visible;
-                    if (!hint.GetMember("textField_tf", &field) || !field.IsDisplayObject()) return;
-                    if (hint.GetMember("visible", &visible) && visible.IsBoolean() && !visible.GetBoolean()) return;
-                    if (auto text = CleanBody(Text(field, "text")); !text.empty()) labels.push_back(std::move(text));
-                });
-            });
+            for (const auto& hint : lockterm::stock::Hints(lockterm::stock::Member(panel, "ButtonHintBar_mc")))
+                if (auto text = hint.visible ? CleanBody(lockterm::stock::Shown(hint)) : std::string{}; !text.empty()) labels.push_back(std::move(text));
             return labels;
         }
 
@@ -127,8 +122,9 @@ namespace fusionhud::messagebox {
                 out.sources.push_back(std::move(entry));
             });
             view.body = ConfirmBody(Text(question, "text"), sources);
-            view.buttons = StockButtons();
-            if (view.buttons.empty()) view.buttons = {Translated("$CONFIRM"), Translated("$CANCEL")};
+            const auto code = lockterm::stock::Member(menuObj, "BGSCodeObj");
+            const auto answers = Answers([&](std::string_view function) { return code.IsObject() && code.HasMember(function.data()); });
+            view.buttons = ConfirmLabels(StockButtons(panel), answers, {Translated("$CONFIRM"), Translated("$CANCEL")});
             cancellable = view.buttons.size() > 1;
             out.question = SplitQuestion(Text(question, "text"));
             out.labels = PanelButtons(view.buttons, cancellable);
@@ -164,7 +160,9 @@ namespace fusionhud::messagebox {
                 for (auto& component : source.components) {
                     component.favorite = tagged(component.name);
                     component.locked = sourceLocked;
+                    component.name = itemsorter::Stripped(component.name);
                 }
+                source.name = itemsorter::Of(nullptr, source.name).name;
             }
         }
 
@@ -247,6 +245,10 @@ namespace fusionhud::messagebox {
             g_native = false;
             g_emptyFrames = 0;
             g_filled = false;
+            // A press left from the last confirm would answer the next one.
+            std::lock_guard lock(g_mutex);
+            ++g_shared.session;
+            g_shared.press.reset();
         }
 
         void Refresh(RE::IMenu& menu) {
@@ -306,7 +308,7 @@ namespace fusionhud::messagebox {
             // While the open is queued the stock panel stays hidden too, so the workbench never flashes vanilla; another
             // FusionUI window holding focus leaves this confirm to the stock panel.
             g_native = g_opener.Step(g_box) != Opener::State::Failed;
-            // The box's buttons are the stock bar's hints.
+            // The workbench's hints step aside while the box asks.
             buttonbar::OwnHints(RE::ExamineConfirmMenu::MENU_NAME, g_native);
             SetStockShown(menu, !g_native);
         }
@@ -320,7 +322,7 @@ namespace fusionhud::messagebox {
                 if (const auto menu = event.opening ? menurefs::Get(RE::ExamineConfirmMenu::MENU_NAME) : nullptr) {
                     g_menu = menu.get();
                     g_skip = !Enabled();
-                    if (!g_skip) SetStockShown(*menu, false);
+                    if (!g_skip || inspect::quantity::Answering()) SetStockShown(*menu, false);
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -332,7 +334,9 @@ namespace fusionhud::messagebox {
         }
     }
 
-    bool ExamineConfirmShowing() { return g_native; }
+    // The stock panel stays hidden while the confirm opens, fills in, is answered and closes; the box itself comes and goes
+    // in those frames, and a list that checked it would drop out for a frame on every craft.
+    bool ExamineConfirmShowing() { return g_native || g_hidden; }
 
     void InstallExamineConfirm() {
         auto* ui = RE::UI::GetSingleton();

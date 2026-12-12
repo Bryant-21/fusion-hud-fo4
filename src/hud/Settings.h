@@ -10,8 +10,10 @@ namespace fusionhud::settings {
     std::filesystem::path Path();
     // Written from the shipped defaults when missing; the parsed copy is reused for up to a second.
     fusionframework::config::Document Load();
+    // Load() shared by readers that do not edit it; rebuilt at most once a second or after Update().
+    std::shared_ptr<const fusionframework::config::Document> Loaded();
     // Load() as the plugin acts on it (config::OverridesFor); never written back, the settings page edits Load().
-    // Rebuilt at most once a second or after Update().
+    // [Workbench] bUseOriginalMenus also reads every workbench toggle off. Rebuilt at most once a second or after Update().
     std::shared_ptr<const fusionframework::config::Document> Effective();
     config::Elements Elements();
     // sElements = "hints": install-time hooks that cannot pass through (the Quick-Boy view) are skipped.

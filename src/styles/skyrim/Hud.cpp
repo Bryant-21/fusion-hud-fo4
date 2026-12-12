@@ -35,6 +35,7 @@ namespace fusionui::styles::skyrim {
         constexpr ImU32 kSilver = IM_COL32(187, 188, 192, 153);
         struct Gloss { ImU32 left, mid, right; };
         constexpr Gloss kHealth{IM_COL32(101, 24, 24, 255), IM_COL32(204, 30, 30, 255), IM_COL32(101, 24, 24, 255)};
+        constexpr Gloss kHealing{IM_COL32(178, 140, 140, 255), IM_COL32(230, 168, 168, 255), IM_COL32(178, 140, 140, 255)};
         constexpr Gloss kCondition{IM_COL32(78, 80, 84, 255), IM_COL32(168, 170, 174, 255), IM_COL32(110, 112, 116, 255)};
         constexpr Gloss kOverRepaired{IM_COL32(112, 84, 28, 255), IM_COL32(226, 184, 84, 255), IM_COL32(146, 108, 38, 255)};
         constexpr Gloss kStamina{IM_COL32(40, 130, 70, 255), IM_COL32(24, 98, 49, 255), IM_COL32(3, 55, 6, 255)};
@@ -49,9 +50,16 @@ namespace fusionui::styles::skyrim {
             };
             return channel(IM_COL32_R_SHIFT) | channel(IM_COL32_G_SHIFT) | channel(IM_COL32_B_SHIFT) | channel(IM_COL32_A_SHIFT);
         }
+        // A bar in the Custom scheme's color where one is picked, its ends as much darker as Skyrim's health bar's.
+        Gloss Picked(uicolors::Role role, const Gloss& gloss) {
+            const ImU32 mid = uicolors::Color(role, gloss.mid);
+            if (mid == gloss.mid) return gloss;
+            const ImU32 edge = Mix(mid, kit::Black, 0.5F);
+            return {edge, mid, edge};
+        }
         // The enemy bar's dark red; under a colorblind palette its hostile colour, the edges as much darker as Skyrim's.
         Gloss EnemyGloss() {
-            const ImU32 mid = colorblind::Recolor(colorblind::Role::Hostile, kEnemy.mid);
+            const ImU32 mid = uicolors::Color(uicolors::Role::Enemy, colorblind::Recolor(colorblind::Role::Hostile, kEnemy.mid));
             if (mid == kEnemy.mid) return kEnemy;
             const ImU32 edge = Mix(mid, IM_COL32(0, 0, 0, 255), 0.19F);
             return {edge, mid, edge};
@@ -159,21 +167,28 @@ namespace fusionui::styles::skyrim {
         }
     }
 
-    void HealthGroup(const Health& health, const Palette& palette, float alpha, const Fades& fades) {
+    void HealthGroup(const Health& health, const Palette& colors, float alpha, const Fades& fades) {
+        const auto palette = HealthPalette(colors, health);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Health);
         Anchor(Edge::Center);
         const float rads = std::clamp(health.rads, 0.0F, 1.0F);
-        const auto pose = Motion(0, std::clamp(health.hp, 0.0F, 1 - rads), rads);
+        const auto pose = Motion(0, std::clamp(health.hp, 0.0F, 1 - rads), rads, health.flashOpacity.has_value());
         const float shown = alpha * fades.hp * (fades.native ? pose.alpha : 1.0F);
         const auto ink = Fade(palette.hud, shown);
         const MeterFrame frame(498.3F, 619.75F, 285.3F, 19.75F);
         frame.Backing(shown);
         const auto box = frame.Fill();
+        const auto role = LowHealth(health) ? uicolors::Role::Warning : uicolors::Role::Health;
         const auto fill = core::hud::styles::CenteredHealthFill(box.x, box.w, pose.fill, rads);
-        GlossFill(box, fill.start, fill.start + fill.width, kHealth, shown);
-        if (rads > 0) GlossFill(box, box.x + box.w * (1 - rads), box.x + box.w, kPenalty, shown);
+        if (const float healed = health.Healed(); healed > pose.fill) {
+            const auto coming = core::hud::styles::CenteredHealthFill(box.x, box.w, healed, rads);
+            GlossFill(box, coming.start, coming.start + coming.width, Picked(role, kHealing), shown * 0.85F);
+        }
+        GlossFill(box, fill.start, fill.start + fill.width, Picked(role, kHealth), shown);
+        if (rads > 0) GlossFill(box, box.x + box.w * (1 - rads), box.x + box.w, Picked(uicolors::Role::Rads, kPenalty), shown * health.radsFlashOpacity.value_or(1));
         frame.Trim(Fade(kSilver, shown));
+        if (pose.flash > 0) frame.Trim(Fade(Mix(Picked(role, kHealth).mid, IM_COL32_WHITE, 0.35F), shown * pose.flash));
         Text(640, 646, 15, health.value, ink, Align::Center);
         if (health.glow > 0) {
             const auto glow = Fade(IM_COL32(142, 229, 57, 255), shown);
@@ -184,7 +199,7 @@ namespace fusionui::styles::skyrim {
         }
         fusionui::fo4::hud::Part radiationPart(fusionui::fo4::hud::LayoutId::Radiation);
         Anchor(Edge::Center);
-        const auto radiation = Fade(palette.hostile, alpha * fades.rads);
+        const auto radiation = Fade(RadsInk(palette), alpha * fades.rads);
         if (health.radiation) Icon("hud.rads", 806, 630, 20, radiation);
         DotRow(health.dots, health.radiation ? 820 : 798, 630, 18, 22, ink);
         if (health.radsGained > 0) Text(640, 670, 14, std::vformat(fusionhud::i18n::Text("$FusionHUD_RadsGained", "+{} RADS"), std::make_format_args(health.radsGained)), radiation, Align::Center);
@@ -198,16 +213,30 @@ namespace fusionui::styles::skyrim {
         Anchor(Edge::Right);
         {
             fusionui::fo4::hud::Part apPart(fusionui::fo4::hud::LayoutId::Ap);
-            const auto ap = Motion(1, ApAfterQueue(right), 0, right.flashOpacity.has_value());
-            Bar(873.75F, 617.34F, 285.77F, ap.fill, kStamina, meter(fades.ap, ap.alpha), true, ap.flash);
+            const float fatigue = std::clamp(right.fatigue, 0.0F, 1.0F);
+            const auto ap = Motion(1, ApAfterQueue(right), fatigue, right.flashOpacity.has_value());
+            const auto stamina = Picked(uicolors::Role::Ap, kStamina);
+            Bar(873.75F, 617.34F, 285.77F, ap.fill, stamina, meter(fades.ap, ap.alpha), true, ap.flash);
+            if (fatigue > 0) {
+                const auto box = MeterFrame(873.75F, 617.34F, 285.77F, 19.75F).Fill();
+                GlossFill(box, box.x, box.x + box.w * fatigue, Picked(uicolors::Role::Rads, kPenalty), meter(fades.ap, ap.alpha));
+            }
             if (!right.apCosts.empty()) {
                 const auto box = MeterFrame(873.75F, 617.34F, 285.77F, 19.75F).Fill();
                 const float spent = std::clamp(right.ap, 0.0F, 1.0F);
-                GlossFill(box, box.x + box.w * (1 - spent), box.x + box.w * (1 - ap.fill), kStamina, meter(fades.ap, ap.alpha) * 0.4F);
+                GlossFill(box, box.x + box.w * (1 - spent), box.x + box.w * (1 - ap.fill), stamina, meter(fades.ap, ap.alpha) * 0.4F);
             }
         }
-        if (right.ammo) Text(1209, 657, 16, screens::hud::AmmoLine(right, 1, " / ", " | "), ink(fades.ammo), Align::Right, true, 0, 1);
+        if (right.ammo) {
+            const auto line = screens::hud::AmmoLine(right, 1, " / ", " | ");
+            Text(1209, 657, 16, line, ink(fades.ammo), Align::Right, true, 0, 1);
+            if (!right.equippedArt.empty()) {
+                const float x1 = 1209 - TextWidth(16, line, true, 1) - 8;
+                ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 110, 652, x1, 678), 652, x1, 678, ink(fades.ammo));
+            }
+        }
         if (right.explosives >= 0) {
+            fusionui::fo4::hud::Part grenades(fusionui::fo4::hud::LayoutId::Grenades);
             ExplosiveIcon(right, 1181, 600, 21, ink(fades.explosives));
             Text(1209, 590, 17, std::to_string(right.explosives), ink(fades.explosives), Align::Right);
         }
@@ -239,7 +268,7 @@ namespace fusionui::styles::skyrim {
             const auto& effect = right.effects[i];
             const float x = 137 + static_cast<float>(i % 10) * 29;
             const float y = 585 - lift - static_cast<float>(i / 10) * 30;
-            const auto color = Fade(effect.negative ? palette.hostile : palette.hud, alpha * fades.effects);
+            const auto color = Fade(effect.negative ? WarningInk(palette) : palette.hud, alpha * fades.effects);
             Icon(effect.icon, x, y, 22, color);
             if (effect.remaining >= 0) Meter(x - 10, y + 13, 20, 2, effect.remaining, color);
             if (effect.count > 1) Text(x + 9, y + 2, 12, std::to_string(effect.count), color);
@@ -259,25 +288,32 @@ namespace fusionui::styles::skyrim {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Compass);
         Anchor(Edge::Center);
         const auto ink = Fade(palette.hud, alpha);
-        // CompassFrame (shape 467, 60% opaque).
-        constexpr float cx = 640.1F, cy = 71.8F;
-        const ImVec2 plate[]{At(cx - 181.4F, cy), At(cx - 164.65F, cy - 13.2F), At(cx + 164.6F, cy - 13.2F), At(cx + 181.35F, cy),
-                             At(cx + 164.6F, cy + 13.15F), At(cx - 164.65F, cy + 13.15F)};
-        kit::Canvas()->AddConvexPolyFilled(plate, 6, Fade(IM_COL32(1, 1, 1, 255), alpha * 0.6F));
-        const auto rule = Fade(IM_COL32(153, 153, 153, 255), alpha * 0.6F);
-        Line(cx - 158, cy - 9.75F, cx + 158, cy - 9.75F, rule, 1.8F);
-        Line(cx - 158, cy + 9.6F, cx + 158, cy + 9.6F, rule, 1.8F);
-        for (const bool left : {false, true})
-            icons::Draw(kit::Canvas(), "skyrim.hud.compass_knot", At(left ? cx - 163.75F : cx + 163.75F, cy), Px(35.5F), rule, 1, false, 0, left);
-        static constexpr const char* letters[]{"N", "E", "S", "W"};
-        for (int i = 0; i < 4; ++i) {
-            const float delta = std::fmod(static_cast<float>(i) * 90.0F - compass.heading + 540.0F, 360.0F) - 180.0F;
-            if (std::abs(delta) <= kCompassHalfView) Text(639.35F + delta / kCompassHalfView * 162, 61, 17, letters[i], ink, Align::Center);
+        if (!compass.dial) {
+            // CompassFrame (shape 467, 60% opaque).
+            constexpr float cx = 640.1F, cy = 71.8F;
+            const ImVec2 plate[]{At(cx - 181.4F, cy), At(cx - 164.65F, cy - 13.2F), At(cx + 164.6F, cy - 13.2F), At(cx + 181.35F, cy),
+                                 At(cx + 164.6F, cy + 13.15F), At(cx - 164.65F, cy + 13.15F)};
+            kit::Canvas()->AddConvexPolyFilled(plate, 6, Fade(IM_COL32(1, 1, 1, 255), alpha * 0.6F));
+            const auto rule = Fade(IM_COL32(153, 153, 153, 255), alpha * 0.6F);
+            Line(cx - 158, cy - 9.75F, cx + 158, cy - 9.75F, rule, 1.8F);
+            Line(cx - 158, cy + 9.6F, cx + 158, cy + 9.6F, rule, 1.8F);
+            for (const bool left : {false, true})
+                icons::Draw(kit::Canvas(), "skyrim.hud.compass_knot", At(left ? cx - 163.75F : cx + 163.75F, cy), Px(35.5F), rule, 1, false, 0, left);
+            static constexpr const char* letters[]{"N", "E", "S", "W"};
+            for (int i = 0; i < 4; ++i) {
+                const float delta = std::fmod(static_cast<float>(i) * 90.0F - compass.heading + 540.0F, 360.0F) - 180.0F;
+                if (std::abs(delta) <= kCompassHalfView) Text(639.35F + delta / kCompassHalfView * 162, 61, 17, letters[i], ink, Align::Center);
+            }
         }
+        const auto foot = [&](float position) -> ImVec2 {
+            if (compass.dial) return fusionhud::helmetdial::Foot(*compass.dial, position, At, {640, 360});
+            return {639.35F + std::clamp(position, -1.0F, 1.0F) * 162, 72};
+        };
         for (const auto& marker : compass.markers) {
-            const float x = 639.35F + std::clamp(marker.position, -1.0F, 1.0F) * 162;
             auto art = SkyrimMarkerArt(marker.icon);
             if (const auto mapped = fusionui::icons::GameKey("skyrim", art); !mapped.empty()) art = mapped;
+            const auto mark = CompassMarkKey(marker);
+            if (!mark.empty()) art = mark;
             // Skyrim's quest and location art is a light body inside a black edge (the .back layer); an undiscovered
             // place swaps the two. Art without that layer is dimmed instead.
             const std::string back = std::string(art) + ".back";
@@ -287,36 +323,40 @@ namespace fusionui::styles::skyrim {
             // hudmenu.swf's marker scales: enemy dots 28.2 x 0.305, quest art 42 x 0.8 and location art 40.65 x 0.8, so the
             // quest and location markers stand taller than the compass plate, as in Skyrim.
             constexpr auto style = fusionhud::hudrules::CompassStyle::kSkyrim;
-            const float size = marker.icon.starts_with("compass.enemy") ? fusionhud::hudrules::CompassSizes(style).enemy
+            const float size = !mark.empty() && marker.pet ? 24.0F
+                               : marker.icon.starts_with("compass.enemy") ? fusionhud::hudrules::CompassSizes(style).enemy
                                : marker.isLocation                      ? 32.5F * marker.scale
                                : marker.frame == "Corpse"               ? fusionhud::hudrules::CompassSizes(style).icon * fusionhud::hudrules::CorpseMarkerScale(style)
                                                                         : fusionhud::hudrules::CompassSizes(style).icon;
+            const auto [x, line] = foot(marker.position);
+            const float y = compass.dial ? line - std::max(size / 2, 13.0F) : line;
             if (layered) {
                 const auto edge = Fade(kit::Black, alpha * marker.alpha);
-                icons::Draw(kit::Canvas(), back, At(x, 72), Px(size), marker.undiscovered ? color : edge);
-                icons::Draw(kit::Canvas(), art, At(x, 72), Px(size), marker.undiscovered ? edge : color);
+                icons::Draw(kit::Canvas(), back, At(x, y), Px(size), marker.undiscovered ? color : edge);
+                icons::Draw(kit::Canvas(), art, At(x, y), Px(size), marker.undiscovered ? edge : color);
             } else if (art.starts_with("skyrim.")) {
-                icons::Draw(kit::Canvas(), art, At(x, 72), Px(size), color);
+                icons::Draw(kit::Canvas(), art, At(x, y), Px(size), color);
             } else {
-                Icon(art, x, 72, size, color);
+                Icon(art, x, y, size, color);
             }
-            if (!marker.isLocation) HeightArrow(kit::Canvas(), At, x, 72 - size / 2, 72 + size / 2, marker.height, 2.5F, color);
+            if (!marker.isLocation) HeightArrow(kit::Canvas(), At, x, y - size / 2, y + size / 2, marker.height, 2.5F, color);
         }
-        const auto x = [](const CompassMarker& marker) { return 639.35F + std::clamp(marker.position, -1.0F, 1.0F) * 162; };
+        const auto x = [&](const CompassMarker& marker) { return foot(marker.position).x; };
         const auto width = [](const CompassMarker& marker, const std::string& text) {
             return TextWidth(12, text) + CompassArrowWidth(marker, 12) + marker.titleStars * 13.0F;
         };
         CompassTexts(compass.markers, x, width, [&](const CompassMarker& marker, const std::string& text, int row) {
             const float undiscovered = SkyrimMarkerArt(marker.icon) != marker.icon && marker.undiscovered ? 0.45F : UndiscoveredAlpha(marker);
             const auto color = Fade(CompassInk(marker, palette), alpha * marker.alpha * undiscovered);
-            const float y = 37 - static_cast<float>(row) * 14, left = x(marker) - width(marker, text) / 2;
+            const float y = foot(marker.position).y - (compass.dial ? 51.0F : 35.0F) - static_cast<float>(row) * 14, left = x(marker) - width(marker, text) / 2;
             Text(left, y, 12, text, color);
             const float after = left + TextWidth(12, text);
             CompassArrow(kit::Canvas(), At, after, y + 7, 12, marker.arrow, compass.chevrons, color);
             for (int i = 0; i < marker.titleStars; ++i)
                 Icon("legendary.star", after + CompassArrowWidth(marker, 12) + 7 + static_cast<float>(i) * 13, y + 7, 12, color);
         });
-        Text(640, 14, 14, fusionhud::i18n::Text("$FusionHUD_InsideObjectiveArea", "INSIDE OBJECTIVE AREA"), Fade(ink, AreaCaptionAlpha(insideArea, areaAge)), Align::Center);
+        const ImVec2 caption = compass.dial ? foot(0) : ImVec2{640, -5};
+        Text(caption.x, caption.y + 19, 14, fusionhud::i18n::Text("$FusionHUD_InsideObjectiveArea", "INSIDE OBJECTIVE AREA"), Fade(ink, AreaCaptionAlpha(insideArea, areaAge)), Align::Center);
     }
 
     void QuestTracker(const std::vector<Quest>& quests, const Palette& palette, float alpha) {
@@ -326,10 +366,11 @@ namespace fusionui::styles::skyrim {
         const auto [ink, objectiveInk] = core::hud::styles::QuestTrackerInk(palette.hud, alpha);
         float y = 98;
         for (const auto& quest : quests) {
-            Icon(QuestIconKey(quest), 57, y + 15.5F, 18 * QuestIconScale(quest), QuestIconInk(quest, ink));
+            if (quest.event) Icon("hud.quest", 57, y + 15.5F, 18, ink);
+            else QuestMark(quest, 57, y + 15.5F, 24, ink);
             y = Wrapped(76, y, 21, 315, quest.title, ink, true, Align::Left);
-            y = QuestTimer(76, y, 16, 315, quest.timer, objectiveInk, palette.hostile, Align::Left);
-            for (const auto& objective : quest.objectives) y = ObjectiveRow(76, y, 17, 315, objective, objectiveInk, palette.hostile, Align::Left);
+            y = QuestTimer(76, y, 16, 315, quest.timer, objectiveInk, WarningInk(palette), Align::Left);
+            for (const auto& objective : quest.objectives) y = ObjectiveRow(76, y, 17, 315, objective, objectiveInk, WarningInk(palette), Align::Left);
             if (quest.event) Line(76, y + 3, 391, y + 3, Fade(ink, 0.45F));
             y += 19;
         }
@@ -353,7 +394,9 @@ namespace fusionui::styles::skyrim {
     void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha) {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Enemy);
-        if (alpha > 0) ReserveNotice(enemy.healthText.empty() ? 129.0F : enemy.resistances.empty() ? 151.0F : 178.0F, NoticeGroup::Center);
+        if (alpha > 0)
+            ReserveNotice((enemy.healthText.empty() ? 129.0F : enemy.resistances.empty() ? 151.0F : 178.0F) + (enemy.weapon.empty() ? 0.0F : 20.0F),
+                          NoticeGroup::Center);
         Anchor(Edge::Center);
         const auto ink = Fade(enemy.color ? enemy.color : palette.hud, alpha);
         // EnemyHealth_mc: shapes 798/800/803.
@@ -365,7 +408,14 @@ namespace fusionui::styles::skyrim {
         const ImVec2 slot[]{At(522.7F, 89.6F), At(756.7F, 89.6F), At(750.8F, 93.7F), At(528.6F, 93.7F)};
         list->AddConvexPolyFilled(slot, 4, Fade(IM_COL32(54, 14, 14, 255), alpha * 0.47F));
         const float half = 116.7F * std::clamp(enemy.health, 0.0F, 1.0F);
-        GlossFill({525.6F, 89.6F, 228.2F, 4.1F}, 640.2F - half, 640.2F + half, EnemyGloss(), alpha);
+        const Box bar{525.6F, 89.6F, 228.2F, 4.1F};
+        if (enemy.preview >= 0) {
+            // The bar closes in from both ends, so the shots' share is lost at both.
+            const float kept = 116.7F * enemy.preview, blink = alpha * DamagePreviewBlink(ImGui::GetTime());
+            GlossFill(bar, 640.2F - kept, 640.2F + kept, EnemyGloss(), alpha);
+            GlossFill(bar, 640.2F - half, 640.2F - kept, EnemyGloss(), blink);
+            GlossFill(bar, 640.2F + kept, 640.2F + half, EnemyGloss(), blink);
+        } else GlossFill(bar, 640.2F - half, 640.2F + half, EnemyGloss(), alpha);
         DotRow(enemy.dots, 776, 92, 15, 19, ink);
 
         constexpr float nameFit = 150;
@@ -402,6 +452,7 @@ namespace fusionui::styles::skyrim {
                 x += 15 + 2 + TextWidth(13, value) + 12;
             }
         }
+        if (!enemy.weapon.empty()) Text(640, enemy.resistances.empty() ? 142.0F : 168.0F, 13, enemy.weapon, ink, Align::Center, false, 240);
         if (!enemy.stealth.empty()) skyrim::StealthBrackets({enemy.stealth, enemy.stealthLevel}, palette, alpha);
     }
 
@@ -411,7 +462,7 @@ namespace fusionui::styles::skyrim {
         Anchor(Edge::Center);
         const auto ink = Fade(palette.hud, alpha);
         Text(640, 546, 16, fusionhud::i18n::Text("$FusionHUD_CriticalCaps", "CRITICAL"), ink, Align::Center);
-        Engraved(540, 571, 200, crit.fill, ink, 11);
+        Engraved(540, 571, 200, crit.fill, Fade(ink, crit.flashOpacity.value_or(1)), 11);
         for (int i = 0; i < crit.maxBanks; ++i)
             Icon(i < crit.banks ? "legendary.star" : "legendary.star.empty", 620 + static_cast<float>(i) * 20, 599, 14, ink);
     }
@@ -420,7 +471,7 @@ namespace fusionui::styles::skyrim {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Encounter);
         Anchor(Edge::Center);
-        const auto ink = Fade(palette.hostile, alpha);
+        const auto ink = Fade(EnemyInk(palette), alpha);
         const float top = NoticeTop(258, NoticeGroup::Center);
         Icon(encounter.icon, 429, top + 34.5F, 24, ink);
         Text(640, top, 21, encounter.name, ink, Align::Center, true, 380);
@@ -513,7 +564,7 @@ namespace fusionui::styles::skyrim {
         if (!frame.powerArmor) skyrim::HealthGroup(frame.health, palette, alpha, fades);
         if (!frame.powerArmor) skyrim::RightGroup(frame.right, palette, alpha, fades);
         else if (const auto [right, armored] = PowerArmorEffects(frame.right, fades); !right.effects.empty()) skyrim::RightGroup(right, palette, alpha, armored);
-        skyrim::CompassGroup(frame.compass, palette, alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
+        skyrim::CompassGroup(frame.compass, CompassPalette(frame.compass, palette), alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
         skyrim::QuestTracker(frame.quests, palette, alpha * fades.quests);
         if (frame.enemy) skyrim::EnemyGroup(*frame.enemy, palette, alpha);
         else if (frame.stealth) skyrim::StealthBrackets(*frame.stealth, palette, alpha);

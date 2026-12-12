@@ -64,6 +64,7 @@ namespace fusionhud::favorites {
             else if (code == 0x58) action = "Inspect";
             else if (code == 0x54) action = "Tent";
             else if (code == 0x47) action = "LeftHand";
+            else if (code == 0x2E) action = "Remove";
             // The hidden stock movie assigns its own highlighted entry to a pressed number key.
             else if ((code >= 0x30 && code <= 0x39) || code == 0xBD || code == 0xBB) return {nullptr, true};
             break;
@@ -72,6 +73,7 @@ namespace fusionhud::favorites {
             else if (code == 0x80) action = "Inspect";
             else if (code == 0x8000) action = "Tent";
             else if (code == 0x40) action = "LeftHand";
+            else if (code == 0x20) action = "Remove";
             break;
         case WheelDevice::kOther:
             break;
@@ -143,7 +145,7 @@ namespace fusionhud::favorites {
     }
 
     inline int WheelCount(std::string_view setting) {
-        for (const int count : {6, 8})
+        for (const int count : {1, 6, 8})
             if (setting == std::to_string(count)) return count;
         return 4;
     }
@@ -176,7 +178,7 @@ namespace fusionhud::favorites {
         using enum fusionui::core::wheel::Command;
         constexpr std::pair<std::string_view, fusionui::core::wheel::Command> kCommands[]{
             {"Click", Accept}, {"Accept", Accept}, {"Cancel", Cancel}, {"Close", Close},   {"Next", Next},
-            {"Previous", Previous}, {"Change", Change}, {"Inspect", Inspect}, {"Tent", Tent}, {"LeftHand", LeftHand}, {"Up", Previous},
+            {"Previous", Previous}, {"Change", Change}, {"Inspect", Inspect}, {"Tent", Tent}, {"LeftHand", LeftHand}, {"Remove", Remove}, {"Up", Previous},
             {"Down", Next},    {"Left", Previous}, {"Right", Next}};
         for (const auto& [name, command] : kCommands)
             if (name == action) return command;

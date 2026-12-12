@@ -9,8 +9,10 @@ sElements = "on"
 # this page, Fusion Settings > Style or Map Options.
 # 0-100: fo4 style drop shadow strength in percent; 100 matches the game's own, 0 draws none.
 iShadowOpacity = 100
+# Scanlines, glow, a rolling bar and a faint flicker over the HUD, dialogue, prompts, message boxes and Fusion Map's minimap, as on the Pip-Boy's screen.
+bCrtEffect = false
 # colored|monochrome. colored tints item icons by category everywhere (quick loot, favorites wheel, transfer and barter,
-# inventory lists, item hover); monochrome draws them in the style's ink.
+# inventory lists, item hover), and FallUI icons take their library's colours; monochrome draws them in the style's ink.
 sIconColors = "colored"
 # The colored set: a file name (without .toml) in F4SE/Plugins/FusionHUD/ColorSets. Default follows FallUI's colours
 # (aid red, weapons steel blue); copy it to make your own.
@@ -28,6 +30,9 @@ bHideGrenades = false
 bHideNeeds = false
 # Draw the grenade counter's icon from the equipped grenade or mine, rendered in game; its catalog icon, then the style's, while it is made.
 bDynamicGrenadeIcon = true
+# Draw the equipped gun, rendered in game (modded ones too), beside the clip and reserve counts. Needs no durability mod;
+# with [WeaponCondition] sStyle = "weapon" the condition meter already draws it, so it shows only there.
+bShowEquippedWeapon = false
 # auto|on|off: the magicka bar beside health and AP for magic mods (Northern Fables). auto shows it while such a mod turns
 # it on; on shows it whenever a mod reports magicka, even if the mod turned it off; off always hides it.
 sMagickaBar = "auto"
@@ -40,11 +45,16 @@ bLocationIcons = false
 bQuestDetails = true
 # Damage-over-time icons (fire, poison, bleed, radiation, cryo) beside your health bar and the top target bar while they run.
 bDotIcons = true
+# Fallout 76 styles: dark lines split the health bar into five parts. false: a plain bar.
+bHealthBarSegments = true
 # When you are hit, flash the screen edge on the attacker's side (Fallout 76's); Fallout 4's own direction arcs stay.
 bEdgeHitFlash = true
 # Fallout 4's crippled-limb Vault Boy in the style's colour, and the power armor no-power warning as a plate in the style's
 # look. false: Fallout 4's own.
 bStockWidgets = true
+# Seconds the crippled-limb Vault Boy stays up while the same limbs stay crippled; a newly crippled or healed limb shows it
+# again. 0: Fallout 4's own, up until every limb is healed.
+fLimbFigureSeconds = 0
 # Power armor: hide the helmet's own HUD (its dials and visor display) and show this HUD as outside the armor, with a fusion
 # core gauge (charge, spare cores, a warning when the core is empty).
 bPowerArmorNormalHud = false
@@ -89,6 +99,10 @@ sHintBar = "contextual"
 fFadeDelay = 4.0
 # 0-5: seconds to fade an element out or back in.
 fFadeDuration = 0.5
+# 0-100: above 0, contextual health ignores every other trigger and shows only while under this % of its maximum (100: any loss). 0 keeps the usual triggers.
+fHealthShowBelow = 0.0
+# 0-100: the same for action points.
+fActionPointsShowBelow = 0.0
 
 # Weapon Condition.
 [WeaponCondition]
@@ -164,6 +178,9 @@ sCorpseFilter = "kills"
 # Each type is drawn in the HUD style's own art; false hides it (Edit HUD Layout also hides them per style).
 # Quest targets.
 bQuest = true
+# How far away quest targets stay visible, in game units, up to 200000 (the whole map). 0 keeps the game's own distance
+# (2000), and so does anything below it.
+fQuestDistance = 0.0
 # The marker you placed on the map.
 bCustom = true
 # Nearby locations.
@@ -191,6 +208,10 @@ bHideHolsteredDot = false
 bHideCrosshair = false
 # Hide the plain centre dot. Wins over bAlwaysDot, which then leaves activate and command in their own art. Scopes are untouched.
 bHideDot = false
+# default|drawn|hidden: the crosshair in first person. default follows the switches above; drawn shows none with the weapon put away (activate/command still show); hidden draws none.
+sFirstPerson = "default"
+# default|drawn|hidden: the same in third person.
+sThirdPerson = "default"
 # Keep the crosshair at its resting size, no spread from movement, firing or aiming. Visual only; accuracy is unchanged. Scopes are untouched.
 bNoBloom = false
 # A crosshair for the weapon in hand (rifle, automatic, shotgun, heavy, launcher, bow, laser, sniper) in the HUD style's own look; pistols and melee keep the usual crosshair.
@@ -226,6 +247,8 @@ iTeamColorB = 255
 [TargetPanel]
 # Health numbers and resistances under the target's bar.
 bEnabled = true
+# The target's equipped weapon on a row under its health numbers and resistances.
+bWeapon = true
 
 # V.A.T.S.
 [VATS]
@@ -246,6 +269,20 @@ bEnabled = false
 bEnabled = true
 # A card under the quick-loot list with the selected item's weight, value and condition.
 bStats = false
+# The quick-loot list is only as tall as what it holds, area loot included. An empty list keeps one row, or none with bEmptyRow off.
+bFitToItems = true
+# With nothing to loot, bFitToItems keeps the list's frame one row tall. Off, only the name and buttons show.
+bEmptyRow = true
+# How many items the quick-loot list shows at once, 5 to 12.
+iRows = 5
+# Where quick loot lists what junk scraps into: "selected" (the selected item only), "inline" (beside every item's name) or "below" (below every item's name) or "none" (nowhere; the transfer menu's item card still lists them).
+sComponents = "below"
+# Quest items lead the quick-loot list, whatever the sort order.
+bPinQuestItems = true
+# Legendary items follow quest items at the top of the quick-loot list.
+bPinLegendary = true
+# Bottle caps follow quest and legendary items, before everything else.
+bPinCaps = true
 # Immersion: no container list at all, Fusion's or the game's; only the name and activate key show, and the key opens the transfer menu.
 bHideCompletely = false
 # Quick loot's order, search and columns (needs [ItemLists] bEnabled).
@@ -273,8 +310,15 @@ sFilter = "kills"
 [ItemHover]
 # Item-type icons on world pickups and junk components beneath their names.
 bEnabled = true
-# A card under a world pickup's name with its damage or armor, weight, value and condition; the take key sits under it.
-bStats = false
+# A card under a world pickup's name with its damage or armor, ammo, weight and value; the take key sits under it. The
+# CND meter shows either way, when the item has a condition.
+bStats = true
+# The item card's caps per unit of weight beside its value (weightless items show none); quick loot's card too.
+bValuePerWeight = true
+# A gun's ammo on the item card, as the gun is modded, and how many you carry; quick loot's card too.
+bAmmo = true
+# A power armor piece's own condition as the CND meter (world pickups, quick loot) when no condition mod reports one.
+bPowerArmorCondition = true
 
 # Transfer (containers, companions and vendors).
 [Transfer]
@@ -285,25 +329,69 @@ bEnabled = true
 bListEnhancements = true
 # Item list enhancements in other mods' currency trade menus, such as Tales' scrip and gold (needs [ItemLists] bEnabled).
 bVendorListEnhancements = true
+# How vendors trade: instant buys or sells each item at once; barter gathers items from both sides into one offer, and
+# only the difference in caps changes hands when you accept it. Other mods' currency vendors always trade instantly.
+sTrade = "instant"
 
 # Item List Enhancements: icons, columns, sorting and search in every item list.
 [ItemLists]
 # Item icons, stat columns, sorting, search and the keyring in the item lists: the Pip-Boy (and Quick-Boy) inventory,
 # both panels of the transfer window, quick loot and other mods' currency vendors. false keeps each list's own order.
 bEnabled = true
-# Each row's item icon.
-bIcons = true
-# Icons in their item type's colour (the Pip-Boy and quick loot always use the row's ink).
-bIconColors = true
 # Ctrl+F (or the left stick outside trades) searches the list by name.
 bSearch = true
 # The order a list opens with: 0 game, 1 name, 2 weight, 3 value, 4 value / weight, 5 quantity, 6 stack weight,
-# 7 damage, 8 DPS, 9 armor, 10 fire rate, 11 range, 12 accuracy, 13 health, 14 radiation.
+# 7 damage, 8 DPS, 9 armor, 10 fire rate, 11 range, 12 accuracy, 13 health, 14 radiation, 15 melee speed.
 iSort = 0
 # The default order runs high to low.
 bDescending = false
 # Each list reopens with the order last picked there, for the rest of the game session.
 bRememberSort = true
+# A radiation mark on aid that gives rads, green to red as its rads outweigh its healing.
+bRadBadge = true
+# The number key of a favorite's favorites slot beside its heart.
+bFavoriteNumbers = true
+# Item locks: L (rebindable on the Keybindings page) locks your selected item in the Pip-Boy, Inspect or a trade, and a
+# locked item can't be sold, stored, dropped or scrapped. false ignores the saved locks.
+bItemLocks = true
+# The WT (weight) column in every item list; false drops it from the headings, column pages and sort cycle.
+bColumnWeight = true
+# The VAL (value) column in every item list.
+bColumnValue = true
+# The V/W (value per weight) column in every item list.
+bColumnValuePerWeight = true
+# The QTY (count) column in every item list.
+bColumnCount = true
+# The SWT (stack weight) column in every item list.
+bColumnStackWeight = true
+# The DMG (damage) column in every item list.
+bColumnDamage = true
+# The DPS (damage per second) column in every item list.
+bColumnDPS = true
+# The ARM (armor) column in every item list.
+bColumnArmor = true
+# The ROF (fire rate) column in every item list.
+bColumnFireRate = true
+# The RNG (range) column in every item list.
+bColumnRange = true
+# The ACC (accuracy) column in every item list.
+bColumnAccuracy = true
+# The HP (health) column in every item list.
+bColumnHealth = true
+# The RAD (rads) column in every item list.
+bColumnRads = true
+# The SPD (melee speed) column in every item list.
+bColumnSpeed = true
+# Your own column headings: comma-separated ID>Label pairs over WT VAL V/W QTY SWT DMG DPS ARM ROF RNG ACC HP RAD SPD.
+sColumnNames = ""
+# Thin lines between the columns, through the headings.
+bColumnDividers = false
+# A DPS row on item cards that have none (weapons with a fire rate).
+bCardDPS = true
+# A value per weight row on item cards (items that weigh something).
+bCardValuePerWeight = true
+# The item's form ID and source plugin on item cards, e.g. 0001F66B (Fallout4.esm).
+bCardFormID = false
 
 # FIS Item Sorter.
 [ItemSorter]
@@ -318,28 +406,47 @@ bCategorySort = true
 # (Interface/ItemSorter/FIS/AutoTags), in the game's language.
 bAutoTag = true
 
-# Icon Library.
-[IconLibrary]
-# As FallUI's Icon Library: a tagged item shows one icon for its FIS tag instead of its own picture, drawn from Fusion
-# HUD's own icons (FallUI's art is never read). Needs [ItemSorter] bEnabled.
-bEnabled = false
+# Icons.
+[Icons]
+# How item icons look in every list, the Favorites wheel and the hover card. dynamic|fusion|fallui|none: dynamic draws
+# each item's own picture; fusion its icon from the Fusion Icon Libraries installed (F4SE/Plugins/FusionHUD/IconLibraries),
+# else Fusion HUD's flat icon for its FIS tag or item type; fallui a tagged item's icon from the FallUI icon libraries
+# installed (converted once on this machine and cached in F4SE/Plugins/FusionHUD/icons/libraries), else fusion; none no
+# item icons. Colours: [General] sIconColors.
+sStyle = "dynamic"
+# With sStyle = "fallui": "auto" uses every installed library, a library's file name only that one.
+sFallUILibrary = "auto"
+# Item icons in list rows, in percent (50-200); rows grow to fit, the stock Pip-Boy and workbench rows cap it at their height.
+iSize = 100
 
 # Pip-Boy Tabs.
 [PipboyTabs]
 # Fallout 76 Pip-Boy tabs (ITEM NEW/ARMOR/FOOD-DRINK/HOLO/NOTES, DATA quest categories, STAT EFFECTS); restart to apply.
 bEnabled = true
+# Fallout 76's quest category tabs on DATA; off keeps the game's own DATA tabs. Restart to apply.
+bQuestTabs = true
 # How many recent pickups NEW lists (1-100); restart to apply.
 iNewItemCount = 20
 
 # Pip-Boy List.
 [PipboyList]
-# The Pip-Boy's and Quick-Boy's item lists with icons, columns, sorting and search (needs [ItemLists] bEnabled).
-bEnabled = true
+# The Pip-Boy's and Quick-Boy's item lists with columns, sorting, search and folders (needs [ItemLists] bEnabled);
+# false is the game's own list with item icons ([Icons] sStyle).
+bListEnhancements = false
+# Folders: a tab whose items fall into two or more sub-categories shows one folder row per sub-category, with its
+# item count. Tagged items take their FIS group ([ItemSorter] bEnabled), the rest Fusion's own classes; items in
+# none stay loose. Accept or a click opens a folder, its Back row leaves. A search looks through the whole tab.
+# A tab that shows folders holds its keys in the Keys folder, not the keyring row.
+bFolders = true
+# Where folders go: "first" (above the loose items) or "last" (below them).
+sFolderPlacement = "first"
+# Tab or B leaves an open folder; false keeps them closing the Pip-Boy.
+bFolderBackOnCancel = true
 
 # Read Tracking.
 [ReadTracking]
 # Read notes, holotapes, magazines and books draw dimmed in the Pip-Boy list with a suffix.
-# Reading or playing one there marks it read. Kept per save. Needs [PipboyList] bEnabled.
+# Reading or playing one there marks it read. Kept per save. Needs [PipboyList] bListEnhancements.
 bEnabled = true
 # How bright a read item draws, in percent (0-100).
 iReadOpacity = 50
@@ -369,6 +476,12 @@ bEnabled = true
 bEnabled = true
 # false = arm Pip-Boy, true = Quick-Boy. Switching view in the Pip-Boy saves this.
 bOpenInQuickBoy = true
+# Quick-Boy style: 0 = offset to one side, sized by fScale; 1 = fullscreen, centred and as large as the screen allows.
+iStyle = 0
+# Fullscreen style only: a mostly solid dark shadow behind Quick-Boy, with a faint hint of the world at the edges.
+bBlackBackground = false
+# Opacity of the whole Quick-Boy: 1.0 = solid, down to 0.3. The game's HUD Opacity slider does not change it.
+fOpacity = 1.0
 # Quick-Boy screen scale: 1.0 = its own size; range 0.75 to 1.5.
 fScale = 1.0
 # Menu content brightness, independent of color/background: 1.0 = original, range 0.5 to 3.0.
@@ -382,8 +495,17 @@ iColorMode = 0
 iColorR = 255
 iColorG = 181
 iColorB = 66
+# Turns off the Pip-Boy's screen distortion, flicker and scanlines (and a terminal's, the same game effect).
+bDisableScreenEffects = true
+# The arm Pip-Boy's scanlines, glow, flicker and picture rolls on Quick-Boy, whatever bDisableScreenEffects says.
+bCrtEffect = false
 # Switch between the arm Pip-Boy and Quick-Boy; only while the Pip-Boy has focus. "<virtual key>,0".
 sViewKey = "122,0"
+
+# Use Aid Items in the World.
+[AidUse]
+# R (X on a gamepad) on a loose food, drink or other aid item takes it and uses one, as R plays a holotape; E still takes and grabs.
+bEnabled = true
 
 # Heal Hotkey.
 [Heal]
@@ -403,12 +525,14 @@ bEnabled = true
 # style's own favorites menu (FO4's cross, the Skyrim / FO3 / New Vegas list, Starfield's cross; FO4's cross in the FO76
 # and Fusion styles). Both show the same slots.
 sLayout = "wheel"
-# How many wheels the "wheel" layout keeps: "4", "6" or "8", each with its own slots, saved with the game; the first
+# How many wheels the "wheel" layout keeps: "1", "4", "6" or "8", each with its own slots, saved with the game; the first
 # holds the slots "standard" shows. The bumpers, the mouse wheel or resting the pointer on a tab switch wheels; R renames.
 sWheels = "4"
 # The game pauses while the favorites menu is open; false keeps the world running, as in FO76 (the menu still takes its
 # own keys, so they neither fire nor move the player).
 bPause = true
+# true shows a free mouse cursor: pointing at a slot selects it and a left click uses it. false steers with the mouse.
+bMouseCursor = false
 
 # Dialogue.
 [Dialogue]
@@ -441,6 +565,15 @@ sDayDial = "auto"
 [LooksMenu]
 # The LooksMenu (character creation, barber, surgeon) in the HUD's style; false leaves it to Fallout 4 or another UI mod.
 bEnabled = true
+# Whose appearance menu opens: "fusion", "looksmenu" (Fusion HUD's when LooksMenu is not installed), or "auto": LooksMenu
+# when CBBE.esp is loaded, but Fusion HUD's for a converted game's new character or race.
+sShowLooksMenu = "auto"
+# true: the menu also offers the hairstyles, beards and other head parts the game still hides. LooksMenu, if installed, has its own.
+bUnlockParts = false
+# The same for makeup, tattoos and other face details.
+bUnlockMakeup = false
+# The size faces are painted at: "1024", the game's, or "2048". Read when the game starts.
+sFaceTextures = "1024"
 
 # SPECIAL Menu.
 [SpecialMenu]
@@ -485,6 +618,14 @@ bModifyOnQ = true
 # A refused Build says why (missing materials with their counts, perks, a full budget, a placement the workshop refused)
 # in a box near the bottom of the menu that fades after a few seconds, as FO76's does.
 bRefusalReasons = true
+# How far the mouse wheel or the left stick (holding Accept) pushes a held object away, in game units: 1024 up to 16384
+# (Fallout 4 stops at 750, and past that the steps get bigger); the build area still limits where it can go.
+fMaxGrabDistance = 6144
+# While placing or holding an object, this key (R; X on a pad) cycles the placement mode, shown in the hint bar: Snap
+# (Fallout 4's rules), Collide (no snapping, must-snap waived) and Free (no snapping; floating, clipping, unsupported,
+# terrain, water and overlap waived while the object is inside the build area). Back to Snap when the workshop closes.
+# "<virtual key>,0".
+sPlacementKey = "82,0"
 # A free camera inside the workshop's build area: V (or View) toggles it, the right stick click looks down from above,
 # the left stick click switches between camera and menu controls. WASD or the sticks move and look, Alt and Ctrl or the
 # D-pad rise and fall, Shift moves faster.
@@ -496,6 +637,10 @@ sBuildCameraControlsKey = "121,0"
 
 # Workbench List.
 [Workbench]
+# Fallout 4's own menus at every workbench, power armor and cooking or chemistry station: the toggles below read off
+# there (item list, highlight, mod descriptions, confirm panel, quantity, quick free builds) and the inspect card stays
+# out of workbenches. Inspecting from the Pip-Boy keeps [InspectCard] bEnabled.
+bUseOriginalMenus = false
 # The workbench item list in the HUD's style (icons, stars and columns when a mod provides them); false leaves it to
 # Fallout 4 or another UI mod.
 bEnabled = true
@@ -515,6 +660,19 @@ bConfirmPanel = true
 # asks how many. You confirm the first; the bench then repeats its own craft or scrap, with the game's checks each time.
 # Off by default: it repeats the engine's step rather than crafting in one go.
 bCraftQuantity = false
+# Ctrl+F (the left stick on a pad) searches the item, mod and recipe lists by name and subtitle; Escape clears it.
+bSearch = true
+# Mod and recipe lists start each visit with only what you can build now; Q (View on a pad) switches it per session.
+bCraftableOnly = false
+# Required-perk cards shown for the highlighted mod, 2 to 8 (Fallout 4 shows 2).
+iPerkCards = 4
+# Each mod's description as a dim line under its name at weapon, armor, power armor and robot benches.
+bModSubtitles = true
+# A build that costs no components and lacks no perk goes at once, without a confirm; scrapping still asks.
+bQuickFree = true
+# Z, or View on a pad, switches a weapons or armor bench's item list to your junk: Scrap takes one item apart, T or Y
+# scraps every unlocked stack. Locked and quest items are kept.
+bScrapItems = true
 
 # Main Menu.
 [MainMenu]
@@ -526,6 +684,8 @@ bEnabled = true
 sSaveList = "extended"
 # A converted game's title theme: "fnv", "fo3" or "skyrim" (a theme the install has), "random", or empty for the conversion's own default.
 sMenuMusic = ""
+# Hides the news message ("Fallout 4 Updates" or "Creation Club News") at the title menu's top right, with bEnabled off too.
+bHideNews = true
 
 # Pause Menu.
 [PauseMenu]
@@ -573,3 +733,5 @@ bEnabled = true
 [Subtitles]
 # Dialogue and general subtitles drawn in the HUD's style (the game's subtitle settings still apply); false keeps the game's own.
 bEnabled = true
+# A dark, soft-edged background behind them, as dark as the one behind the dialogue options.
+bBackground = false

@@ -205,7 +205,8 @@ namespace fusionhud::loading {
 
             Value meter, fill;
             text.GetMember("LevelMeter_mc", &meter);
-            meter.GetMember("Fill_mc", &fill);
+            // Replacer movies can lack LevelMeter_mc; GetMember on undefined dereferences a null object interface.
+            if (meter.IsObject()) meter.GetMember("Fill_mc", &fill);
             const auto look = ReadLook(root, text);
             // Once the screen is covered: the spinner alone (FO4 streaming cells over the world) never shows a backdrop, and
             // asking for one each time cost a frame drop (a provider may decode its image on the CPU). The show message

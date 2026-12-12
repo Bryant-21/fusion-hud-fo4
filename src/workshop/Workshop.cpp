@@ -4,9 +4,12 @@
 #include "workshop/Icons.h"
 #include "workshop/Modify.h"
 #include "workshop/Pieces.h"
+#include "workshop/Placement.h"
 #include "workshop/WorkshopPull.h"
 #include "workshop/core/RefusalRules.h"
 #include "GameIDs.h"
+#include "core/PathText.h"
+#include "fusionframework/Hooks.h"
 #include "fusionframework/Translations.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
@@ -15,10 +18,12 @@
 #include "fusionui/fo4/Style.h"
 #include "hud/ButtonBar.h"
 #include "hud/Client.h"
+#include "hud/Overlay.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
 #include "lockterm/Stock.h"
 #include "transfer/Preview.h"
+#include "lists/ItemSorter.h"
 
 #include <RE/C/ControlMap.h>
 #include <RE/I/IMessageBoxCallback.h>
@@ -27,12 +32,18 @@
 #include <RE/N/NiTexture.h>
 #include <RE/W/WorkshopMenu.h>
 
+#include <filesystem>
+#include <fstream>
+
 #include <imgui.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 // The stock menu's own input handler is chained, so the engine keeps deciding when the workshop takes input (message
 // boxes, tutorials) and forwarding a key is calling the original.
@@ -70,6 +81,8 @@ namespace fusionhud::workshop {
         InputView g_inputView;
         bool g_gamepad{};
         Repeat g_repeat;
+        // FO4's AlternateControlsKey (Shift) is down: the stock menu holds movement off and the movement keys navigate.
+        bool g_navigating{};
         CloseGuard g_closeGuard;
         std::chrono::steady_clock::time_point g_closeArmed;
         // Stock buttons whose press went to the stock menu, so their release follows it there.
@@ -105,6 +118,9 @@ namespace fusionhud::workshop {
             std::unordered_map<std::string, std::string> choices;
             std::unordered_map<std::string, std::string> flagged;
             engine::Tree tree;
+            std::uint64_t treeGeneration{};
+            std::vector<Category> folderCategories;
+            std::unordered_map<const void*, std::uint32_t> recipeEntries;
             MenuData data;
             UiState ui;
             provided::Frame frame;
@@ -168,16 +184,20 @@ namespace fusionhud::workshop {
             ++frames;
             last = now;
             if (now - since < std::chrono::seconds(1)) return;
-            std::string line = std::format("workshop frame costs ({} frames, worst frame {:.1f} ms):", frames, worstFrame / 1000.0);
+            // Only a second that hitched: logged every second, a long build filled the log.
+            constexpr std::int64_t kHitchMicroseconds = 100'000;
+            const bool hitched = worstFrame >= kHitchMicroseconds;
+            std::string line = hitched ? std::format("workshop frame costs ({} frames, worst frame {:.1f} ms):", frames, worstFrame / 1000.0) : std::string{};
             {
                 std::lock_guard lock(g_costMutex);
                 for (std::size_t i = 0; i < std::size(g_costs); ++i) {
-                    line += std::format(" {} {}x {:.1f} ms (worst {:.1f})", kCostNames[i], g_costs[i].calls, g_costs[i].total / 1000.0,
-                                        g_costs[i].worst / 1000.0);
+                    if (hitched)
+                        line += std::format(" {} {}x {:.1f} ms (worst {:.1f})", kCostNames[i], g_costs[i].calls, g_costs[i].total / 1000.0,
+                                            g_costs[i].worst / 1000.0);
                     g_costs[i] = {};
                 }
             }
-            spdlog::info("{}", line);
+            if (hitched) spdlog::info("{}", line);
             since = now;
             worstFrame = frames = 0;
         }
@@ -230,6 +250,40 @@ namespace fusionhud::workshop {
         bool ModifyOnQ() { return settings::Effective()->GetBool("Workshop", "bModifyOnQ", true); }
         bool RefusalReasons() { return settings::Effective()->GetBool("Workshop", "bRefusalReasons", true); }
 
+        void (*g_holdDistance)(const RE::Workshop::ContextData&, bool, float){};
+        bool (*g_freeMove)(const RE::Workshop::ContextData&){};
+        bool g_pulling{};
+
+        // FO4 undoes a distance step whose point on the look line is under the ground, whichever way it went, so an object
+        // out past that point could not be pulled back either. Nearer is always allowed.
+        bool FreeMove(const RE::Workshop::ContextData& context) { return g_freeMove(context) || g_pulling; }
+
+        // Each wheel notch and adjusting stick move, in the stock menu too. The reach is lent to the engine for this step
+        // only: Workshop::Update also starts a new object at twice its radius up to fMaxPushAwayDistance, so a raised
+        // setting starts large objects past the ground in view.
+        void HoldDistance(const RE::Workshop::ContextData& context, bool push, float gain) {
+            auto* gameSettings = RE::GameSettingCollection::GetSingleton();
+            auto* max = gameSettings ? gameSettings->GetSetting("fMaxPushAwayDistance") : nullptr;
+            static auto* step = RE::GetINISetting("fItemHoldDistantSpeed:Workshop");
+            if (!max || !step) return g_holdDistance(context, push, gain);
+            static REL::Relocation<RE::NiPoint3*> held{ids::Workshop::PlacementItemTranslLS};
+            const float stockMax = max->GetFloat(), stockStep = step->GetFloat(), before = held->y;
+            const auto wanted = static_cast<float>(std::clamp(settings::Effective()->GetFloat("Workshop", "fMaxGrabDistance", 6144.0), 1024.0, 16384.0));
+            const float scale = HoldStepScale(before, stockMax, wanted);
+            max->SetFloat(std::max(stockMax, wanted));
+            step->SetFloat(stockStep * scale);
+            g_pulling = !push;
+            g_holdDistance(context, push, gain);
+            // A long step the ground or the build area refused may still have room for FO4's own.
+            if (push && scale > 1.0F && held->y == before) {
+                step->SetFloat(stockStep);
+                g_holdDistance(context, push, gain);
+            }
+            g_pulling = false;
+            max->SetFloat(stockMax);
+            step->SetFloat(stockStep);
+        }
+
         Keys KeysFor(bool gamepad) {
             auto keys = DefaultKeys(gamepad);
             // OnButtonEvent reads the workshop's Jump as YButton.
@@ -239,6 +293,9 @@ namespace fusionhud::workshop {
             for (const auto& [event, name] : events)
                 if (auto key = NameOf(event, gamepad); !key.empty()) *name = std::move(key);
             if (!gamepad && ModifyOnQ()) std::swap(keys.mode, keys.tag);
+            if (!gamepad)
+                keys.navigate = NavigateKeys(NameOf("AlternateControlsKey", false),
+                                             {NameOf("Forward", false), NameOf("StrafeLeft", false), NameOf("Back", false), NameOf("StrafeRight", false)});
             return keys;
         }
 
@@ -311,9 +368,10 @@ namespace fusionhud::workshop {
             return covering;
         }
 
-        // Strings the state points at live here until the next call.
+        // Strings and the edit target the state points at live here until the next call.
         struct StateText {
             std::string category, tile;
+            RE::NiPointer<RE::TESObjectREFR> target;
         };
         FUSIONHUD_WorkshopState StateOf(StateText& text) {
             const auto& s = g_session;
@@ -334,7 +392,9 @@ namespace fusionhud::workshop {
                 state.node = entry.node;
                 state.buildable = engine::AvailableSelected() && engine::Budget() < 1;
             }
-            state.target = s.target.ref;
+            text.target = s.target.ref.get();
+            if (text.target && text.target->IsDeleted()) text.target.reset();
+            state.target = text.target.get();
             state.holding = s.target.holding;
             state.wire = s.target.wire;
             state.unbuildable = s.unbuildable;
@@ -424,7 +484,7 @@ namespace fusionhud::workshop {
                 return false;
             };
             for (const auto& material : Materials(stock, entry)) {
-                camp::CardRow row{.label = material.name, .tagged = tagged(material.name)};
+                camp::CardRow row{.label = itemsorter::Stripped(material.name), .tagged = tagged(material.name)};
                 if (material.counts) {
                     row.value = std::format("{}/{}", material.counts->available, material.counts->required);
                     row.missing = material.counts->available < material.counts->required;
@@ -474,7 +534,8 @@ namespace fusionhud::workshop {
             };
             std::vector<Shown> page;
             std::vector<std::uintptr_t> groups;
-            for (std::uint32_t i = 0; i < s.tree.recipes.size(); ++i) {
+            const auto [first, last] = modify::PrefixSpan(s.tree.recipes, folder, &engine::Entry::path);
+            for (auto i = static_cast<std::uint32_t>(first); i < last; ++i) {
                 const auto& entry = s.tree.recipes[i];
                 if (!engine::Within(entry, folder)) continue;
                 auto extra = provided::RecipeOf(entry.node, entry.recipe, entry.object);
@@ -504,10 +565,8 @@ namespace fusionhud::workshop {
         }
 
         std::uint32_t EntryOfRecipe(const void* recipe) {
-            const auto& recipes = g_session.tree.recipes;
-            for (std::uint32_t i = 0; recipe && i < recipes.size(); ++i)
-                if (recipes[i].recipe == recipe) return i;
-            return kNoEntry;
+            const auto found = recipe ? g_session.recipeEntries.find(recipe) : g_session.recipeEntries.end();
+            return found != g_session.recipeEntries.end() ? found->second : kNoEntry;
         }
 
         std::vector<Tile> ProviderTiles(const FUSIONHUD_WorkshopState& state, const CategoryKey& key, std::vector<provided::Tile>& raw) {
@@ -535,6 +594,78 @@ namespace fusionhud::workshop {
             });
         }
 
+        std::string Lowered(std::string text) {
+            for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return text;
+        }
+
+        const std::unordered_map<std::string, std::string>& CategoryIcons() {
+            static const auto icons = [] {
+                std::unordered_map<std::string, std::string> map;
+                std::vector<std::filesystem::path> files;
+                std::error_code error;
+                for (const auto& entry : pathtext::Entries("Data/F4SE/Plugins/FusionHUD/WorkshopIcons"))
+                    if (entry.is_regular_file(error) && Lowered(pathtext::Utf8(entry.path().extension())) == ".json") files.push_back(entry.path());
+                std::ranges::sort(files);
+                for (const auto& path : files) {
+                    std::ifstream in(path, std::ios::binary);
+                    const auto file = nlohmann::json::parse(in, nullptr, false);
+                    if (file.is_discarded()) spdlog::warn("workshop icons: {} is not JSON; skipped", pathtext::Utf8(path.filename()));
+                    else ReadCategoryIcons(file, map);
+                }
+                if (!map.empty()) spdlog::info("workshop icons: {} category icons from {} files", map.size(), files.size());
+                return map;
+            }();
+            return icons;
+        }
+
+        std::string FolderIcon(const RE::BGSKeyword* keyword, const std::string& label) {
+            if (!keyword) return ModdedCategoryIcon(label);
+            const auto key = modify::Identity(keyword);
+            const auto formKey = Lowered(std::format("{:06X}:{}", key.object, key.plugin));
+            const std::string editorID = keyword->formEditorID.c_str() ? keyword->formEditorID.c_str() : "";
+            const auto& overrides = CategoryIcons();
+            for (const auto& name : {Lowered(editorID), formKey})
+                if (const auto found = overrides.find(name); !name.empty() && found != overrides.end() &&
+                    (KnownIconKey(found->second) || fusionui::icons::HasArt(found->second)))
+                    return found->second;
+            if (!(keyword->GetFormID() >> 24)) return CategoryIconKey(keyword->GetFormID());
+            return ModdedCategoryIcon(editorID.empty() ? formKey : editorID);
+        }
+
+        std::vector<Category> FolderCategories() {
+            auto& s = g_session;
+            std::vector<Category> categories;
+            std::vector<bool> hidden(s.tree.folders.size());
+            std::vector<provided::Category> decorations(s.tree.folders.size());
+            for (std::size_t i = 0; i < s.tree.folders.size(); ++i) {
+                const auto& folder = s.tree.folders[i];
+                if (folder.parent != UINT32_MAX && hidden[folder.parent]) {
+                    hidden[i] = true;
+                    continue;
+                }
+                decorations[i] = provided::CategoryOf(folder.node, folder.node->filterKeyword);
+                hidden[i] = decorations[i].hide;
+            }
+            for (std::size_t i = 0; i < s.tree.folders.size(); ++i) {
+                const auto& folder = s.tree.folders[i];
+                if (folder.parent != UINT32_MAX || hidden[i]) continue;
+                const auto* keyword = folder.node->filterKeyword;
+                const auto icon = FolderIcon(keyword, folder.label);
+                Category category{.key = {CategoryKey::Kind::Folder, folder.path},
+                                  .label = decorations[i].label.value_or(folder.label),
+                                  .icon = decorations[i].icon.value_or(icon)};
+                for (std::size_t j = 0; j < s.tree.folders.size(); ++j) {
+                    const auto& child = s.tree.folders[j];
+                    if (hidden[j] || child.path.size() <= folder.path.size() || !std::equal(folder.path.begin(), folder.path.end(), child.path.begin()))
+                        continue;
+                    category.subs.emplace_back(CategoryKey{CategoryKey::Kind::Folder, child.path}, decorations[j].label.value_or(child.label));
+                }
+                categories.push_back(std::move(category));
+            }
+            return categories;
+        }
+
         std::vector<Category> ReadCategories(const std::vector<provided::ProviderCategory>& extra) {
             auto& s = g_session;
             std::vector<Category> categories;
@@ -553,40 +684,25 @@ namespace fusionhud::workshop {
                 return categories;
             }
             add(true);
-            std::vector<bool> hidden(s.tree.folders.size());
-            std::vector<provided::Category> decorations(s.tree.folders.size());
-            for (std::size_t i = 0; i < s.tree.folders.size(); ++i) {
-                const auto& folder = s.tree.folders[i];
-                if (folder.parent != UINT32_MAX && hidden[folder.parent]) {
-                    hidden[i] = true;
-                    continue;
-                }
-                decorations[i] = provided::CategoryOf(folder.node, folder.node->filterKeyword);
-                hidden[i] = decorations[i].hide;
-            }
-            for (std::size_t i = 0; i < s.tree.folders.size(); ++i) {
-                const auto& folder = s.tree.folders[i];
-                if (folder.parent != UINT32_MAX || hidden[i]) continue;
-                const auto* keyword = folder.node->filterKeyword;
-                const auto icon = keyword && !(keyword->GetFormID() >> 24) ? CategoryIconKey(keyword->GetFormID()) : std::string("camp.category.misc");
-                Category category{.key = {CategoryKey::Kind::Folder, folder.path},
-                                  .label = decorations[i].label.value_or(folder.label),
-                                  .icon = decorations[i].icon.value_or(icon)};
-                for (std::size_t j = 0; j < s.tree.folders.size(); ++j) {
-                    const auto& child = s.tree.folders[j];
-                    if (hidden[j] || child.path.size() <= folder.path.size() || !std::equal(folder.path.begin(), folder.path.end(), child.path.begin()))
-                        continue;
-                    category.subs.emplace_back(CategoryKey{CategoryKey::Kind::Folder, child.path}, decorations[j].label.value_or(child.label));
-                }
-                categories.push_back(std::move(category));
-            }
+            if (s.folderCategories.empty()) s.folderCategories = FolderCategories();
+            categories.insert(categories.end(), s.folderCategories.begin(), s.folderCategories.end());
             add(false);
             return categories;
         }
 
+        void RefreshTree() {
+            auto& s = g_session;
+            if (!s.tree.recipes.empty() && s.treeGeneration == engine::TreeGeneration()) return;
+            s.treeGeneration = engine::TreeGeneration();
+            s.tree = engine::ReadTree();
+            s.folderCategories.clear();
+            s.recipeEntries.clear();
+            for (std::uint32_t i = 0; i < s.tree.recipes.size(); ++i) s.recipeEntries.emplace(s.tree.recipes[i].recipe, i);
+        }
+
         bool Read(RE::WorkshopMenu& stock) {
             auto& s = g_session;
-            s.tree = engine::ReadTree();
+            RefreshTree();
             if (s.tree.recipes.empty() || s.tree.folders.empty()) return false;
             // The engine idles in edit mode at entry and on unaffordable recipes, so it can't define Build / Modify; an
             // object picked up in Build (a provider's blueprint placement excepted) is Modify's.
@@ -658,7 +774,7 @@ namespace fusionhud::workshop {
                 s.unbuildable = entry->object;
             state.unbuildable = s.unbuildable;
             s.frame = provided::FrameOf(state);
-            // The workshop was left in edit mode under Build after a Modify scrap, and only picking another recipe made
+            // After a Modify scrap the workshop stays in edit mode under Build, and only picking another recipe makes
             // the ghost again.
             if (entry && !s.modify && engine::ModifyMode() && !engine::EditingObject() && engine::SelectedNodeMatches(*entry) && !placingBlueprint)
                 engine::RefreshSelectedPlacement(entry->placementSupported, s.frame.unbuildableGhost);
@@ -688,6 +804,7 @@ namespace fusionhud::workshop {
             data.wire = s.target.wire;
             data.canWire = s.target.canWire;
             data.canRepair = s.target.canRepair;
+            data.cyclesPlacement = placement::Cycling();
             data.passInput = s.frame.passInput;
             data.cameraDot = s.frame.cameraDot;
             data.help = {s.frame.helpTop, s.frame.helpBottom};
@@ -700,6 +817,9 @@ namespace fusionhud::workshop {
                 if (data.gamepad && shown.gamepad.empty() && !hint.event.empty()) shown.gamepad = NameOf(hint.event, true);
                 data.hints.push_back(std::move(shown));
             }
+            // No event, so the hint only labels its key; the placement input hook takes the press.
+            if (auto mode = placement::Hint(); mode && data.list.empty())
+                data.hints.push_back({.key = KeyName(mode->first), .gamepad = "X", .label = std::move(mode->second), .enabled = true});
 
             auto& card = data.card;
             std::vector<camp::CardRow> requirements, inputs, produces, scrap;
@@ -709,8 +829,8 @@ namespace fusionhud::workshop {
                     card.name = s.target.label;
                     if (s.target.built) card.built = std::to_string(s.target.built);
                     card.stored = static_cast<int>(s.target.stored);
-                    if (s.target.ref)
-                        for (auto& [component, count] : engine::ScrapRewards(*s.target.ref))
+                    if (text.target)
+                        for (auto& [component, count] : engine::ScrapRewards(*text.target))
                             scrap.push_back({.label = std::move(component), .value = std::to_string(count)});
                 }
             } else if (entry) {
@@ -859,7 +979,7 @@ namespace fusionhud::workshop {
                     break;
                 case Act::Tag: {
                     const auto* ref = s.modify && s.target.id ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(s.target.id) : nullptr;
-                    const auto* base = ref ? ref->GetObjectReference() : nullptr;
+                    const auto* base = ref ? engine::RecipeBase(*ref) : nullptr;
                     const auto built = std::ranges::find_if(s.tree.recipes, [&](const engine::Entry& entry) { return base && entry.object == base; });
                     if (const auto* entry = s.modify ? (built != s.tree.recipes.end() ? &*built : nullptr) : SelectedEntry()) TagForSearch(stock, *entry);
                     break;
@@ -899,7 +1019,7 @@ namespace fusionhud::workshop {
                 }
                 if (view.revision == 0) return;
                 const auto shown = MessageShown(view.refusal, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - view.refusedAt).count(),
-                                                view.model.message);
+                                                view.model.message, overlay::Messages());
                 view.model.message = shown.text;
                 view.model.messageTitle = shown.title;
                 view.model.messageAlpha = shown.alpha;
@@ -930,16 +1050,22 @@ namespace fusionhud::workshop {
         private:
             ImTextureID Thumbnail(ID3D11Device* device, const std::string& file) {
                 if (const auto found = thumbnails_.find(file); found != thumbnails_.end()) return found->second.Id();
-                if (thumbnails_.size() >= kMaxThumbnails) return {};
-                auto texture = fusionui::LoadDds(device, file);
-                if (!texture) return {};
+                if (thumbnails_.size() >= kMaxThumbnails || failed_.contains(file)) return {};
+                auto texture = fusionui::LoadDds(device, pathtext::FromUtf8(file));
+                if (!texture) {
+                    // Draw asks for every tile without a texture each frame; don't re-read a bad file from disk until the next lease.
+                    failed_.insert(file);
+                    return {};
+                }
                 return thumbnails_.emplace(file, *texture).first->second.Id();
             }
             void Release() {
                 for (auto& [file, texture] : thumbnails_) texture.Release();
                 thumbnails_.clear();
+                failed_.clear();
             }
             std::unordered_map<std::string, fusionui::Texture> thumbnails_;
+            std::unordered_set<std::string> failed_;
         };
 
         Overlay& Window() {
@@ -1062,6 +1188,8 @@ namespace fusionhud::workshop {
             s.choices.clear();
             s.flagged.clear();
             s.tree = {};
+            s.folderCategories.clear();
+            s.recipeEntries.clear();
             s.data = {};
             s.ui = {};
             s.frame = {};
@@ -1085,7 +1213,8 @@ namespace fusionhud::workshop {
             }
             const float width = g_displayWidth, height = g_displayHeight;
             RE::TESBoundObject* object{};
-            if (const auto* entry = SelectedEntry(); entry && !s.modify) object = entry->object ? entry->object->As<RE::TESBoundObject>() : nullptr;
+            if (const auto* entry = SelectedEntry(); entry && !s.modify)
+                if (const auto* form = icons::Pictured(entry->recipe, entry->object)) object = const_cast<RE::TESForm*>(form)->As<RE::TESBoundObject>();
             if (!object && s.preview) object = static_cast<RE::TESBoundObject*>(const_cast<void*>(s.preview));
             const auto area = object && fusionui::Available() ? PreviewArea(s.data, s.ui, width, height, card) : std::nullopt;
             if (!area) {
@@ -1102,11 +1231,67 @@ namespace fusionhud::workshop {
             s.preview3D.Display();
         }
 
+        std::string Shown(Value& clip) {
+            Value visible, alpha;
+            const bool on = clip.GetMember("visible", &visible) && visible.IsBoolean() && visible.GetBoolean();
+            return std::format("{}@{:.2f}", on ? "shown" : "hidden", clip.GetMember("alpha", &alpha) && alpha.IsNumber() ? alpha.GetNumber() : -1.0);
+        }
+
+        // HUDFramework parents every widget into the stock compass bar, so a widget shows only while that whole chain does.
+        std::string HudFrameworkWidgets() {
+            const auto hud = menurefs::Get("HUDMenu");
+            Value root, framework, container, bottom, compass, bar;
+            if (!hud || !hud->menuObj.IsObject() || !hud->menuObj.GetMember("HUDFramework", &framework) || !framework.IsDisplayObject()) return "absent";
+            root = hud->menuObj;
+            std::string line = std::format("HUDMenu {}", Shown(root));
+            if (root.GetMember("BottomCenterGroup_mc", &bottom) && bottom.GetMember("CompassWidget_mc", &compass) && compass.GetMember("CompassBar_mc", &bar))
+                line += std::format(", BottomCenterGroup_mc {}, CompassWidget_mc {}, CompassBar_mc {}", Shown(bottom), Shown(compass), Shown(bar));
+            if (!framework.GetMember("widgetContainer", &container) || !container.IsDisplayObject()) return line + ", no widget container";
+            line += std::format(", widgets {}:", Shown(container));
+            Value count;
+            const auto widgets = !container.GetMember("numChildren", &count) ? 0U : count.IsInt() ? static_cast<std::uint32_t>(count.GetInt()) : count.IsNumber() ? static_cast<std::uint32_t>(count.GetNumber()) : 0U;
+            for (std::uint32_t i = 0; i < widgets; ++i) {
+                Value child, name;
+                const Value index{i};
+                if (!container.Invoke("getChildAt", &child, &index, 1) || !child.IsDisplayObject()) continue;
+                line += std::format(" {} {}", child.GetMember("name", &name) && name.IsString() ? name.GetString() : "?", Shown(child));
+            }
+            return line;
+        }
+
+        // What else hides FO4's resource panel or a HUDFramework widget in workshop mode, once per visit.
+        void LogVisit(RE::WorkshopMenu& menu) {
+            // A second in, so FO4 has set the panel for this settlement.
+            static RE::WorkshopMenu *seen{}, *logged{};
+            static Clock::time_point since{};
+            auto* ref = WorkshopRef();
+            if (std::exchange(seen, &menu) != &menu) since = Clock::now();
+            if (!ref || logged == &menu || Clock::now() - since < std::chrono::seconds(1)) return;
+            logged = &menu;
+            Value food, shown;
+            const bool panel = menu.menuObj.GetMember("HappinessFoodBase_mc", &food) && food.IsDisplayObject() && food.GetMember("visible", &shown) &&
+                               shown.IsBoolean() && shown.GetBoolean();
+            const auto* hide = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x249E91);  // Fallout4.esm WorkshopHideHappinessBarAV
+            spdlog::info("workshop: at {:08X} with our menu {}: FO4's resource panel {}, WorkshopHideHappinessBarAV {}; HUDFramework {}", ref->GetFormID(),
+                         Enabled() ? "on" : "off (FO4's menu runs untouched)", panel ? "shown" : "hidden", hide ? ref->GetActorValue(*hide) : -1.0F,
+                         HudFrameworkWidgets());
+        }
+
         void Update(RE::WorkshopMenu& menu) {
             auto& s = g_session;
             if (s.menu != &menu) ResetSession(&menu);
             if (!RE::UI::GetSingleton() || !menu.menuObj.IsObject() || !menu.uiMovie || !menu.initialized) return;
+            LogVisit(menu);
             if (!Enabled() || s.failed || !WorkshopRef() || menurefs::IsOpen(kTalesMenu)) {
+                Release(&menu);
+                return;
+            }
+            RefreshTree();
+            // A mod that places one thing of its own opens the workshop on a workbench with that one recipe and drives the
+            // stock menu itself (Baka Power Armor Storage).
+            if (s.tree.recipes.size() == 1) {
+                spdlog::info("workshop: {:08X} offers one recipe, another mod's placement; the stock menu keeps it", WorkshopRef()->GetFormID());
+                s.failed = true;
                 Release(&menu);
                 return;
             }
@@ -1212,7 +1397,7 @@ namespace fusionhud::workshop {
                     case VK_DOWN: return Key::Down;
                     case VK_LEFT: return Key::Left;
                     case VK_RIGHT: return Key::Right;
-                    default: return std::nullopt;
+                    default: return g_navigating ? MovementDirection(name) : std::nullopt;
                 }
             }
             if (event.device == RE::INPUT_DEVICE::kGamepad) {
@@ -1234,6 +1419,16 @@ namespace fusionhud::workshop {
         bool TakeButton(const RE::ButtonEvent& event) {
             std::lock_guard lock(g_inputMutex);
             const auto& view = g_inputView;
+            const std::string_view raw(event.QRawUserEvent().c_str());
+            // The stock menu always gets both edges, even under a message box: its release gives the player movement back.
+            if (raw == "AlternateControlsKey") {
+                if (event.QJustPressed()) {
+                    g_navigating = true;
+                    // A key already down to walk starts no repeat, as in the stock menu; it has to be pressed again.
+                    g_repeat.next = std::numeric_limits<float>::infinity();
+                } else if (event.QReleased()) g_navigating = false;
+                return false;
+            }
             if (!view.leased) return false;
             // Under a message box the workshop's keys reach neither menu, so the stock one can't move our place.
             if (view.covered) return true;
@@ -1244,7 +1439,6 @@ namespace fusionhud::workshop {
             if (g_closeGuard.Swallow(closingKey, event.QPressed(), event.QHeldDownSecs(), sinceArm)) return true;
             // FO4's workshop input context has no YButton: SPACE and the pad's Y arrive as Jump, and as YButton only while
             // FO4's workshop pushes its addendum context for a wire or power connection in view.
-            const std::string_view raw(event.QRawUserEvent().c_str());
             const std::string_view name = raw == "Jump" ? "YButton" : raw;
             const bool switches = view.editing || (event.device == RE::INPUT_DEVICE::kKeyboard && ModifyOnQ());
             const auto key = KeyOf(event, name);
@@ -1252,9 +1446,7 @@ namespace fusionhud::workshop {
             const bool flyKey = view.panel || (key && FlyModeKey(modeKey ? Key::Mode : *key, view.editing));
             if (view.hidden || view.blocked || (view.passInput && !flyKey)) return false;
             g_gamepad = event.device == RE::INPUT_DEVICE::kGamepad;
-            // The camera and placement keys stay the stock menu's; the mouse wheel would move its hidden bar.
-            if (name == "ZoomIn" || name == "ZoomOut") return event.device == RE::INPUT_DEVICE::kMouse;
-            if (name == "RotateLeft" || name == "RotateRight" || name == "RTrigger" || name == "LTrigger" || name == "AlternateControlsKey") return false;
+            if (name == "RotateLeft" || name == "RotateRight" || name == "RTrigger" || name == "LTrigger") return false;
             if (const auto direction = DirectionOf(event, name)) {
                 if (event.QPressed() && g_repeat.Step(event.QJustPressed(), event.QHeldDownSecs())) g_presses.push_back({*direction});
                 return true;
@@ -1264,7 +1456,7 @@ namespace fusionhud::workshop {
                 return false;
             }
             const auto slot = SlotOfEvent(name);
-            // A Modify provider's X (Blueprint's Select Structure) went to the stock Scrap while editing alone counted.
+            // A Modify provider's X (Blueprint's Select Structure) must not fall through to the stock Scrap.
             const auto route = slot ? RouteOf(view.stock, view.editing || view.modify, *slot) : Route::Ours;
             if (route == Route::Stock) {
                 if (!event.QReleased()) g_toStock.emplace_back(name);
@@ -1292,6 +1484,63 @@ namespace fusionhud::workshop {
             return true;
         }
 
+        // The stock menu's own flags, the same on OG and AE: adjusting, its LB-held vertical axis, and a stick reset.
+        std::uint8_t* AdjustFlags(RE::BSInputEventUser* user) { return reinterpret_cast<std::uint8_t*>(user) + 1050; }
+
+        void SetAdjusting(RE::BSInputEventUser* user, bool on) {
+            static REL::Relocation<void (*)(bool)> input{ids::Workshop::SetWorkshopAdjustInputMode};
+            static REL::Relocation<void (*)(const RE::Workshop::ContextData&, bool)> mode{ids::Workshop::SetAdjustmentMode};
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player) return;
+            input(on);
+            mode(RE::Workshop::ContextData(player), on);
+            auto* flags = AdjustFlags(user);
+            flags[0] = on;
+            flags[1] = 0;
+            if (!on) flags[2] = 1;
+        }
+
+        // Stock FO4 holds Accept a quarter second over a held or new object to adjust it, and its release places
+        // nothing; our menu takes Accept, so it switches the stock mode itself. True when the stock handler gets the event.
+        std::optional<bool> Adjust(RE::BSInputEventUser* user, const RE::ButtonEvent& event) {
+            const std::string_view name(event.QRawUserEvent().c_str());
+            {
+                std::lock_guard lock(g_inputMutex);
+                if (!g_inputView.leased) return std::nullopt;
+            }
+            const bool adjusting = AdjustFlags(user)[0];
+            // The stock menu only turns the wheel into the held or new object's distance (its height while adjusting).
+            if (name == "ZoomIn" || name == "ZoomOut") {
+                static int logged{};
+                if (logged < 40 && event.QJustPressed()) {
+                    ++logged;
+                    static REL::Relocation<bool (*)()> holding{ids::Workshop::HasActiveEditItem};
+                    static REL::Relocation<bool (*)()> newItem{ids::Workshop::NewItemMode};
+                    static REL::Relocation<RE::NiPoint3*> held{ids::Workshop::PlacementItemTranslLS};
+                    spdlog::info("workshop wheel: {} to the stock menu (holding {}, new item {}, adjusting {}, distance {:.0f})", name, holding(),
+                                 newItem(), adjusting, held->y);
+                }
+                return true;
+            }
+            if (adjusting && name == "LShoulder") return true;
+            if (name != "Accept" && name != "Activate") return std::nullopt;
+            if (adjusting) {
+                if (event.QReleased()) SetAdjusting(user, false);
+                return false;
+            }
+            if (event.QReleased() || event.QHeldDownSecs() <= 0.25F) return std::nullopt;
+            {
+                std::lock_guard lock(g_inputMutex);
+                const auto& view = g_inputView;
+                if (!view.leased || view.hidden || view.blocked || view.covered || view.passInput) return std::nullopt;
+            }
+            static REL::Relocation<bool (*)()> holding{ids::Workshop::HasActiveEditItem};
+            static REL::Relocation<bool (*)()> newItem{ids::Workshop::NewItemMode};
+            if (!holding() && !newItem()) return std::nullopt;
+            SetAdjusting(user, true);
+            return false;
+        }
+
         struct Hooks {
             static inline REL::Relocation<void (*)(RE::WorkshopMenu*, float, std::uint64_t)> advance;
             static inline REL::Relocation<void (*)(RE::WorkshopMenu*)> removed;
@@ -1299,9 +1548,11 @@ namespace fusionhud::workshop {
             static inline REL::Relocation<void (*)(RE::BSInputEventUser*, const RE::ButtonEvent*)> button;
             static inline REL::Relocation<void (*)(RE::BSInputEventUser*, const RE::ThumbstickEvent*)> thumbstick;
             static inline REL::Relocation<void (*)(RE::BSInputEventUser*, const RE::MouseMoveEvent*)> mouseMove;
+            static inline REL::Relocation<bool (*)(RE::BSInputEventUser*, const RE::InputEvent*)> autoMove;
 
             static void Advance(RE::WorkshopMenu* menu, float delta, std::uint64_t time) {
                 advance(menu, delta, time);
+                placement::Tick();
                 Update(*menu);
                 modify::Tick(delta);
                 LogCosts(g_session.menu == menu && g_session.leased);
@@ -1320,18 +1571,29 @@ namespace fusionhud::workshop {
                     Release(menu);
                     ResetSession(nullptr);
                 }
+                {
+                    std::lock_guard lock(g_inputMutex);
+                    g_navigating = false;
+                }
                 removed(menu);
             }
             static void Button(RE::BSInputEventUser* user, const RE::ButtonEvent* event) {
-                if (event && !engine::SendingButton() && TakeButton(*event)) return;
+                if (event && !engine::SendingButton()) {
+                    if (const auto stock = Adjust(user, *event)) {
+                        if (*stock) button(user, event);
+                        return;
+                    }
+                    if (TakeButton(*event)) return;
+                }
                 button(user, event);
             }
-            // The right stick turns a held object; the left one walks, and must not move the hidden bar.
+            // The right stick turns a held object; the left one walks, and must not move the hidden bar unless it adjusts.
             static void Thumbstick(RE::BSInputEventUser* user, const RE::ThumbstickEvent* event) {
                 bool taken{};
                 {
                     std::lock_guard lock(g_inputMutex);
-                    taken = g_inputView.leased && (g_inputView.covered || (!g_inputView.passInput && event && event->idCode != RE::ThumbstickEvent::kRight));
+                    taken = g_inputView.leased && (g_inputView.covered || (!g_inputView.passInput && !AdjustFlags(user)[0] && event &&
+                                                                            event->idCode != RE::ThumbstickEvent::kRight));
                     if (g_inputView.leased && event) g_gamepad = true;
                 }
                 if (!taken) thumbstick(user, event);
@@ -1343,6 +1605,16 @@ namespace fusionhud::workshop {
                 }
                 mouseMove(user, event);
             }
+            // The player's handlers see a key before the menus do, and Auto-Move (X by default) marks its key handled: X
+            // walks the player and never reaches the menu's Options.
+            static bool AutoMove(RE::BSInputEventUser* user, const RE::InputEvent* event) {
+                const auto* press = event ? event->As<RE::ButtonEvent>() : nullptr;
+                if (press && press->device == RE::INPUT_DEVICE::kKeyboard && press->idCode == 'X') {
+                    std::lock_guard lock(g_inputMutex);
+                    if (g_inputView.leased && !g_inputView.hidden && !g_inputView.blocked) return false;
+                }
+                return autoMove(user, event);
+            }
             static void Install() {
                 REL::Relocation<std::uintptr_t> menu{RE::WorkshopMenu::VTABLE[0]};
                 ArmAndWrite(menu, 0x04, advance, Advance);
@@ -1352,6 +1624,7 @@ namespace fusionhud::workshop {
                 ArmAndWrite(input, 0x04, thumbstick, Thumbstick);
                 ArmAndWrite(input, 0x06, mouseMove, MouseMove);
                 ArmAndWrite(input, 0x08, button, Button);
+                ArmAndWrite(REL::Relocation<std::uintptr_t>{RE::VTABLE::AutoMoveHandler[0]}, 0x01, autoMove, AutoMove);
             }
         };
 
@@ -1372,12 +1645,15 @@ namespace fusionhud::workshop {
         public:
             RE::BSEventNotifyControl ProcessEvent(const RE::Workshop::WorkshopModeEvent& event, RE::BSTEventSource<RE::Workshop::WorkshopModeEvent>*) override {
                 g_workshop = event.start && event.workshop ? event.workshop->GetHandle() : RE::ObjectRefHandle{};
+                engine::WorkshopModeChanged();
                 return RE::BSEventNotifyControl::kContinue;
             }
         } g_modeWatch;
     }
 
     bool Active() { return g_active; }
+
+    bool MenuShown() { return fusionui::IsOpen(Window()); }
 
     bool Blocked() { return !BlockingMenu().empty(); }
 
@@ -1399,7 +1675,12 @@ namespace fusionhud::workshop {
         RE::Workshop::RegisterForWorkshopModeEvent(&g_modeWatch);
         RE::UI::GetSingleton()->RegisterSink<RE::MenuOpenCloseEvent>(&g_pauseWatch);
         Hooks::Install();
+        const std::array holdHooks{
+            fusionframework::hooks::Hook{ids::Workshop::UpdateItemHoldDistance, reinterpret_cast<void*>(&HoldDistance), reinterpret_cast<void**>(&g_holdDistance)},
+            fusionframework::hooks::Hook{ids::Workshop::CheckFreeMovePosition, reinterpret_cast<void*>(&FreeMove), reinterpret_cast<void**>(&g_freeMove)}};
+        fusionframework::hooks::Install(holdHooks, "workshop held object reach");
         modify::Install();
+        placement::Install();
         spdlog::info("workshop: hooked to WorkshopMenu ([Workshop] bEnabled)");
     }
 

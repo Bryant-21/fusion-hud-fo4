@@ -13,8 +13,8 @@ namespace fusionhud::style {
     bool Minimal();
     bool London();
     inline bool Fo4() { return Family() == fusionui::modern::theme::Family::Fallout4; }
-    // [General] sColorScheme hud|dark|fo76|starfield, as the Fallout 76 styles' scheme; anything else is hud. Starfield
-    // draws them as Dark: its white over the Fallout 76 styles' dark backers.
+    // [General] sColorScheme hud|dark|fo76|starfield; anything else is hud. Starfield draws them as Dark: its white over
+    // the fo76 styles' dark backers.
     using fusionui::gamestyle::ParseColorScheme;
     // sColorScheme starfield: Starfield's own white replaces the HUD colour in every style, and the Starfield style
     // draws its literal greys, yellow and backers (fusionui::styles::starfield::Ink) instead of shades of the HUD colour.

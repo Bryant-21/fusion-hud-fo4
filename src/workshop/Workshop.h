@@ -2,6 +2,8 @@
 namespace fusionhud::workshop {
     void Install();
     bool Active();
+    // Any thread.
+    bool MenuShown();
     bool Blocked();
     bool PanelOpen();
     void SwitchMode();

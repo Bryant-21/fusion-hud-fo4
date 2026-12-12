@@ -41,6 +41,7 @@ std::optional<std::pair<std::uint32_t, std::string>> unreadableHistory;
 
 bool open{};
 Catalog catalog;
+std::uint64_t catalogGeneration{};
 BlueprintLibrary blueprints;
 std::uint64_t blueprintChoice{};
 bool blueprintSaving{}, grouping{};
@@ -92,8 +93,9 @@ Thumb ThumbOf(const void* node, const RE::BGSConstructibleObject* recipe, const 
 }
 Thumb ThumbOf(const CatalogEntry& entry)
 {
-    const auto found = std::ranges::find_if(catalog.tree.recipes, [&](const engine::Entry& live) { return live.path == entry.path; });
-    if (found != catalog.tree.recipes.end()) return ThumbOf(found->node, found->recipe, found->object);
+    // Tree paths ascend (depth-first read).
+    const auto found = std::ranges::lower_bound(catalog.tree.recipes, entry.path, {}, &engine::Entry::path);
+    if (found != catalog.tree.recipes.end() && found->path == entry.path) return ThumbOf(found->node, found->recipe, found->object);
     return ThumbOf(nullptr, FormOf<RE::BGSConstructibleObject>(entry.recipe), FormOf(entry.object));
 }
 
@@ -129,7 +131,10 @@ std::array<std::string, 2> CameraHelp(bool gamepad)
 // Reads the workshop and moves the per-category state; the first callback of each refresh.
 void Refresh(const FUSIONHUD_WorkshopState& state)
 {
-    catalog = ReadCatalog();
+    if (catalog.entries.empty() || catalogGeneration != engine::TreeGeneration()) {
+        catalogGeneration = engine::TreeGeneration();
+        catalog = ReadCatalog();
+    }
     if (auto saved = blueprint::Library(); saved != blueprints) blueprints = std::move(saved);
     const auto category = state.modify ? Open(state) : std::string_view{};
     if (const auto placed = replace::TakeReplaced()) replaceTarget = placed;
@@ -237,7 +242,7 @@ bool Act(std::string_view category, std::int32_t action, const char* id)
     if (category == "blueprints") {
         if (!number || !FindBlueprint(blueprints, *number)) return false;
         if (action == FUSIONHUD_WORKSHOP_SELECT) blueprintChoice = *number;
-        else if (*number == blueprintChoice && !blueprint::Place(catalog.entries, failure)) {
+        else if (*number == blueprintChoice && !blueprint::Place(catalog, failure)) {
             RE::UIUtils::PlayMenuSound("UIWorkshopModeItemPutDownFail");
             Notify(fusionhud::i18n::Text("$FusionHUD_BlueprintCantPlaceHere", "You can't place that blueprint at this location."));
         }
@@ -265,10 +270,10 @@ bool Hint(std::string_view hint)
         return true;
     }
     if (hint == "clear") return blueprint::ClearSelection(), true;
-    const bool done = hint == "grow" ? blueprint::Grow(catalog.entries, failure) :
+    const bool done = hint == "grow" ? blueprint::Grow(catalog, failure) :
         !groupCursor ? (failure = "nothing in view", false) :
-        hint == "toggle" ? blueprint::Toggle(groupCursor, catalog.entries, failure) :
-        hint == "structure" ? blueprint::SelectStructure(groupCursor, catalog.entries, failure) : (failure = "unknown hint", false);
+        hint == "toggle" ? blueprint::Toggle(groupCursor, catalog, failure) :
+        hint == "structure" ? blueprint::SelectStructure(groupCursor, catalog, failure) : (failure = "unknown hint", false);
     if (!done) Refused(failure);
     return true;
 }
@@ -282,7 +287,7 @@ void SaveBlueprint(std::uint32_t row)
         return;
     }
     overwriteArmed = 0;
-    if (std::string failure; !blueprint::Save(row, catalog.entries, failure)) return Refused(failure);
+    if (std::string failure; !blueprint::Save(row, catalog, failure)) return Refused(failure);
     RE::UIUtils::PlayMenuSound("UIMenuOK");
     blueprintSaving = false;
     blueprint::ClearSelection();
@@ -313,7 +318,7 @@ void Tiles(void*, const FUSIONHUD_WorkshopState*, const char* category, FUSIONHU
         std::vector<CatalogEntry> recent;
         {
             const std::lock_guard lock(historyMutex);
-            recent = history.recent.Resolve(catalog.entries);
+            recent = history.recent.Resolve(catalog.entries, catalog.byObject);
         }
         for (std::size_t i = 0; i < recent.size(); ++i) {
             const auto& entry = recent[i];
@@ -321,7 +326,7 @@ void Tiles(void*, const FUSIONHUD_WorkshopState*, const char* category, FUSIONHU
                 FormOf<RE::BGSConstructibleObject>(entry.recipe));
         }
     } else if (id == "blueprints") {
-        const auto blocked = !blueprint::Blocker(catalog.entries).empty();
+        const auto blocked = !blueprint::Blocker(catalog).empty();
         for (const auto& saved : blueprints.blueprints)
             AddTile(*sink, {std::to_string(saved.id), saved.name, Text("$BUILD", "Build"), {}},
                 saved.id == blueprintChoice && blocked ? FUSIONHUD_WORKSHOP_TILE_MISSING_MATERIALS : FUSIONHUD_WORKSHOP_TILE_BUILDABLE,
@@ -364,7 +369,7 @@ void Card(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopCard* o
         const auto* saved = FindBlueprint(blueprints, blueprintChoice);
         if (!saved) return;
         std::vector<std::vector<std::pair<std::string, std::uint32_t>>> costs;
-        const auto pieces = blueprint::Resolve(*saved, catalog.entries);
+        const auto pieces = blueprint::Resolve(*saved, catalog);
         for (const auto* piece : pieces)
             if (piece) costs.push_back(RecipeCosts(*piece));
         setName(saved->name);
@@ -380,7 +385,7 @@ void Card(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopCard* o
             setName(std::string(RE::TESFullName::GetFullName(*ref->GetObjectReference())));
         else if (count) setName(fusionhud::i18n::Text("$FusionHUD_CreateBlueprint", "Create Blueprint"));
         if (count) setDescription(std::vformat(fusionhud::i18n::Text("$FusionHUD_BlueprintSelected", "{} selected"), std::make_format_args(count)));
-        AddCosts(out, *rows, blueprint::SelectionCosts(catalog.entries));
+        AddCosts(out, *rows, blueprint::SelectionCosts(catalog));
     } else if (category == "lock" && lockTarget && lockChoice < kLockLevels.size()) {
         setName(lock::Label(lockChoice));
         if (auto* ref = RefByID(lockTarget)) setDescription(lock::Describe(*ref));
@@ -401,7 +406,7 @@ void Card(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopCard* o
 
 void Frame(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopFrame* out, FUSIONHUD_WorkshopHintSink* hints)
 {
-    blueprint::Preview(!state->modify && Open(*state) == "blueprints" ? blueprintChoice : 0, catalog.entries);
+    blueprint::Preview(!state->modify && Open(*state) == "blueprints" ? blueprintChoice : 0, catalog);
 
     static std::string text, title;
     static std::array<std::string, 2> help;
@@ -444,7 +449,7 @@ void Frame(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopFrame*
         const auto count = blueprint::SelectionSize();
         auto* ref = RefByID(groupCursor);
         const bool looking = ref && !replace::Active(), selected = groupCursor && blueprint::Selected(groupCursor);
-        const bool joins = looking && blueprint::Refusal(*ref, catalog.entries).empty();
+        const bool joins = looking && blueprint::Refusal(*ref, catalog).empty();
         hint("toggle", "Accept", 0, nullptr, selected ? fusionhud::i18n::Text("$FusionHUD_Deselect", "Deselect") : Text("$SELECT", "Select"), looking && (selected || joins));
         hint("structure", "XButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_SelectStructure", "Select Structure"), joins);
         hint("grow", nullptr, 'T', "RB", fusionhud::i18n::Text("$FusionHUD_GrowSelection", "Grow Selection"), count > 0);
@@ -478,10 +483,11 @@ int32_t Action(void*, const FUSIONHUD_WorkshopState* state, int32_t action, cons
     case FUSIONHUD_WORKSHOP_PLACED: {
         const auto recipe = Identity(static_cast<const RE::TESForm*>(state->recipe));
         const auto object = Identity(static_cast<const RE::TESForm*>(state->object));
-        const auto built = std::ranges::find_if(catalog.entries, [&](const CatalogEntry& entry) { return entry.recipe == recipe && entry.object == object; });
-        if (state->modify || built == catalog.entries.end()) return 0;
+        const auto positions = Positions(catalog.byObject, object);
+        const auto built = std::ranges::find_if(positions, [&](auto at) { return catalog.entries[at].recipe == recipe; });
+        if (state->modify || built == positions.end()) return 0;
         const std::lock_guard lock(historyMutex);
-        history.recent.Record(*built);
+        history.recent.Record(catalog.entries[*built]);
         return 1;
     }
     default: return 0;
@@ -544,8 +550,13 @@ bool LoadRecord(const F4SE::SerializationInterface* serial, std::uint32_t type, 
 {
     if (blueprint::LoadRecord(serial, type, version, length)) return true;
     if (type != kHistoryRecord) return false;
+    // Twenty recent builds stay far under this: a longer record is damaged, too long to allocate or keep.
+    if (length > 65536) {
+        spdlog::error("workshop: recent builds record ({} bytes) damaged; dropped", length);
+        return true;
+    }
     std::string bytes(length, '\0');
-    const auto read = length <= 65536 ? serial->ReadRecordData(bytes.data(), length) : 0;
+    const auto read = serial->ReadRecordData(bytes.data(), length);
     const auto decoded = version == kHistoryVersion && read == length ? DecodeHistory(nlohmann::json::parse(bytes, nullptr, false)) : std::nullopt;
     const std::lock_guard lock(historyMutex);
     if (decoded) history = *decoded;

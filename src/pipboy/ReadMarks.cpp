@@ -207,8 +207,10 @@ void Save(const F4SE::SerializationInterface* serial)
 
 void Load(const F4SE::SerializationInterface* serial, std::uint32_t version, std::uint32_t length)
 {
-    std::vector<std::uint8_t> bytes(length);
-    if (version != kVersion || (length && serial->ReadRecordData(bytes.data(), length) != length)) {
+    // Far past any real record: a damaged length is refused before it allocates.
+    const bool fits = version == kVersion && length <= 64u << 20;
+    std::vector<std::uint8_t> bytes(fits ? length : 0);
+    if (!fits || (length && serial->ReadRecordData(bytes.data(), length) != length)) {
         spdlog::error("read tracking: invalid co-save record; read items start empty");
         return;
     }

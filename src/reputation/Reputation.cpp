@@ -29,6 +29,9 @@ float Fraction(float value, float minimum, float maximum)
 
 bool Karma(float& value) { return g_api->karma(&value) != 0; }
 
+// The Karma API's strings can be null (a faction without a title); std::format and std::string read them as text.
+const char* Str(const char* text) { return text ? text : ""; }
+
 const char* KarmaLabel(float karma)
 {
     const char* title = B21KR_HAS(g_api, karmaTitle) ? g_api->karmaTitle() : nullptr;
@@ -63,7 +66,7 @@ void Tab(void*, const char* tab, std::uint32_t selected, FUSIONHUD_PipboyTabSink
     float karma{};
     const bool hasKarma = Karma(karma);
     if (hasKarma) {
-        const char* title = KarmaLabel(karma);
+        const char* title = Str(KarmaLabel(karma));
         g_text[0] = std::vformat(fusionhud::i18n::Text("$FusionHUD_KarmaTitle", "Karma: {}"), std::make_format_args(title));
         const FUSIONHUD_PipboyTabRow row{sizeof(FUSIONHUD_PipboyTabRow), kKarmaRow, g_text[0].c_str(), 0, 0};
         sink->row(sink->host, &row);
@@ -84,17 +87,17 @@ void Tab(void*, const char* tab, std::uint32_t selected, FUSIONHUD_PipboyTabSink
         sink->row(sink->host, &header);
         for (const auto index : groups[g].second) {
             if (!Faction(index, faction)) continue;
-            const auto text = std::format("{}: {}", faction.name, faction.title);
+            const auto text = std::format("{}: {}", Str(faction.name), Str(faction.title));
             const FUSIONHUD_PipboyTabRow row{sizeof(FUSIONHUD_PipboyTabRow), index + 1, text.c_str(), 1, 0};
             sink->row(sink->host, &row);
         }
     }
     if (selected == kKarmaRow && hasKarma) {
-        const char* alignment = g_api->alignment(karma);
+        const char* alignment = Str(g_api->alignment(karma));
         g_text[1] = std::vformat(fusionhud::i18n::Text("$FusionHUD_KarmaValue", "{} karma {:.0f} (-1000 to 1000)"), std::make_format_args(alignment, karma));
         Line(sink, g_text[1], (karma + 1000.0F) / 2000.0F, 0.5F);
     } else if (selected > 0 && selected < kGroupRow && Faction(selected - 1, faction)) {
-        g_text[1] = faction.title;
+        g_text[1] = Str(faction.title);
         Line(sink, g_text[1]);
         if (faction.model == B21KR_MODEL_TIERS) {
             g_text[2] = std::vformat(fusionhud::i18n::Text("$FusionHUD_FactionStanding", "Standing {:.0f} ({:.0f} to {:.0f})"),
@@ -145,7 +148,8 @@ std::string ChangeText(const B21KR_Change& change)
     else
         text = delta > 0 ? fusionhud::i18n::Text("$FusionHUD_GainedReputationWith", "Gained reputation with {}")
                          : fusionhud::i18n::Text("$FusionHUD_LostReputationWith", "Lost reputation with {}");
-    text = std::vformat(text, std::make_format_args(faction.name));
+    const char* name = Str(faction.name);
+    text = std::vformat(text, std::make_format_args(name));
     if (change.rankChanged && change.title) text += std::format(": {}", change.title);
     return text;
 }

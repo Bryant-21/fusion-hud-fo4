@@ -35,6 +35,8 @@ namespace fusionhud::special {
         std::uint64_t g_revision{};
         std::atomic<ImU32> g_ink{};  // the ink the screen last drew with (render thread); the movie takes it on its advance
 
+        std::atomic_int g_press{-1};  // PressOffName's row, until the menu's next advance
+
         // Main thread only.
         RE::IMenu* g_menu{};
         bool g_skip{};
@@ -63,6 +65,7 @@ namespace fusionhud::special {
                 fusionui::fo4::BeginMenu("##fusionhud-special", 0.0F, fusionui::fo4::kFo76Stage);
                 g_ink = fusionui::fo76::theme::MenuInk() | IM_COL32_A_MASK;
                 special::Draw(local_);
+                if (const auto row = PressOffName(local_)) g_press = *row;
                 fusionui::fo4::EndMenu();
                 cursor::Draw(frame);
             }
@@ -158,7 +161,15 @@ namespace fusionhud::special {
             }
             if (g_skip || !menu.menuObj.IsObject()) return;
             auto view = Blocked() ? std::nullopt : Read(menu);
+            const int press = g_press.exchange(-1);
             if (!view) return Restore(&menu);
+            if (press >= 0 && view->editing) {
+                // A virtual keyboard result that changes nothing ends the edit as Enter does, keeping the typed name; unlike
+                // Enter it works after the field has lost the focus.
+                const std::array args{Value{""}, Value{false}};
+                menu.menuObj.Invoke("onVirtualKeyboardResult", nullptr, args.data(), args.size());
+                if (press > 0) stock::Member(menu.menuObj, "List_mc").SetMember("selectedIndex", Value{press});
+            }
             {
                 std::lock_guard lock(g_mutex);
                 g_view = std::move(*view);

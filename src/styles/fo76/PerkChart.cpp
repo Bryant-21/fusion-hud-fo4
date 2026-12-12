@@ -1,7 +1,7 @@
-// perkslibrary_small.swf (PerkClipCard over the <S..L>Static and <S..L>DescriptionBG backgrounds). FO4's stat row is
-// the first card of each tab: spending a point on it raises the SPECIAL.
+// FO4's stat row is the first card of each tab: spending a point on it raises the SPECIAL.
 #include "styles/common/PerkParts.h"
 #include "hud/UiText.h"
+#include "core/LineBreak.h"
 
 namespace fusionhud::perks::parts {
     namespace {
@@ -11,7 +11,6 @@ namespace fusionhud::perks::parts {
         constexpr ImU32 Rgb(std::uint32_t rgb, int alpha = 255) {
             return IM_COL32(rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF, alpha);
         }
-        // Measured from the <S..L>Static band and box rim and the <S..L>DescriptionBG gradient (top, middle, bottom).
         struct Look {
             ImU32 base, band, rim, descTop, descMid, descBottom;
         };
@@ -115,18 +114,7 @@ namespace fusionhud::perks::parts {
             constexpr float kLeading = 1.12F;
             auto* font = CardFont();
             const auto lines = [&](float at) {
-                std::vector<std::string_view> out;
-                const char *begin = text.data(), *end = begin + text.size();
-                while (begin < end) {
-                    const char* newline = std::find(begin, end, '\n');
-                    const char* next = font->CalcWordWrapPosition(Px(at), begin, newline, Px(box.width));
-                    if (next == begin && next != newline) ++next;
-                    out.emplace_back(begin, static_cast<std::size_t>(next - begin));
-                    begin = next;
-                    while (begin < end && (*begin == ' ' || *begin == '\r')) ++begin;
-                    if (begin == newline && begin < end) ++begin;
-                }
-                return out;
+                return fusionui::core::linebreak::Lines(text, box.width, [&](const char* a, const char* b) { return font->CalcTextSizeA(Px(at), FLT_MAX, 0, a, b).x / Px(1); });
             };
             const float fitted = card::ShrinkToFit(size, size * 0.55F, box.height,
                                                    [&](float at) { return static_cast<float>(lines(at).size()) * at * kLeading; });
@@ -208,7 +196,7 @@ namespace fusionhud::perks::parts {
             }
             canvas->AddConvexPolyFilled(tile.data(), 4, c(look.rim));
             canvas->AddPolyline(tile.data(), 4, c(kOutline), ImDrawFlags_Closed, Px(1.2F * k));
-            const auto special = Caption(std::string{view.chart.Special(cell.col).substr(0, 1)});
+            const auto special = Caption(std::string{Initial(view.chart.Special(cell.col))});
             const auto [letterX, letterY] = s(19.4F, 276);
             CardText(letterX + 1.2F * k, letterY + 0.8F * k, 26 * k, special, c(kFaceRim), Align::Center);
             CardText(letterX, letterY, 26 * k, special, c(kOutline), Align::Center);
@@ -247,7 +235,7 @@ namespace fusionhud::perks::parts {
         const auto& view = f.view;
         const auto& chart = view.chart;
         const int tab = f.state.cursor.col;
-        f.Backdrop(IM_COL32(0, 0, 0, 215));
+        f.Backdrop(fusionui::modern::theme::SchemeFill(IM_COL32(0, 0, 0, 215)));
 
         const auto name = fusionhud::i18n::Text("$FusionHUD_PerkCards", "Perk Cards");
         ScreenTitle(40, 20, 40, name, ink);
@@ -266,7 +254,7 @@ namespace fusionhud::perks::parts {
             else if (Hover(box)) Highlight(box, Fade(ink, 0.3F));
             const auto color = on ? OnHighlight(ink) : Fade(ink, 0.6F);
             const auto letter = Caption(stat->name);
-            Text(box.x + box.width / 2, TextTop(box.y + 2, 38, 30), 30, letter.substr(0, 1), color, Align::Center, true);
+            Text(box.x + box.width / 2, TextTop(box.y + 2, 38, 30), 30, Initial(letter), color, Align::Center, true);
             Text(box.x + box.width / 2, TextTop(box.y + 40, 18, 14, false), 14, std::to_string(stat->displayRank), color, Align::Center, false);
         }
 

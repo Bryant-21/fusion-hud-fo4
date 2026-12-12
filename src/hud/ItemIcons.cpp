@@ -3,11 +3,15 @@
 #include "core/ItemGlyphs.h"
 #include "core/ItemIconCatalogs.h"
 #include "core/ItemIconRules.h"
+#include "core/PathText.h"
 #include "fusionframework/FormLookup.h"
+#include "fusionframework/Paths.h"
 #include "fusionframework/icons/Cache.h"
 #include "fusionframework/icons/Catalog.h"
 #include "fusionframework/icons/Collect.h"
 #include "hud/Pull.h"
+#include "lists/FusionIcons.h"
+#include "lists/IconLibraries.h"
 #include "transfer/Preview.h"
 
 #include <RE/B/BSResourceNiBinaryStream.h>
@@ -30,8 +34,11 @@ namespace fusionhud::itemicons {
         constexpr std::string_view kFolder = "F4SE/Plugins/FusionHUD/icons";
         constexpr std::string_view kCatalogKey = "fhc:", kRenderKey = "fhr:", kGlyphKey = "fhg:";
 
-        // Guards everything below: providers ask for icons from any thread.
+        // Guards the caches and the queue below: providers ask for icons from any thread.
         std::mutex mutex;
+        // Held by Tick and BeforeLoad, which alone use `models` and `rasterJob` and remove from the queue; taken before
+        // `mutex`, so a render's engine work never keeps a list row waiting.
+        std::mutex tickMutex;
         std::vector<std::vector<std::string>> encoded;
         std::unordered_map<std::uint32_t, Hit> byForm;
         std::unordered_map<std::uint32_t, icons::Icon> decoded;
@@ -134,15 +141,20 @@ namespace fusionhud::itemicons {
             pending.push_back({&item, RE::BSTSmartPointer<RE::ExtraDataList>{const_cast<RE::ExtraDataList*>(extra)}, key, item.formID, side});
         }
 
-        // Locked.
+        // Under `tickMutex` only. `started` is steady meanwhile: it moves only on a push to an empty queue or a pop.
         bool Generate(const Request& request) {
             if (RE::TESForm::GetFormByID<RE::TESBoundObject>(request.formID) != request.item ||
                 RenderKey(*request.item, request.extra.get()) != request.key) { models.Unload(); return true; }
             const auto keep = [](bool side, const std::string& key, icons::Icon icon) {
+                const std::lock_guard lock(mutex);
                 if (side) sideRendered.Insert(key, std::move(icon));
                 else rendered.Done(key, std::move(icon));
+                ++revision;
             };
-            if (request.side ? sideRendered.Find(request.key) != nullptr : !rendered.Wanted(request.key)) return true;
+            {
+                const std::lock_guard lock(mutex);
+                if (request.side ? sideRendered.Find(request.key) != nullptr : !rendered.Wanted(request.key)) return true;
+            }
             if (rasterJob) {
                 if (rasterJob->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
                 auto job = std::move(*rasterJob);
@@ -152,15 +164,15 @@ namespace fusionhud::itemicons {
                     std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - job.started).count(),
                     icon.empty() ? " (glyph)" : "");
                 keep(job.side, job.key, std::move(icon));
-                ++revision;
                 return job.key == request.key && job.side == request.side;
             }
             auto* model = models.PollModel(request.item, request.extra.get(), kRenderer);
             const bool waiting = std::chrono::steady_clock::now() - started < std::chrono::seconds(3);
             if (!model && waiting) return false;
-            std::vector<icons::Triangle> triangles;
+            std::vector<icons::Triangle> triangles, effects;
             bool loading{};
-            const bool readable = model && icons::Collect(*model, icons::ModelSpace(), triangles, loading);
+            const bool readable = model && icons::Collect(*model, icons::ModelSpace(), triangles, loading, &effects);
+            if (triangles.empty()) triangles = std::move(effects);
             // Caching that first poll as unreadable left the Pipe Pistol and baton on their glyphs for the session.
             if (!readable && loading && waiting) return false;
             models.Unload();
@@ -174,7 +186,6 @@ namespace fusionhud::itemicons {
             }
             spdlog::info("item icons: {:08X} has no readable static model ({})", request.formID, model ? "no shapes" : "model did not load");
             keep(request.side, request.key, {});
-            ++revision;
             return true;
         }
 
@@ -189,8 +200,11 @@ namespace fusionhud::itemicons {
         std::map<std::string, std::string> names;
         const auto add = [&](std::string name) { names.emplace(Lower(name), std::move(name)); };
         std::error_code error;
-        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path("Data") / kFolder, error))
-            if (entry.is_regular_file(error) && Lower(entry.path().extension().string()) == ".json") add(entry.path().filename().string());
+        // The engine opens a catalog by its ANSI name: one the code page cannot hold is skipped.
+        for (const auto& entry : pathtext::Entries(std::filesystem::path("Data") / kFolder))
+            if (auto name = fusionframework::paths::AnsiName(entry.path().filename());
+                !name.empty() && entry.is_regular_file(error) && Lower(name).ends_with(".json"))
+                add(std::move(name));
         add("fo4.json");
         add("fo76.json");
         add("fo76_power_armor.json");
@@ -286,6 +300,8 @@ namespace fusionhud::itemicons {
             const auto glyph = glyphs::Find(key.substr(kGlyphKey.size()), grid);
             return glyph.empty() ? Lookup{} : Lookup{true, false, Copy(glyph)};
         }
+        if (key.starts_with("fhl:")) return iconlibraries::Find(key, grid);
+        if (key.starts_with("fil:")) return fusionicons::Find(key, grid);
         const std::string full(key);
         if (key.starts_with(kCatalogKey)) {
             std::uint32_t formID{};
@@ -336,15 +352,21 @@ namespace fusionhud::itemicons {
 
     std::uint64_t Revision() {
         const std::lock_guard lock(mutex);
-        return revision;
+        return revision + iconlibraries::Revision() + fusionicons::Revision();
     }
 
     void Tick() {
+        const std::lock_guard working(tickMutex);
+        if (StepFront(mutex, pending, Generate, [] { started = std::chrono::steady_clock::now(); })) models.Close();
+    }
+
+    void Rebuild() {
         const std::lock_guard lock(mutex);
-        if (pending.empty() || !Generate(pending.front())) return;
-        pending.pop_front();
-        started = std::chrono::steady_clock::now();
-        if (pending.empty()) models.Close();
+        rendered = {};
+        sideRendered = icons::IconCache{8};
+        listScaled = icons::IconCache{1024};
+        largeScaled = icons::IconCache{64};
+        ++revision;
     }
 
     bool Rendering() {
@@ -353,8 +375,9 @@ namespace fusionhud::itemicons {
     }
 
     void BeforeLoad() {
-        const std::lock_guard lock(mutex);
+        const std::lock_guard working(tickMutex);
         models.Close();
+        const std::lock_guard lock(mutex);
         pending.clear();
         ++loadEpoch;
     }

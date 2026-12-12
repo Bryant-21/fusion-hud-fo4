@@ -33,17 +33,18 @@ namespace fusionhud::buttonbar {
         std::mutex g_mutex;
         std::set<std::string, std::less<>> g_own;
         std::vector<hintbar::Hint> g_hints;
-        std::optional<int> g_press;
+        std::optional<hintbar::StockPress> g_press;
         std::optional<int> g_pressExtra;
-        std::vector<hintbar::ExtraHint> g_extra;
-        void (*g_extraPress)(int){};
+        constexpr int kSlotStride = 1000;
+        std::array<std::vector<hintbar::ExtraHint>, buttonbar::kExtraSlots> g_extra;
+        std::array<void (*)(int), buttonbar::kExtraSlots> g_extraPress{};
         std::atomic_bool g_mirroring{};
         std::atomic_bool g_workbenchPlace{};
         std::vector<std::uint32_t> g_stockPads;  // under g_mutex
         std::string g_savePrompt;  // under g_mutex
 
         // AdvanceMovie's thread only.
-        bool g_hidden{}, g_mouseOff{};
+        bool g_hidden{};
         Opener g_opener;
 
         class Overlay final : public Client {
@@ -54,6 +55,7 @@ namespace fusionhud::buttonbar {
             }
 
             void Draw(const fusionui::FrameContext& frame) override {
+                fusionui::DrawsHud();
                 fusionui::icons::Load(frame.d3d);
                 std::vector<hintbar::Hint> hints;
                 {
@@ -85,7 +87,7 @@ namespace fusionhud::buttonbar {
                 fusionui::fo4::hud::End();
                 if (clicked < 0 || static_cast<std::size_t>(clicked) >= hints.size()) return;
                 std::lock_guard lock(g_mutex);
-                if (hints[clicked].stock >= 0) g_press = hints[clicked].stock;
+                if (hints[clicked].stock >= 0) g_press = hints[clicked].Press();
                 else if (hints[clicked].extra >= 0) g_pressExtra = hints[clicked].extra;
             }
         };
@@ -144,8 +146,9 @@ namespace fusionhud::buttonbar {
             g_hints = std::move(hints);
         }
 
+        // The holder's own flag, not a cached one: a reopened ButtonBarMenu starts with its hints taking clicks again.
         void SetMouse(Value& holder, bool off) {
-            if (std::exchange(g_mouseOff, off) != off) holder.SetMember("mouseChildren", Value(!off));
+            if (stock::Flag(holder, "mouseChildren", true) == off) holder.SetMember("mouseChildren", Value(!off));
         }
 
         void SyncSavePrompt(const Value& root) {
@@ -166,7 +169,8 @@ namespace fusionhud::buttonbar {
             SyncSavePrompt(menu.menuObj);
             auto holder = stock::Member(menu.menuObj, "ButtonBarHolder_mc");
             std::vector<std::uint32_t> pads;
-            for (const auto& hint : ReadStock(holder))
+            auto stockHints = ReadStock(holder);
+            for (const auto& hint : stockHints)
                 if (hint.visible)
                     for (const auto& glyph : {hint.controller, hint.secondaryController})
                         if (const auto pad = hintbar::GlyphPad(glyph); pad != hintbar::kNoPad) pads.push_back(pad);
@@ -177,7 +181,8 @@ namespace fusionhud::buttonbar {
             // PlayBinkMenu (Game.PlayBink, the new-game intro) hands its skip hint to this bar and can play under a fade or
             // load, when FusionUI draws no overlay (OverlayDraws): the mirror may never show it, so the stock bar does.
             const bool movie = menurefs::IsOpen(RE::BSFixedString("PlayBinkMenu"));
-            const auto rule = movie ? hintbar::Rule{} : hintbar::Decide(settings::Elements(), OwnHintsOpen());
+            const bool messageBox = menurefs::IsOpen<RE::MessageBoxMenu>();
+            const auto rule = movie ? hintbar::Rule{} : hintbar::Decide(settings::Elements(), OwnHintsOpen(), messageBox);
             if (!rule.hideStock) {
                 g_mirroring = false;
                 if (std::exchange(g_hidden, false)) {
@@ -193,31 +198,41 @@ namespace fusionhud::buttonbar {
             if (!std::exchange(g_hidden, true)) spdlog::info("hint bar: FusionHUD draws the stock hints ([General] sElements = \"on\")");
             // Only the bar, so the save prompt's panel can still show. The title menu and terminals zero the whole movie
             // and leave it that way. A reopened ButtonBarMenu starts with its bar at alpha 1.
-            if (stock::Number(menu.menuObj, "alpha", 1.0) != 1.0) menu.menuObj.SetMember("alpha", Value(1.0));
+            if (settings::Elements() == config::Elements::On && stock::Number(menu.menuObj, "alpha", 1.0) != 1.0) menu.menuObj.SetMember("alpha", Value(1.0));
             if (stock::Number(holder, "alpha", 1.0) != 0.0) holder.SetMember("alpha", Value(0.0));
             // At alpha 0 Flash still hit-tests the stock hints; while the mirror draws, its clicks are the only ones.
-            SetMouse(holder, rule.mirror);
-            std::optional<int> press, pressExtra;
+            SetMouse(holder, rule.mirror || messageBox);
+            std::optional<hintbar::StockPress> press;
+            std::optional<int> pressExtra;
             std::vector<hintbar::ExtraHint> extra;
-            void (*extraPress)(int){};
+            std::array<void (*)(int), buttonbar::kExtraSlots> extraPress{};
             {
                 std::lock_guard lock(g_mutex);
                 press = std::exchange(g_press, std::nullopt);
                 pressExtra = std::exchange(g_pressExtra, std::nullopt);
-                extra = g_extra;
+                for (int slot = 0; slot < buttonbar::kExtraSlots; ++slot)
+                    for (auto hint : g_extra[slot]) {
+                        hint.index += slot * kSlotStride;
+                        extra.push_back(std::move(hint));
+                    }
                 extraPress = g_extraPress;
             }
-            if (pressExtra && rule.mirror && extraPress) extraPress(*pressExtra);
+            const int slot = pressExtra ? *pressExtra / kSlotStride : -1;
+            const bool extraPressed = slot >= 0 && slot < buttonbar::kExtraSlots && rule.mirror && extraPress[slot];
+            if (extraPressed) extraPress[slot](*pressExtra % kSlotStride);
             if (press && rule.mirror)
                 ForEachStockHint(holder, [&](int index, Value& hint) {
-                    if (index != *press) return;
+                    if (index != press->stock) return;
                     const Value none;
-                    hint.Invoke("onTextClick", nullptr, &none, 1);
+                    hint.Invoke(press->Method(), nullptr, &none, 1);
                 });
+            // A press can change the bar; otherwise the read above is this advance's.
+            if (rule.mirror && (extraPressed || press)) stockHints = ReadStock(holder);
             const bool shown = rule.mirror && stock::Flag(menu.menuObj, "visible", true) && stock::Flag(holder, "visible", true);
-            g_mirroring = shown;
+            // Under a message box the Pip-Boy's own hint row stays empty too.
+            g_mirroring = shown || messageBox;
             const auto translate = [](std::string_view key) { return fusionframework::translations::Translate(key); };
-            Publish(shown ? hintbar::Merge(hintbar::Mirror(ReadStock(holder), translate), extra) : std::vector<hintbar::Hint>{});
+            Publish(shown ? hintbar::Merge(hintbar::Mirror(stockHints, translate), extra) : std::vector<hintbar::Hint>{});
             g_opener.Step(g_overlay);
         }
 
@@ -262,10 +277,10 @@ namespace fusionhud::buttonbar {
         return g_stockPads;
     }
 
-    bool SetExtraHints(std::vector<hintbar::ExtraHint> hints, void (*press)(int index)) {
+    bool SetExtraHints(std::vector<hintbar::ExtraHint> hints, void (*press)(int index), int slot) {
         std::lock_guard lock(g_mutex);
-        g_extra = std::move(hints);
-        g_extraPress = press;
+        g_extra[slot] = std::move(hints);
+        g_extraPress[slot] = press;
         return g_mirroring;
     }
 

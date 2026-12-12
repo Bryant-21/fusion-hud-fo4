@@ -2,6 +2,7 @@
 #include "styles/common/MenuParts.h"
 #include "styles/starfield/Palette.h"
 #include "hud/UiText.h"
+#include "lockterm/core/LockTerm.h"
 
 #include <array>
 #include <atomic>
@@ -13,6 +14,7 @@ namespace fusionhud::messagebox {
     namespace {
         std::atomic_bool g_scrollBody{true};
         BodyScroll g_scroll;  // render thread
+        int g_first{};        // render thread
 
         // A right-stick push moves a line, Page Up / Down a view less a line, the wheel (over the box) three lines.
         float BodyOffset(const std::string& body, float content, float view, float line, Rect box) {
@@ -25,6 +27,13 @@ namespace fusionhud::messagebox {
             if (ImGui::IsKeyPressed(ImGuiKey_GamepadRStickUp)) delta -= line;
             if (Hover(box)) delta -= ImGui::GetIO().MouseWheel * line * 3;
             return g_scroll.Step(delta, content, view);
+        }
+
+        // The button list scrolls only when the selection leaves it (keys, pad, or the wheel over the list), so the row
+        // under the mouse stays the row a click picks.
+        int FirstRow(Rect list, int& selected, int count, int rows) {
+            if (const float wheel = ImGui::GetIO().MouseWheel; wheel != 0 && count > rows && Hover(list)) selected = Move(selected, wheel > 0 ? -1 : 1, count);
+            return g_first = lockterm::ListFirst(g_first, selected, count, rows);
         }
 
         void ScrollBar(float x, float y, float view, float content, float offset, ImU32 ink) {
@@ -55,7 +64,8 @@ namespace fusionhud::messagebox {
             float y = top + 16;
             if (text > 0) {
                 const bool scroll = g_scrollBody && full > text;
-                const float offset = scroll ? BodyOffset(view.body, full, text, kSize + 5, {x, top, kWidth, height}) : 0.0F;
+                const float box = rows > 0 && count > rows ? 16 + text + 14 : height;  // the wheel over a long list moves the list
+                const float offset = scroll ? BodyOffset(view.body, full, text, kSize + 5, {x, top, kWidth, box}) : 0.0F;
                 kit::Canvas()->PushClipRect(At(x, y - 4), At(x + kWidth, y + text + 2), true);
                 PadWrapped(x + 22 / 1.5F, y - offset, kSize, kWidth - 44 / 1.5F, view.body, ink, false, Align::Left);
                 kit::Canvas()->PopClipRect();
@@ -68,7 +78,7 @@ namespace fusionhud::messagebox {
             int chosen = -1;
             if (hovered) *hovered = -1;
             if (listed) {
-                const int first = FirstVisible(selected, count);
+                const int first = FirstRow({x + 20 / 1.5F, y, kWidth - 40 / 1.5F, rows * kPitch}, selected, count, rows);
                 for (int i = first; i < count && i < first + rows; ++i) {
                     const Rect row{x + 20 / 1.5F, y, kWidth - 40 / 1.5F, kRow};
                     if (Hover(row)) {
@@ -78,7 +88,7 @@ namespace fusionhud::messagebox {
                     }
                     const bool lit = i == selected;
                     if (lit) Highlight(row, ink);
-                    else Fill(row.x, row.y, row.width, row.height, sf::kGlassRow);
+                    else Fill(row.x, row.y, row.width, row.height, fusionui::modern::theme::SchemeFill(sf::kGlassRow));
                     Text(row.x + 27 / 1.5F, TextTop(row.y, row.height, 12, false), 12, view.buttons[static_cast<std::size_t>(i)], lit ? OnHighlight(ink) : ink,
                          Align::Left, false, row.width - 30);
                     y += kPitch;
@@ -111,7 +121,8 @@ namespace fusionhud::messagebox {
         float y = top + 22;
         if (body > 0) {
             const bool scroll = g_scrollBody && full > body;
-            const float offset = scroll ? BodyOffset(view.body, full, body, kSize + 5, {x, top, width, height}) : 0.0F;
+            const float box = count > rows ? 22 + body + 22 : height;  // the wheel over a long list moves the list
+            const float offset = scroll ? BodyOffset(view.body, full, body, kSize + 5, {x, top, width, box}) : 0.0F;
             kit::Canvas()->PushClipRect(At(x, y - 4), At(x + width, y + body + 2), true);
             PadWrapped(cx, y - offset, kSize, width - 50, view.body, ink, false, Align::Center);
             kit::Canvas()->PopClipRect();
@@ -121,7 +132,7 @@ namespace fusionhud::messagebox {
 
         const auto nav = kit::ReadNav();
         selected = Move(selected, nav.dy, count);
-        const int first = FirstVisible(selected, count);
+        const int first = FirstRow({x + 24, y, width - 48, rows * kPitch}, selected, count, rows);
         const bool mouseMoved = ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0;
         int chosen = -1;
         if (hovered) *hovered = -1;
@@ -163,23 +174,27 @@ namespace fusionhud::messagebox {
         }
     }
 
-    void DrawChoices(std::span<const Choice> choices, bool gamepad) {
+    std::array<Box, 4> DrawChoices(std::span<const Choice> choices, bool gamepad) {
+        std::array<Box, 4> boxes{};
+        if (choices.empty()) return boxes;
+        constexpr float kSize = 16, kMaxLabel = 260;
         const auto ink = fusionui::fo76::theme::MenuInk();
-        // shortcut: the stock movie is placed as on a 16:9 screen, centred; read its viewport if a narrower one misplaces it.
         const float dx = (Width() - 1280) / 2;
-        const auto box = ChoicesBox(choices, 10);
-        if (box.width <= 0) return;
-        frames::Panel(box.x + dx, box.y, box.width, box.height, ink);
-        for (const auto& choice : choices) {
-            const Rect row{choice.x + dx, choice.y, choice.width, choice.height};
+        std::vector<CrossCell> cells;
+        for (const auto& choice : choices) cells.push_back(CellOf(choice.button, std::min(TextWidth(kSize, Caption(choice.label), false), kMaxLabel)));
+        const auto panel = CrossPanel(cells, 10);
+        frames::Panel(panel.x + dx, panel.y, panel.width, panel.height, ink);
+        for (std::size_t i = 0; i < choices.size(); ++i) {
+            const auto& choice = choices[i];
+            const auto& cell = cells[i];
             const bool lit = choice.pressed && choice.enabled;
-            if (lit) Highlight(row, ink);
+            if (lit) Highlight({cell.box.x - 4 + dx, cell.box.y, cell.box.width + 8, cell.box.height}, ink);
             const auto color = lit ? OnHighlight(ink) : Fade(ink, choice.enabled ? 1.0F : 0.35F);
-            const float key = row.height, size = std::clamp(row.height * 0.7F, 12.0F, 20.0F);
-            const bool first = KeyFirst(choice.button);
-            ChoiceKey(first ? row.x : row.x + row.width - key, row.y, key, choice.button, gamepad, color);
-            Text(first ? row.x + key + 4 : row.x + row.width - key - 4, TextTop(row.y, row.height, size, false), size, Caption(choice.label), color,
-                 first ? Align::Left : Align::Right, false, row.width - key - 8);
+            ChoiceKey(cell.keyX + dx, cell.keyY, kCrossKey, choice.button, gamepad, color);
+            const auto align = choice.button == 1 ? Align::Left : choice.button == 2 ? Align::Right : Align::Center;
+            Text(cell.textX + dx, TextTop(cell.textY, kCrossLabel, kSize, false), kSize, Caption(choice.label), color, align, false, kMaxLabel);
+            boxes[static_cast<std::size_t>(choice.button) & 3] = cell.box;
         }
+        return boxes;
     }
 }

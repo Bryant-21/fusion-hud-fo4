@@ -56,7 +56,9 @@ namespace fusionhud::dialogue {
         // Under g_mutex, across conversations (Reset keeps them).
         history::Log g_log;
         bool g_historyShown{};
-        int g_historyOffset{}, g_historyLimit{};
+        int g_historySteps{};  // scrolled since the overlay last drew
+        bool g_historyNewest = true;  // start again at the newest line
+        WheelNotches g_wheel;
 
         // Main thread only.
         struct Slot {
@@ -105,12 +107,20 @@ namespace fusionhud::dialogue {
             return object.IsObject() && object.GetMember(name, &value) && value.IsString() ? value.GetString() : std::string{};
         }
 
-        Rgb Tint(std::string_view level, Rgb fallback) {
-            const auto channel = [&](char c, std::uint8_t value) {
-                const auto* setting = RE::GetINISetting(std::format("iDialogueSC_{}_Tint{}:Interface", level, c));
-                return setting ? static_cast<std::uint8_t>(std::clamp(setting->GetInt(), 0, 255)) : value;
+        // Read each advance; the nine settings are found once, as the engine never drops one.
+        template <std::size_t Level>
+        Rgb Tint(Rgb fallback) {
+            static constexpr std::array kLevels{"Easy", "Med", "Hard"};
+            static const auto settings = [] {
+                std::array<const RE::Setting*, 3> found{};
+                for (std::size_t i = 0; i < found.size(); ++i)
+                    found[i] = RE::GetINISetting(std::format("iDialogueSC_{}_Tint{}:Interface", kLevels[Level], "RGB"[i]));
+                return found;
+            }();
+            const auto channel = [&](std::size_t i, std::uint8_t value) {
+                return settings[i] ? static_cast<std::uint8_t>(std::clamp(settings[i]->GetInt(), 0, 255)) : value;
             };
-            return {channel('R', fallback.r), channel('G', fallback.g), channel('B', fallback.b)};
+            return {channel(0, fallback.r), channel(1, fallback.g), channel(2, fallback.b)};
         }
 
         // TESTopicInfo::GetResponseList walks to the info holding the lines; the player's whole line is every response.
@@ -204,6 +214,7 @@ namespace fusionhud::dialogue {
             }
 
             void Draw(const fusionui::FrameContext& frame) override {
+                fusionui::DrawsHud();
                 Shared shared;
                 HistoryView history;
                 {
@@ -215,9 +226,13 @@ namespace fusionhud::dialogue {
                     shared.centred = !shared.cursor || std::exchange(g_shared.centred, true);
                     shared.historyOn = g_shared.historyOn;
                     history.shown = g_historyShown;
-                    history.offset = g_historyOffset;
                     history.toggleKey = g_shared.historyKey;
-                    if (shared.historyOn && history.shown) history.entries.assign(g_log.Entries().begin(), g_log.Entries().end());
+                    if (shared.historyOn && history.shown) {
+                        history.entries.assign(g_log.Entries().begin(), g_log.Entries().end());
+                        history.added = g_log.Added();
+                        history.steps = std::exchange(g_historySteps, 0);
+                        if (std::exchange(g_historyNewest, false)) scroll_ = {.seen = history.added};
+                    }
                 }
                 if (!shared.active) shared.view.options.clear();
                 shared.view.gamepad = frame.device == fusionui::Device::Gamepad;
@@ -229,24 +244,21 @@ namespace fusionhud::dialogue {
                     fusionui::SetCursor(pointer->x, pointer->y);
                 }
                 const int hovered = dialogue::Draw(shared.view, shared.highlight, pointer);
-                const auto drawn = shared.historyOn ? dialogue::DrawHistory(shared.view, history, pointer) : HistoryDrawn{};
+                const bool overHistory = shared.historyOn && dialogue::DrawHistory(history, scroll_, pointer);
                 fusionui::fo4::hud::End();
                 if (showCursor) cursor::Draw(frame);
                 // The pointer moves the one highlight only when it moves, so it never fights the keys.
                 const bool moved = pointer && (pointer->x != last_.x || pointer->y != last_.y);
                 if (pointer) last_ = *pointer;
                 std::lock_guard lock(g_mutex);
-                g_shared.overHistory = drawn.over;
-                if (shared.historyOn && history.shown) {
-                    g_historyLimit = drawn.limit;
-                    g_historyOffset = std::min(g_historyOffset, g_historyLimit);
-                }
+                g_shared.overHistory = overHistory;
                 g_shared.hover = hovered;
                 if (moved && hovered >= 0) g_shared.highlight = hovered;
             }
 
         private:
             ImVec2 last_{-1, -1};
+            history::Scroll scroll_;
         };
         Overlay g_overlay;
 
@@ -410,7 +422,7 @@ namespace fusionhud::dialogue {
                 view.numbers = g_layout == Layout::List && (choice == LayoutSetting::List || (xdi && g_xdi.numbers));
                 view.dim = !xdi || g_xdi.dim;
                 view.passed = passed;
-                view.tints = {Tint("Easy", kEasyTint), Tint("Med", kMediumTint), Tint("Hard", kHardTint)};
+                view.tints = {Tint<0>(kEasyTint), Tint<1>(kMediumTint), Tint<2>(kHardTint)};
                 if (fresh) g_shared.highlight = g_layout == Layout::List ? 0 : -1;
                 if (g_shared.highlight >= static_cast<int>(view.options.size())) g_shared.highlight = static_cast<int>(view.options.size()) - 1;
                 g_shared.historyOn = historyOn;
@@ -498,8 +510,15 @@ namespace fusionhud::dialogue {
                 if (key == history::Key::None) continue;
                 const_cast<RE::InputEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
                 if (!button->QJustPressed()) continue;
-                if (key == history::Key::Toggle) g_historyShown = !g_historyShown;
-                g_historyOffset = key == history::Key::Toggle ? 0 : history::Scroll(g_historyOffset, key == history::Key::Older ? 1 : -1, g_historyLimit);
+                if (key == history::Key::Toggle) {
+                    g_historyShown = !g_historyShown;
+                    g_historyNewest = true;
+                    g_historySteps = 0;
+                } else if (DeviceOf(*event) == Device::Mouse) {
+                    g_historySteps += g_wheel.Take(button->value);
+                } else {
+                    g_historySteps += key == history::Key::Older ? 1 : -1;
+                }
             }
         }
 
@@ -516,7 +535,11 @@ namespace fusionhud::dialogue {
                         const auto routed = g_shared.view.layout == Layout::List
                                                 ? ReadListButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.hotkeys)
                                                 : ReadWheelButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.ownWheelKeys);
-                        if (Apply(routed)) const_cast<RE::InputEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
+                        const bool scroll = device == Device::Mouse && (routed.action == Action::Previous || routed.action == Action::Next);
+                        const int times = scroll ? std::abs(g_wheel.Take(button->value)) : 1;
+                        bool consume = routed.consume;
+                        for (int i = 0; i < times; ++i) consume = Apply(routed);
+                        if (consume) const_cast<RE::InputEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
                     }
             }
             g_input(receiver, head);
@@ -567,7 +590,7 @@ namespace fusionhud::dialogue {
                 const char* name = speaker->GetDisplayFullName();
                 const auto text = FullText(RE::TESForm::GetFormByID<RE::TESTopicInfo>(event.topicInfoFormID));
                 std::lock_guard lock(g_mutex);
-                if (g_log.Add(name ? name : "", text, player)) g_historyOffset = 0;  // a new line scrolls back to the newest
+                g_log.Add(name ? name : "", text, player);
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -579,7 +602,8 @@ namespace fusionhud::dialogue {
                 if (event.opening && event.menuName == kMenu) {
                     std::lock_guard lock(g_mutex);
                     g_log.Begin();
-                    g_historyOffset = 0;
+                    g_historyNewest = true;
+                    g_historySteps = 0;
                 }
                 // The dialogue menu may not advance under the trade menu, pause menu or console, so Refresh would not see it open.
                 if (event.opening && g_menu &&

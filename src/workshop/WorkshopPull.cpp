@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <typeinfo>
 
 namespace fusionhud::pull::workshop {
     namespace {
@@ -18,7 +19,8 @@ namespace fusionhud::pull::workshop {
             for (const auto& entry : providers::Snapshot()) {
                 T one{};
                 one.size = sizeof(T);
-                if (!call(entry, one)) continue;
+                bool called = false;
+                if (!providers::Guarded(entry, typeid(T).name(), [&] { called = call(entry, one); }) || !called) continue;
                 const auto fresh = one.set & ~claimed;
                 take(entry, one, fresh);
                 claimed |= fresh;
@@ -80,7 +82,7 @@ namespace fusionhud::pull::workshop {
         for (const auto& entry : providers::Snapshot()) {
             if (!entry.provider.workshopCategories) continue;
             host.provider = &entry.name;
-            entry.provider.workshopCategories(entry.provider.user, &state, &sink);
+            providers::Call<&FUSIONHUD_Provider::workshopCategories>(entry, "workshopCategories", &state, &sink);
         }
         return host.rows;
     }
@@ -95,7 +97,7 @@ namespace fusionhud::pull::workshop {
                                                             tile->selected != 0});
                                         }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.name == provider && entry.provider.workshopTiles) entry.provider.workshopTiles(entry.provider.user, &state, category.c_str(), &sink);
+            if (entry.name == provider) providers::Call<&FUSIONHUD_Provider::workshopTiles>(entry, "workshopTiles", &state, category.c_str(), &sink);
         return rows;
     }
 
@@ -168,8 +170,7 @@ namespace fusionhud::pull::workshop {
 
     const void* LockRecipe(std::int32_t level) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.workshopLockRecipe)
-                if (const auto* recipe = entry.provider.workshopLockRecipe(entry.provider.user, level)) return recipe;
+            if (const auto* recipe = providers::Call<&FUSIONHUD_Provider::workshopLockRecipe>(entry, "workshopLockRecipe", level).value_or(nullptr)) return recipe;
         return nullptr;
     }
 
@@ -177,8 +178,9 @@ namespace fusionhud::pull::workshop {
         const bool broadcast = action == FUSIONHUD_WORKSHOP_OPEN || action == FUSIONHUD_WORKSHOP_CLOSE || action == FUSIONHUD_WORKSHOP_PLACED;
         bool handled{};
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.workshopAction || (!provider.empty() && entry.name != provider)) continue;
-            handled = entry.provider.workshopAction(entry.provider.user, &state, action, id.empty() ? nullptr : id.c_str(), value) != 0 || handled;
+            if (!provider.empty() && entry.name != provider) continue;
+            handled = providers::Call<&FUSIONHUD_Provider::workshopAction>(entry, "workshopAction", &state, action, id.empty() ? nullptr : id.c_str(), value)
+                          .value_or(0) != 0 || handled;
             if (handled && !broadcast) break;
         }
         return handled;

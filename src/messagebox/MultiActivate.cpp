@@ -10,6 +10,9 @@
 #include "hud/Client.h"
 #include "hud/Settings.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <mutex>
 
 namespace fusionhud::messagebox {
@@ -24,6 +27,7 @@ namespace fusionhud::messagebox {
 
         struct Shared {
             std::vector<Choice> choices;
+            std::array<Box, 4> boxes{};  // where each option last drew, from the render thread
             bool cursor{};  // the stock menu shows the dialogue cursor (bUseDialogueCursor)
         };
         std::mutex g_mutex;
@@ -48,11 +52,24 @@ namespace fusionhud::messagebox {
 
         double Number(const Value& object, const char* name) {
             Value value;
-            return object.GetMember(name, &value) && value.IsNumber() ? value.GetNumber() : 0.0;
+            return object.GetMember(name, &value) && value.IsNumber() ? value.GetNumber() : value.IsInt() ? value.GetInt() : 0.0;
+        }
+
+        // The stock hint takes the mouse, so it goes under ours. Size first: the place then follows from the next frame's box.
+        void Match(Value& clip, const Choice& choice, const Box& box) {
+            if (box.width <= 0 || choice.width < 4 || choice.height < 4) return;
+            const auto set = [&](const char* member, double value) { clip.SetMember(member, Value{value}); };
+            if (std::abs(choice.width - box.width) > 1 || std::abs(choice.height - box.height) > 1) {
+                set("scaleX", std::clamp(Number(clip, "scaleX") * box.width / choice.width, 0.1, 10.0));
+                set("scaleY", std::clamp(Number(clip, "scaleY") * box.height / choice.height, 0.1, 10.0));
+            } else if (std::abs(choice.x - box.x) > 1 || std::abs(choice.y - box.y) > 1) {
+                set("x", Number(clip, "x") + box.x - choice.x);
+                set("y", Number(clip, "y") + box.y - choice.y);
+            }
         }
 
         // The movie stays hidden (visible = false) until MultiActivateManager has sent all four buttons.
-        std::vector<Choice> Read(const Value& menuObj, Value& root) {
+        std::vector<Choice> Read(const Value& menuObj, Value& root, const std::array<Box, 4>& boxes) {
             std::vector<Choice> choices;
             Value holder;
             if (!Flag(menuObj, "visible") || !menuObj.GetMember("FadeHolder_mc", &holder) || !holder.IsDisplayObject()) return choices;
@@ -73,6 +90,7 @@ namespace fusionhud::messagebox {
                                    .y = static_cast<float>(Number(bounds, "y")),
                                    .width = static_cast<float>(Number(bounds, "width")),
                                    .height = static_cast<float>(Number(bounds, "height"))});
+                Match(clip, choices.back(), boxes[static_cast<std::size_t>(i)]);
             }
             return choices;
         }
@@ -97,6 +115,7 @@ namespace fusionhud::messagebox {
             }
 
             void Draw(const fusionui::FrameContext& frame) override {
+                fusionui::DrawsHud();
                 fusionui::icons::Load(frame.d3d);
                 Shared shared;
                 {
@@ -104,8 +123,12 @@ namespace fusionhud::messagebox {
                     shared = g_shared;
                 }
                 fusionui::fo4::BeginMenu("##fusionhud-multi-activate", 0.0F, fusionui::fo4::kFo76Stage);
-                DrawChoices(shared.choices, frame.device == fusionui::Device::Gamepad);
+                const auto boxes = DrawChoices(shared.choices, frame.device == fusionui::Device::Gamepad);
                 fusionui::fo4::EndMenu();
+                {
+                    std::lock_guard lock(g_mutex);
+                    g_shared.boxes = boxes;
+                }
                 if (shared.cursor) cursor::Draw(frame);
             }
         };
@@ -131,7 +154,12 @@ namespace fusionhud::messagebox {
             }
             if (g_skip || !menu.menuObj.IsObject()) return;
             Value root;
-            auto choices = menu.uiMovie && menu.uiMovie->GetVariable(&root, "root") ? Read(menu.menuObj, root) : std::vector<Choice>{};
+            std::array<Box, 4> boxes;
+            {
+                std::lock_guard lock(g_mutex);
+                boxes = g_shared.boxes;
+            }
+            auto choices = menu.uiMovie && menu.uiMovie->GetVariable(&root, "root") ? Read(menu.menuObj, root, boxes) : std::vector<Choice>{};
             const bool usesCursor = menu.menuFlags.all(RE::UI_MENU_FLAGS::kUpdateUsesCursor);
             const bool ready = !choices.empty();
             {

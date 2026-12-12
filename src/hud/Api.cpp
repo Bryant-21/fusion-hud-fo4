@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "fusionhud/Abi.h"
 #include "fusionhud/Codec.h"
+#include "fusionhud/QuickLootPlace.h"
 #include "core/StockNotices.h"
 #include "hud/Currency.h"
 #include "hud/ItemIcons.h"
@@ -94,7 +95,7 @@ namespace {
 
     void ItemIcon(const char* key, uint32_t grid, FUSIONHUD_Icon* out) {
         thread_local std::vector<FUSIONHUD_IconRun> runs;
-        if (!key || !out) return;
+        if (!key || !out || out->size < sizeof(FUSIONHUD_Icon)) return;
         const auto found = fusionhud::itemicons::Find(key, static_cast<int>(grid));
         if (!found.known) return;
         if (found.pending) {
@@ -190,3 +191,17 @@ namespace fusionhud {
 
 // Null while FusionFramework.dll is missing: the API's calls draw through them.
 extern "C" __declspec(dllexport) const FUSIONHUD_Api* FUSIONHUD_GetApi() { return fusionhud::DllsReady() ? &kApi : nullptr; }
+
+extern "C" __declspec(dllexport) void FUSIONHUD_QuickLootPlace(float* x, float* y) {
+    if (!x || !y) return;
+    // Its place is in screen pixels of the drawing context: called from anywhere else there is none to measure.
+    if (!fusionhud::DllsReady() || !ImGui::GetCurrentContext()) {
+        *x = *y = 0;
+        return;
+    }
+    const auto lists = fusionhud::lists::Settings();
+    const bool below = lists.quickLootComponents != "inline" && lists.quickLootComponents != "selected";
+    const auto at = fusionhud::quicklootplace::ScreenTopLeft({lists.quickLootRows, below, lists.iconScale});
+    *x = at.x;
+    *y = at.y;
+}

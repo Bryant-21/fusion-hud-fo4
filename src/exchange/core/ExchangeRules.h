@@ -24,6 +24,8 @@ namespace fusionhud::exchange {
         const void* extra{};    // RE::ExtraDataList*
         const void* preview{};  // RE::TESBoundObject* whose model shows while the row is focused
         int group{itemsorter::kNoGroup};  // [ItemSorter] category: rows sort by it first
+        std::uint32_t radBadge{};
+        std::vector<lists::CardRow> card;
     };
     struct Frame {
         std::uint64_t revision{};

@@ -66,6 +66,8 @@ namespace {
     std::chrono::steady_clock::time_point g_rescanUntil{};  // after a death: ash and goo piles appear a moment later
     RE::NiPoint3 g_scanOrigin{};
     float g_scanRadius{};
+    const RE::TESObjectCELL* g_scanCell{};
+    std::vector<Corpse> g_candidates;
 
     bool Tracking() { return g_markers || g_highlight; }
 
@@ -76,16 +78,29 @@ namespace {
         g_nextScan = {};
         g_lastScan = {};
         g_rescanUntil = {};
+        g_scanCell = nullptr;
+        g_candidates.clear();
     }
 
-    // Under g_cacheMutex. The range scan walks every reference in the loaded cells, so it runs only when corpses could
-    // have changed.
-    bool ScanDue(std::chrono::steady_clock::time_point now, const RE::NiPoint3& origin, float radius) {
+    // Under g_cacheMutex.
+    bool ScanNow(std::chrono::steady_clock::time_point now, const RE::NiPoint3& origin, float radius, const RE::TESObjectCELL* cell) {
         using namespace std::chrono_literals;
-        constexpr float kMoved = 512.0F;
         if (now < g_nextScan) return false;
-        return g_lastScan == std::chrono::steady_clock::time_point{} || now < g_rescanUntil || now - g_lastScan >= 10s ||
-               radius != g_scanRadius || origin.GetDistance(g_scanOrigin) >= kMoved;
+        return ScanDue({.first = g_lastScan == std::chrono::steady_clock::time_point{},
+                        .afterDeath = now < g_rescanUntil,
+                        .stale = now - g_lastScan >= 10s,
+                        .radiusChanged = radius != g_scanRadius,
+                        .cellChanged = cell != g_scanCell,
+                        .moved = origin.GetDistance(g_scanOrigin)});
+    }
+
+    std::optional<Sighting> Sight(Corpse& corpse, const RE::NiPoint3& origin) {
+        const auto ref = corpse.actor.get();
+        auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
+        const auto visual = corpse.visual.get();
+        if (!actor || !visual || !actor->IsDead(true) || actor->IsDeleted()) return std::nullopt;
+        if (visual.get() == actor && actor->IsDisabled()) return std::nullopt;
+        return Sighting{actor->formID, corpse.visual.get_handle(), origin.GetDistance(visual->GetPosition())};
     }
 
     float CompassRange() {
@@ -106,18 +121,21 @@ namespace {
         const float radius = std::max(compassRange, g_highlight ? g_highlightRadius.load() : 0.0F);
         auto* player = RE::PlayerCharacter::GetSingleton();
         const auto origin = player ? player->GetPosition() : RE::NiPoint3{};
+        const auto* cell = player ? player->GetParentCell() : nullptr;
         std::scoped_lock lock{g_cacheMutex};
-        if (ScanDue(now, origin, radius)) {
+        if (ScanNow(now, origin, radius, cell)) {
             g_nextScan = now + std::chrono::seconds(1);
             g_lastScan = now;
             g_scanOrigin = origin;
             g_scanRadius = radius;
-            std::vector<Sighting> inRange;
-            for (auto& corpse : Scan(radius, [](RE::Actor&) { return true; }))
-                if (const auto actor = corpse.actor.get()) inRange.push_back({actor->formID, corpse.visual.get_handle(), corpse.distance});
-            g_cache.Refresh(inRange, LootOf);
-        } else
-            g_cache.RefreshInvalidated(LootOf);
+            g_scanCell = cell;
+            g_candidates = Scan(radius + kScanReach, [](RE::Actor&) { return true; });
+        }
+        std::vector<Sighting> sightings;
+        sightings.reserve(g_candidates.size());
+        for (auto& corpse : g_candidates)
+            if (const auto seen = Sight(corpse, origin)) sightings.push_back(*seen);
+        g_cache.Refresh(sightings, LootOf);
         g_marked = g_markers ? g_cache.Marked(g_filter, compassRange) : std::vector<std::uint32_t>{};
     }
 
@@ -187,7 +205,10 @@ bool HasLoot(RE::Actor& actor) {
 }
 
 std::vector<Corpse> Find(float radius) {
-    return Scan(radius, [](RE::Actor& actor) { return HasLoot(actor); });
+    // A corpse may hold nothing but the weapon it dropped, which area loot adds back to it.
+    return Scan(radius, [](RE::Actor& actor) {
+        return HasLoot(actor) || (actor.extraList && actor.extraList->GetByType(RE::EXTRA_DATA_TYPE::kDroppedItemList));
+    });
 }
 
 void Configure(bool markers, Filter filter) {

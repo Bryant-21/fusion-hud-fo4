@@ -5,6 +5,6 @@ namespace fusionhud::pipboy {
     void Load();
     void Install();
     void BeforeLoad();
-    void AfterLoad(bool newGame);
+    void AfterLoad();
     std::uint32_t NewItems(std::uint32_t* out, std::uint32_t capacity);
 }

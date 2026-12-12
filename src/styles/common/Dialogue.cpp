@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <span>
 
 namespace fusionhud::dialogue {
     namespace {
@@ -150,21 +151,19 @@ namespace fusionhud::dialogue {
 
         int Wheel(const View& view, int highlight, std::optional<ImVec2> cursor, ImU32 ink) {
             const float cx = Width() / 2, size = FamilyNow() == Family::Fallout4 ? 16.0F : 15.0F, key = 20, half = 300;
-            // Row centres: Y, X / B, A, under the subtitles (they end at y 640).
-            constexpr std::array<float, 4> kRow{700, 674, 674, 648};
+            // A cross of keys that keep their places whatever the labels, under the subtitles (they end at y 640).
+            constexpr float kPitch = 26, kCentreY = 674;
+            constexpr std::array<ImVec2, 4> kPlace{{{0, 1}, {1, 0}, {-1, 0}, {0, -1}}};
             int hovered = -1;
             for (std::size_t i = 0; i < view.options.size(); ++i) {
                 const auto& option = view.options[i];
                 if (option.slot < 0 || option.slot >= kSlots) continue;
-                const float y = kRow[static_cast<std::size_t>(option.slot)];
+                const auto place = kPlace[static_cast<std::size_t>(option.slot)];
+                const float keyX = cx + place.x * kPitch, y = kCentreY + place.y * kPitch;
                 // The game's own case: the stock movie's upper-casing (DialogueMenu.SetButtonText) read as shouting.
                 const auto& label = option.prompt;
                 const float textWidth = std::min(TextWidth(size, label, false), half - key - 24);
                 const float iconWidth = option.icon == Icon::None ? 0.0F : size + 6;
-                float keyX;
-                if (option.slot == 2) keyX = cx - 22 - key / 2;
-                else if (option.slot == 1) keyX = cx + 22 + key / 2;
-                else keyX = cx - (key + 8 + iconWidth + textWidth) / 2 + key / 2;
                 const bool left = option.slot == 2;
                 const float span = key + 8 + iconWidth + textWidth;
                 const Rect box{left ? keyX + key / 2 - span - 4 : keyX - key / 2 - 4, y - key / 2 - 3, span + 8, key + 6};
@@ -210,6 +209,9 @@ namespace fusionhud::dialogue {
             float height{};
         };
 
+        // The list's first shown row, kept between frames (render thread only).
+        std::size_t g_listFirst = 0;
+
         Rows Fit(const View& view, int highlight, float size, float textWidth, float minHeight, float gap, float maxHeight, bool bold = false) {
             Rows rows;
             for (std::size_t i = 0; i < view.options.size(); ++i) {
@@ -219,18 +221,11 @@ namespace fusionhud::dialogue {
                 rows.lines.push_back(line);
                 rows.heights.push_back(std::max(WrappedHeight(size, textWidth, rows.lines.back(), bold), minHeight));
             }
-            const auto fit = [&](std::size_t from, std::size_t to) {
-                float total = 0;
-                for (std::size_t i = from; i < to; ++i) total += rows.heights[i] + gap;
-                return total;
-            };
-            rows.last = rows.lines.size();
-            const auto at = static_cast<std::ptrdiff_t>(std::max(highlight, 0));
-            while (fit(rows.first, rows.last) > maxHeight && rows.last - rows.first > 1) {
-                if (at - static_cast<std::ptrdiff_t>(rows.first) < static_cast<std::ptrdiff_t>(rows.last) - 1 - at) --rows.last;
-                else ++rows.first;
-            }
-            rows.height = fit(rows.first, rows.last);
+            rows.first = ScrollWindow(rows.heights, gap, maxHeight, highlight, g_listFirst);
+            g_listFirst = rows.first;
+            rows.height = 0;
+            for (rows.last = rows.first; rows.last < rows.lines.size() && (rows.last == rows.first || rows.height + rows.heights[rows.last] + gap <= maxHeight); ++rows.last)
+                rows.height += rows.heights[rows.last] + gap;
             return rows;
         }
 
@@ -311,8 +306,8 @@ namespace fusionhud::dialogue {
                 const Rect box{x, y, kWidth, rows.heights[i]};
                 if (Inside(box, cursor)) hovered = static_cast<int>(i);
                 const bool lit = static_cast<int>(i) == highlight;
-                Box(box.x, box.y, box.width, box.height, lit ? sf::Ink(sf::kGrey, ink) : sf::kGlassRow);
-                const auto color = lit ? sf::kInkOnLight : OptionInk(option, view, sf::Ink(sf::kWhite, ink));
+                Box(box.x, box.y, box.width, box.height, lit ? fusionui::uicolors::Color(fusionui::uicolors::Role::Highlight, sf::Ink(sf::kGrey, ink)) : fusionui::modern::theme::SchemeFill(sf::kGlassRow));
+                const auto color = lit ? fusionui::uicolors::OnHighlight(sf::kInkOnLight) : OptionInk(option, view, sf::Ink(sf::kWhite, ink));
                 IconGlyph(option.icon, x + 7 + 9, y + kRow / 2, kSize * 0.8F, color);
                 Wrapped(textX, y + (kRow - kSize * em) / 2, kSize, textWidth, rows.lines[i], color, false, Align::Left);
                 y += rows.heights[i] + kGap;
@@ -383,9 +378,8 @@ namespace fusionhud::dialogue {
             Text(cx, y, 20, words, Fade(Color(view.tints.easy, ink), alpha), Align::Center, true);
         }
 
-        float OptionsLeft(const View& view) {
+        float ListLeft() {
             const float w = Width();
-            if (view.layout == Layout::Wheel) return w / 2 - 330;  // X's label room (300) right-aligned left of its key
             switch (FamilyNow()) {
             case Family::Fallout4: return w * (1 - kFo4ListShare) / 2;
             case Family::Fallout76: return w * (1 - kFo76ListShare) / 2;
@@ -394,46 +388,46 @@ namespace fusionhud::dialogue {
             }
         }
 
-        struct HistoryBox {
-            float x, width, bottom;
-        };
-        HistoryBox HistoryBoxNow(const View& view) {
-            constexpr float kMargin = 28, kGap = 24, kMaxWidth = 400;
-            return {kMargin, std::min(kMaxWidth, OptionsLeft(view) - kGap - kMargin), 600};
+        constexpr float kHistoryPad = 12, kHistorySize = 15, kHistoryRule = 15, kHistoryGap = 9, kHistoryLine = kHistorySize + 5;
+
+        // Left of the options list and above the subtitles and the wheel, at any length of either.
+        Rect HistoryBox() {
+            constexpr float kMargin = 28, kGap = 24, kMaxWidth = 400, kTop = 140, kBottom = 490;
+            return {kMargin, kTop, std::min(kMaxWidth, ListLeft() - kGap - kMargin), kBottom - kTop};
         }
 
-        HistoryDrawn HistoryPanel(HistoryBox box, const HistoryView& history, std::optional<ImVec2> cursor, ImU32 ink) {
-            constexpr float kPad = 12, kName = 15, kSize = 15, kGap = 9, kRule = 15, kMaxHeight = 470;
-            if (history.entries.empty()) return {};
-            const float textWidth = box.width - 2 * kPad;
+        void HistoryPanel(Rect box, const HistoryView& history, std::span<const float> heights, float scrolled, ImU32 ink) {
+            const float x = box.x + kHistoryPad, textWidth = box.width - 2 * kHistoryPad;
+            const float top = box.y + kHistoryPad, bottom = box.y + box.height - kHistoryPad;
             const auto speakerInk = FamilyNow() == Family::Fallout76   ? fusionui::fo76::theme::MenuInk(fusionui::fo76::theme::Gold)
                                     : FamilyNow() == Family::Starfield ? fusionui::styles::starfield::Ink(fusionui::styles::starfield::kWhite, ink)
                                                                        : ink;
-            std::vector<float> heights;
-            for (const auto& entry : history.entries)
-                heights.push_back(entry.Divider() ? kRule : kName + 4 + WrappedHeight(kSize, textWidth, entry.text) + kGap);
-            const auto window = history::Fit(heights, history.offset, kMaxHeight - 2 * kPad);
-            float height = 2 * kPad;
-            for (std::size_t i = window.first; i < window.last; ++i) height += heights[i];
-            if (window.last > window.first && !history.entries[window.last - 1].Divider()) height -= kGap;
-            const float top = box.bottom - height;
-            frames::Panel(box.x, top, box.width, height, ink);
-            float y = top + kPad;
-            for (std::size_t i = window.first; i < window.last; ++i) {
+            frames::Panel(box.x, box.y, box.width, box.height, ink);
+            float y = bottom + scrolled;
+            for (const float height : heights) y -= height;
+            const bool older = y < top - 0.5F;
+            kit::Canvas()->PushClipRect(At(box.x, top), At(box.x + box.width, bottom), true);
+            for (std::size_t i = 0; i < heights.size(); y += heights[i++]) {
                 const auto& entry = history.entries[i];
+                const auto visible = [&](float lineY) { return lineY + kHistoryLine > top && lineY < bottom; };
                 if (entry.Divider()) {
-                    Line(box.x + kPad, y + kRule / 2, box.x + box.width - kPad, y + kRule / 2, Fade(ink, 0.5F), 1.0F);
-                } else {
-                    const auto name = FamilyNow() == Family::Skyrim ? entry.speaker : Caption(entry.speaker);
-                    Text(box.x + kPad, y, kName, name, speakerInk, Align::Left, true, textWidth);
-                    Wrapped(box.x + kPad, y + kName + 4, kSize, textWidth, entry.text, entry.player ? Fade(ink, 0.75F) : ink, false, Align::Left);
+                    const float middle = y + kHistoryRule / 2 - kHistoryGap / 2;
+                    if (visible(middle)) Line(x, middle, x + textWidth, middle, Fade(ink, 0.5F), 1.0F);
+                    continue;
                 }
-                y += heights[i];
+                if (y + heights[i] <= top || y >= bottom) continue;
+                const auto name = FamilyNow() == Family::Skyrim ? entry.speaker : Caption(entry.speaker);
+                if (visible(y)) Text(x, y, kHistorySize, name, speakerInk, Align::Left, true, textWidth);
+                float lineY = y + kHistorySize + 4;
+                WrapLines(kHistorySize, textWidth, entry.text, false, [&](std::string_view line) {
+                    if (visible(lineY)) Text(x, lineY, kHistorySize, line, entry.player ? Fade(ink, 0.75F) : ink, Align::Left, false);
+                    lineY += kHistoryLine;
+                });
             }
-            const float mid = box.x + box.width / 2;
-            if (window.first > 0) kit::Canvas()->AddTriangleFilled(At(mid - 7, top + 1), At(mid + 7, top + 1), At(mid, top - 6), ink);
-            if (window.last < heights.size()) kit::Canvas()->AddTriangleFilled(At(mid - 7, box.bottom - 1), At(mid + 7, box.bottom - 1), At(mid, box.bottom + 6), ink);
-            return {.over = Inside({box.x, top, box.width, height}, cursor), .limit = history::Limit(heights, kMaxHeight - 2 * kPad)};
+            kit::Canvas()->PopClipRect();
+            const float mid = box.x + box.width / 2, end = box.y + box.height;
+            if (older) kit::Canvas()->AddTriangleFilled(At(mid - 7, box.y + 1), At(mid + 7, box.y + 1), At(mid, box.y - 6), ink);
+            if (scrolled > 0.5F) kit::Canvas()->AddTriangleFilled(At(mid - 7, end - 1), At(mid + 7, end - 1), At(mid, end + 6), ink);
         }
     }
 
@@ -442,7 +436,6 @@ namespace fusionhud::dialogue {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Dialogue);
         const auto ink = fusionui::fo76::theme::MenuInk();
         int hovered = -1;
-        const ShadowScope shadow(FamilyNow() == Family::Fallout76 ? TextShadow::Soft : CurrentTextShadow());
         Shadowed([&] {
             // The overlay is up between lines too; a box with only the speaker's name flashes before the options arrive.
             if (!view.options.empty())
@@ -452,21 +445,36 @@ namespace fusionhud::dialogue {
         return hovered;
     }
 
-    HistoryDrawn DrawHistory(const View& view, const HistoryView& history, std::optional<ImVec2> cursor) {
-        fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Dialogue);
-        const auto box = HistoryBoxNow(view);
-        if (box.width < 160) return {};
+    bool DrawHistory(const HistoryView& history, history::Scroll& scroll, std::optional<ImVec2> cursor) {
+        namespace hud = fusionui::fo4::hud;
+        hud::Part part(hud::LayoutId::DialogueHistory);
+        hud::Anchor(hud::Edge::Left);
+        const auto box = HistoryBox();
         const auto ink = fusionui::fo76::theme::MenuInk();
-        HistoryDrawn drawn;
-        {
-            const ShadowScope shadow(FamilyNow() == Family::Fallout76 ? TextShadow::Soft : CurrentTextShadow());
-            if (history.shown) Shadowed([&] { drawn = HistoryPanel(box, history, cursor, ink); });
+        constexpr float kHintGap = 14, kHintHeight = 30;
+        // The piece scales about the box it drew, so that box stays the same with the panel hidden, shown or scrolled
+        // (a line cut off at the top edge still counts whole).
+        Box(box.x, box.y - 8, box.width, box.height + 8 + kHintGap + kHintHeight, IM_COL32(0, 0, 0, 1));
+        bool over = false;
+        if (history.shown) {
+            std::vector<float> heights;
+            for (const auto& entry : history.entries)
+                heights.push_back(entry.Divider() ? kHistoryRule
+                                                  : kHistorySize + 4 + WrappedHeight(kHistorySize, box.width - 2 * kHistoryPad, entry.text) + kHistoryGap);
+            scroll.Update(heights, history.added, history.steps, box.height - 2 * kHistoryPad, ImGui::GetIO().DeltaTime);
+            Shadowed([&] { HistoryPanel(box, history, heights, scroll.drawn, ink); });
+            over = Inside(box, cursor);
         }
-        // The bar shows only this hint; the panel's arrows say more waits.
         const auto toggle = history.shown ? fusionhud::i18n::Text("$FusionHUD_HideHistory", "Hide History") : fusionhud::i18n::Text("$FusionHUD_ShowHistory", "Show History");
         const std::array hints{fusionui::fo4::Hint{FUSIONUI_PAD_RS, history.toggleKey.c_str(), toggle.c_str()}};
-        Hints(hints, box.bottom + 14, ink, false, box.x + box.width / 2);
-        return drawn;
+        // On screen wherever the player put the panel.
+        constexpr float kHintHalf = 100;
+        const auto least = hud::ScreenToStage({0, 0}), most = hud::ScreenToStage(ImGui::GetIO().DisplaySize);
+        const auto keep = [](float at, float low, float high) { return std::max(low, std::min(at, high)); };
+        Hints(hints, keep(box.y + box.height + kHintGap, least.y / Scale() + 8, most.y / Scale() - kHintHeight - 8), ink, false,
+              keep(box.x + box.width / 2, least.x / Scale() + kHintHalf, most.x / Scale() - kHintHalf));
+        hud::Anchor(hud::Edge::Center);
+        return over;
     }
 
     ImVec2 Centre() {

@@ -12,7 +12,7 @@ namespace fusionui::styles::starfield {
     void EnemyGroup(const Enemy&, const Palette&, float);
     void StealthBrackets(const Stealth&, const Palette&, float);
     void MagickaBar(const Magicka&, const Palette&, float);
-    void CritMeter(const Crit&, const Palette&, float);
+    void CritMeter(const Crit&, const Palette&, float, float lift = 0);
     void EncounterBar(const Encounter&, const Palette&, float, int row = 0);
     void ExperienceMeter(const Experience&, const Palette&, float);
     void HoldPrompt(const Hold&, const Palette&, float);

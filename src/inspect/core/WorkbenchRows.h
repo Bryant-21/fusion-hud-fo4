@@ -32,4 +32,15 @@ namespace fusionhud::inspect::workbench {
         if (row.name.empty()) row = {.name = std::string(Trim(text))};
         return row;
     }
+
+    inline std::string JoinSubtitle(std::string_view subtitle, std::string_view description) {
+        std::string line;
+        for (auto c : description) {
+            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+            if (c != ' ' || (!line.empty() && line.back() != ' ')) line += c;
+        }
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        if (line.empty()) return std::string(subtitle);
+        return subtitle.empty() ? line : std::string(subtitle) + " \xC2\xB7 " + line;
+    }
 }

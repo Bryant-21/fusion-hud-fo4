@@ -26,7 +26,9 @@ namespace fusionhud::perks::parts {
         }
 
         std::string Upper(std::string text) {
-            std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+            // ASCII only: std::toupper follows the C locale, which another plugin can set to a code page that rewrites UTF-8.
+            for (auto& c : text)
+                if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
             return text;
         }
 
@@ -67,8 +69,12 @@ namespace fusionhud::perks::parts {
             if (ImGui::IsKeyDown(ImGuiKey_PageUp)) held += 1;
             if (ImGui::IsKeyDown(ImGuiKey_PageDown)) held -= 1;
             if (held != 0) zoomed |= grid.Zoom(std::clamp(held, -1.0F, 1.0F) * kZoomPerSecond * dt, selectionX, selectionY, view, contentH);
-            if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0))
-                grid.Pan(io.MouseDelta.x / unit, io.MouseDelta.y / unit, view, contentH);
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) grid.Pan(io.MouseDelta.x / unit, io.MouseDelta.y / unit, view, contentH);
+            } else if (ImGui::IsMousePosValid() && fusionui::common::ActiveDevice() != FUSIONUI_DEVICE_GAMEPAD) {
+                const auto [dx, dy] = GridView::EdgeScroll(mouseX, mouseY, view);
+                if (dx != 0 || dy != 0) grid.Pan(dx * dt * 60, dy * dt * 60, view, contentH);
+            }
             return zoomed;
         }
 

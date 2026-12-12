@@ -54,14 +54,27 @@ namespace fusionhud::exchange {
             return Tab::Misc;
         }
 
+        void CloseWindow(bool notify);
+
+        // Main thread. The window pauses the game and only its provider closes it, so it closes here when no provider
+        // takes "close" (it unregistered) or the player asks twice.
+        void CloseFor(const std::string& owner, bool notify) {
+            {
+                std::lock_guard lock(g_mutex);
+                if (!g_shared.open || g_shared.owner != owner) return;
+            }
+            CloseWindow(notify);
+        }
+
         // The provider hears the action on the main thread, outside the lock.
         void Send(std::string owner, std::uint64_t revision, std::string action, std::uint32_t row) {
             F4SE::GetTaskInterface()->AddTask([owner = std::move(owner), revision, action = std::move(action), row] {
                 for (const auto& entry : providers::Snapshot())
                     if (entry.name == owner && FUSIONHUD_HAS(FUSIONHUD_Provider, &entry.provider, exchangeAction) && entry.provider.exchangeAction) {
-                        entry.provider.exchangeAction(entry.provider.user, revision, action.c_str(), row);
+                        providers::Call<&FUSIONHUD_Provider::exchangeAction>(entry, "exchangeAction", revision, action.c_str(), row);
                         return;
                     }
+                if (action == "close") CloseFor(owner, false);
             });
         }
 
@@ -126,6 +139,7 @@ namespace fusionhud::exchange {
                     }
                     if (g_shared.revision != revision_) {
                         revision_ = g_shared.revision;
+                        closeAsked_ = false;
                         owner_ = g_shared.owner;
                         frame_ = g_shared.frame;
                         keys_ = g_shared.iconKeys;
@@ -141,13 +155,14 @@ namespace fusionhud::exchange {
 
                 std::array<std::vector<std::size_t>, 2> listed;
                 std::array<std::vector<screens::Item>, 2> items;
-                std::array<std::vector<lists::Sort>, 2> pools;
+                std::array<std::vector<lists::Sort>, 2> pools, sorts;  // the columns shown, the sort cycle
                 for (std::size_t side = 0; side < 2; ++side) {
                     const auto which = static_cast<Side>(side);
                     listed[side] = Listed(frame_, which, static_cast<Tab>(tab_), tools ? query_[side] : std::string{}, tools ? order_[side] : lists::Order{});
                     std::vector<lists::Stats> stats;
                     for (const auto at : listed[side]) stats.push_back(StatsOf(frame_.rows[at], which));
-                    pools[side] = lists::Pool(stats);
+                    sorts[side] = lists::Pool(stats, lists.columns);
+                    pools[side] = lists::BesidePrice(sorts[side]);
                     page_[side] %= lists::ColumnPages(pools[side]);
                     const auto columns = lists::PageColumns(pools[side], page_[side]);
                     for (std::size_t i = 0; i < listed[side].size(); ++i) {
@@ -162,6 +177,8 @@ namespace fusionhud::exchange {
                                            .currency = frame_.currency};
                         if (!row.countKnown && which == SourceSide(frame_)) item.count = 1;
                         item.iconRuns = icons_[at];
+                        item.radBadge = row.radBadge;
+                        for (const auto& line : row.card) item.stats.push_back({.label = line.label, .value = line.value});
                         if (tools)
                             for (const auto column : columns) item.cells.push_back(lists::Cell(stats[i], column));
                         items[side].push_back(std::move(item));
@@ -215,9 +232,11 @@ namespace fusionhud::exchange {
                 for (std::size_t side = 0; side < 2 && tools; ++side) {
                     auto& panel = side == 0 ? view.player : view.other;
                     {
+                        panel.iconScale = lists.iconScale;
+                        panel.columnDividers = lists.dividers;
                         const auto columns = lists::PageColumns(pools[side], page_[side]);
                         for (std::size_t c = 0; c < columns.size(); ++c) {
-                            panel.headings.emplace_back(lists::ColumnLabel(columns[c]));
+                            panel.headings.emplace_back(lists::ColumnLabel(columns[c], lists.names));
                             if (columns[c] == order_[side].sort) panel.sortedHeading = static_cast<int>(c);
                         }
                         panel.descending = order_[side].descending;
@@ -260,11 +279,14 @@ namespace fusionhud::exchange {
                             case Command::MoveAll: move(column_, true); break;
                             case Command::Sort: {
                                 const auto side = static_cast<std::size_t>(column_);
-                                order_[side] = lists::Next(order_[side], pools[side]);
+                                order_[side] = lists::Next(order_[side], sorts[side]);
                                 page_[side] = lists::PageOf(pools[side], order_[side].sort, page_[side]);
                                 break;
                             }
-                            case Command::Exit: Send(owner_, frame_.revision, "close", 0); break;
+                            case Command::Exit:
+                                if (std::exchange(closeAsked_, true)) F4SE::GetTaskInterface()->AddTask([owner = owner_] { CloseFor(owner, true); });
+                                else Send(owner_, frame_.revision, "close", 0);
+                                break;
                         }
                     };
                     if (!result.inputConsumed) {
@@ -348,6 +370,7 @@ namespace fusionhud::exchange {
 
             std::uint64_t session_{}, revision_{}, iconRevision_{};
             std::string owner_;
+            bool closeAsked_{};  // "close" sent and no new frame since
             Frame frame_;
             std::vector<std::string> keys_;
             std::vector<itemicons::Runs> icons_;
@@ -392,9 +415,9 @@ namespace fusionhud::exchange {
                         .warning = codec::Text(c.warning)};
             if (c.currency && *c.currency) frame.currency = c.currency;
             const auto list = lists::Settings();
-            const bool icons = list.enabled && list.trade && list.icons;
-            for (std::uint32_t i = 0; c.rows && i < c.rowCount; ++i) {
-                const auto& row = c.rows[i];
+            const bool tools = list.enabled && list.trade, icons = tools && list.icons;
+            for (std::uint32_t i = 0; codec::Readable(c.rows) && i < c.rowCount; ++i) {
+                const auto& row = codec::At(c.rows, i);
                 if (!codec::Readable(&row)) continue;
                 auto* object = static_cast<RE::TESBoundObject*>(const_cast<void*>(row.object));
                 const auto category = row.category > FUSIONHUD_EXCHANGE_ALL && row.category <= FUSIONHUD_EXCHANGE_AMMO ? static_cast<Tab>(row.category) : CategoryOf(object);
@@ -411,7 +434,15 @@ namespace fusionhud::exchange {
                                       .extra = row.extra,
                                       .preview = row.preview,
                                       .group = sorted.group});
-                const auto tag = itemsorter::IconKey(sorted);
+                if (tools && object) {
+                    auto& added = frame.rows.back();
+                    if (list.radBadge) added.radBadge = lists::RadBadge(object);
+                    auto stats = lists::FormStats(*object, static_cast<RE::ExtraDataList*>(const_cast<void*>(row.extra)));
+                    stats.weight = added.weight;
+                    stats.value = added.price;
+                    added.card = lists::CardExtras(list, stats, object, false);
+                }
+                const auto tag = itemsorter::IconKey(object, sorted);
                 keys.push_back(icons && object ? !tag.empty() ? tag : itemicons::Key(*object, static_cast<const RE::ExtraDataList*>(row.extra)) : std::string{});
             }
             return frame;

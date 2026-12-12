@@ -9,7 +9,8 @@
 // the shared overlay Install adds draws it.
 namespace fusionhud::inspect::cursor {
     enum Owner : std::uint8_t { kCard = 1, kList = 2, kMultiActivate = 4, kDialogue = 8, kTerminal = 16, kSpecial = 32, kMenus = 64 };
-    // Game thread, every frame the owner's overlay is up (the CursorMenu re-shows its arrow), and once when it goes.
+    // Game thread, every frame the owner's overlay is up (the CursorMenu re-shows its arrow, and a cover not renewed lapses
+    // within a few frames), and once when it goes.
     void Cover(Owner owner, bool covering);
     // Render thread, last in the owner's Draw.
     void Draw(const fusionui::FrameContext& frame);

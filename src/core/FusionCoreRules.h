@@ -3,9 +3,11 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <string_view>
 
 // [Status] bPowerArmorNormalHud's fusion core gauge, from what UpdatePowerArmorHUD feeds the helmet's core dial.
 namespace fusionhud::fusioncore {
+    inline constexpr std::string_view kIcon = "hud.fusioncore";
     // POWER_ARMOR_BATTERY over fNewBatteryCapacity: the inserted core's charge, 0..1.
     inline float Charge(float battery, float capacity) {
         return capacity > 0 && std::isfinite(battery) ? std::clamp(battery / capacity, 0.0F, 1.0F) : 0.0F;

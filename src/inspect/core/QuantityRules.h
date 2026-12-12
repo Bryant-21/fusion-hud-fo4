@@ -2,6 +2,7 @@
 // FO4 crafts and scraps one at a time, so a run repeats the stock step: the player confirms the first, and each later
 // step reopens the stock confirm and answers it.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <span>
 
@@ -28,27 +29,35 @@ namespace fusionhud::inspect::quantity {
         }
         return std::max(most, 0);
     }
+    inline bool Free(std::span<const Requirement> rows) {
+        return std::ranges::none_of(rows, [](const Requirement& row) { return row.perk ? !row.hasPerk : row.need > 0; });
+    }
     inline bool AsksCraft(int craftable) { return craftable > 1; }
     inline bool AsksScrap(int count) { return count > kScrapThreshold; }
     // The picker opens at one for a craft and at the whole stack for a scrap, as openQuantityModal does.
     inline int StartValue(bool scrap, int maximum) { return scrap ? std::max(maximum, 1) : 1; }
 
     struct Runner {
-        static constexpr int kIdleFrames = 30;  // a step that opens no confirm in about half a second was refused
+        using Clock = std::chrono::steady_clock;
+        // A step that opens no confirm in half a second was refused. In time, not frames: at a high frame rate a frame
+        // count ran out before the confirm, at a low one it waited long enough to take a confirm the player opened.
+        static constexpr auto kIdle = std::chrono::milliseconds(500);
         int total{}, done{};
         bool waiting{}, seen{}, accepted{};
-        int idle{};
+        Clock::time_point since{};
+        bool quick{};  // a single free build: its confirm is answered too
 
         void Start(int steps) { *this = {.total = std::max(steps, 0)}; }
+        void StartQuick(Clock::time_point now) { *this = {.total = 1, .waiting = true, .since = now, .quick = true}; }
         void Stop() { *this = {}; }
         bool Active() const { return total > 0; }
         bool First() const { return done == 0; }
-        bool AutoAnswer() const { return Active() && !First() && waiting && !accepted; }
+        bool AutoAnswer() const { return Active() && (quick || !First()) && waiting && !accepted; }
         void Accepted() { accepted = true; }
         void Seen() { seen = true; }
 
         template <class Valid>
-        bool Frame(bool confirmOpen, Valid&& valid) {
+        bool Frame(bool confirmOpen, Clock::time_point now, Valid&& valid) {
             if (!Active()) return false;
             if (waiting) {
                 if (confirmOpen) {
@@ -56,7 +65,7 @@ namespace fusionhud::inspect::quantity {
                     return false;
                 }
                 if (!seen) {
-                    if (++idle > kIdleFrames) Stop();
+                    if (now - since > kIdle) Stop();
                     return false;
                 }
                 const bool stepDone = accepted;
@@ -72,7 +81,7 @@ namespace fusionhud::inspect::quantity {
                 return false;
             }
             waiting = true;
-            idle = 0;
+            since = now;
             return true;
         }
     };

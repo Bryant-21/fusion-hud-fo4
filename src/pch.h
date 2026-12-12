@@ -29,7 +29,7 @@
 namespace fusionhud {
     // write_vfunc publishes the slot before it returns the original, and the main thread keeps running input and menus
     // while hooks install at kGameDataReady, so the original is stored from the slot first (crash: null call under
-    // BSInputEventQueue::StartInputProcessing). Every vtable hook in src/ goes through here (tests/test_hook_slots.cpp).
+    // BSInputEventQueue::StartInputProcessing). Every vtable hook in src/ goes through here.
     template <class Original, class Hook>
     void ArmAndWrite(REL::Relocation<std::uintptr_t> table, std::size_t slot, Original& original, Hook hook) {
         const auto previous = reinterpret_cast<const std::uintptr_t*>(table.address())[slot];

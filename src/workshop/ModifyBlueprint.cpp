@@ -18,6 +18,8 @@ namespace fusionhud::workshop::modify::blueprint {
 namespace {
 constexpr std::uint32_t kSaveTag = 'WBPS';
 constexpr std::uint32_t kRecordVersion = 1;
+// 50 blueprints of 100 pieces stay far under this: a longer record is damaged, too long to allocate or keep.
+constexpr std::uint32_t kMaxRecordBytes = 16u << 20;
 
 std::mutex mutex;
 BlueprintLibrary library;
@@ -74,12 +76,13 @@ std::string_view Placed(RE::TESObjectREFR& ref)
     return {};
 }
 
-const CatalogEntry* EntryFor(const RE::TESObjectREFR& ref, std::span<const CatalogEntry> catalog)
+const CatalogEntry* EntryFor(const RE::TESObjectREFR& ref, const Catalog& catalog)
 {
     const auto object = Identity(ref.GetObjectReference());
     const CatalogEntry* unknown{};
-    for (const auto& entry : catalog) {
-        if (entry.object != object || !entry.placementSupported || entry.recipe.plugin.empty()) continue;
+    for (const auto at : Positions(catalog.byObject, object)) {
+        const auto& entry = catalog.entries[at];
+        if (!entry.placementSupported || entry.recipe.plugin.empty()) continue;
         if (Known(entry)) return &entry;
         if (!unknown) unknown = &entry;
     }
@@ -97,7 +100,7 @@ Footprint FootprintOf(const RE::TESObjectREFR& ref)
     return WorldFootprint(PlacementOf(ref), bounds, ref.refScale / 100.0F);
 }
 
-std::vector<RE::NiPointer<RE::TESObjectREFR>> Candidates(std::span<const CatalogEntry> catalog)
+std::vector<RE::NiPointer<RE::TESObjectREFR>> Candidates(const Catalog& catalog)
 {
     std::vector<RE::NiPointer<RE::TESObjectREFR>> result;
     auto* workshop = Workbench();
@@ -440,7 +443,7 @@ void Advance(float seconds)
 }
 }
 
-std::string Refusal(RE::TESObjectREFR& ref, std::span<const CatalogEntry> catalog)
+std::string Refusal(RE::TESObjectREFR& ref, const Catalog& catalog)
 {
     if (ref.GetFormType() == RE::ENUM_FORM_ID::kACHR) return "an actor";
     if (&ref == Workbench()) return "the workbench";
@@ -452,6 +455,7 @@ std::string Refusal(RE::TESObjectREFR& ref, std::span<const CatalogEntry> catalo
     const auto* entry = EntryFor(ref, catalog);
     if (!entry) return "no recipe";
     if (!Known(*entry)) return "recipe not known";
+    if (!Storable(entry->recipe) || !Storable(entry->object)) return "not from a plugin";
     return {};
 }
 
@@ -462,7 +466,7 @@ bool Selected(std::uint32_t ref)
 
 std::size_t SelectionSize() { return Live().size(); }
 
-bool Toggle(std::uint32_t target, std::span<const CatalogEntry> catalog, std::string& failure)
+bool Toggle(std::uint32_t target, const Catalog& catalog, std::string& failure)
 {
     const RE::NiPointer<RE::TESObjectREFR> ref(RE::TESForm::GetFormByID<RE::TESObjectREFR>(target));
     if (!ref) { failure = "the object is gone"; return false; }
@@ -476,7 +480,7 @@ bool Toggle(std::uint32_t target, std::span<const CatalogEntry> catalog, std::st
     return true;
 }
 
-bool SelectStructure(std::uint32_t target, std::span<const CatalogEntry> catalog, std::string& failure)
+bool SelectStructure(std::uint32_t target, const Catalog& catalog, std::string& failure)
 {
     const auto candidates = Candidates(catalog);
     const auto start = std::ranges::find_if(candidates, [&](const auto& ref) { return ref->GetFormID() == target; });
@@ -489,7 +493,7 @@ bool SelectStructure(std::uint32_t target, std::span<const CatalogEntry> catalog
     return true;
 }
 
-bool Grow(std::span<const CatalogEntry> catalog, std::string& failure)
+bool Grow(const Catalog& catalog, std::string& failure)
 {
     const auto candidates = Candidates(catalog);
     std::vector<Footprint> boxes;
@@ -511,7 +515,7 @@ void ClearSelection()
     highlight.Clear();
 }
 
-std::vector<std::pair<std::string, std::uint32_t>> SelectionCosts(std::span<const CatalogEntry> catalog)
+std::vector<std::pair<std::string, std::uint32_t>> SelectionCosts(const Catalog& catalog)
 {
     std::vector<std::vector<std::pair<std::string, std::uint32_t>>> costs;
     for (const auto& ref : Live())
@@ -525,7 +529,7 @@ BlueprintLibrary Library()
     return library;
 }
 
-bool Save(std::size_t slot, std::span<const CatalogEntry> catalog, std::string& failure)
+bool Save(std::size_t slot, const Catalog& catalog, std::string& failure)
 {
     std::vector<CapturedObject> objects;
     for (const auto& ref : Live()) {
@@ -558,19 +562,21 @@ bool Delete(std::uint64_t id)
     return true;
 }
 
-std::vector<const CatalogEntry*> Resolve(const Blueprint& blueprint, std::span<const CatalogEntry> catalog)
+std::vector<const CatalogEntry*> Resolve(const Blueprint& blueprint, const Catalog& catalog)
 {
     std::vector<const CatalogEntry*> result;
     for (const auto& piece : blueprint.pieces) {
-        const auto found = std::ranges::find_if(catalog, [&](const CatalogEntry& entry) {
-            return entry.recipe == piece.recipe && entry.object == piece.object && entry.placementSupported && Known(entry);
+        const auto positions = Positions(catalog.byObject, piece.object);
+        const auto found = std::ranges::find_if(positions, [&](auto at) {
+            const auto& entry = catalog.entries[at];
+            return entry.recipe == piece.recipe && entry.placementSupported && Known(entry);
         });
-        result.push_back(found != catalog.end() ? &*found : nullptr);
+        result.push_back(found != positions.end() ? &catalog.entries[*found] : nullptr);
     }
     return result;
 }
 
-void Preview(std::uint64_t id, std::span<const CatalogEntry> catalog)
+void Preview(std::uint64_t id, const Catalog& catalog)
 {
     if (id == previewID) return;
     DestroyProxies();
@@ -581,7 +587,7 @@ void Preview(std::uint64_t id, std::span<const CatalogEntry> catalog)
     }
 }
 
-std::string Blocker(std::span<const CatalogEntry> catalog)
+std::string Blocker(const Catalog& catalog)
 {
     const auto blueprint = Previewed();
     if (!blueprint) return "nothing selected";
@@ -605,7 +611,7 @@ std::string Blocker(std::span<const CatalogEntry> catalog)
     return {};
 }
 
-bool Place(std::span<const CatalogEntry> catalog, std::string& failure)
+bool Place(const Catalog& catalog, std::string& failure)
 {
     const auto blueprint = Previewed();
     auto* player = RE::PlayerCharacter::GetSingleton();
@@ -692,6 +698,10 @@ void Save(const F4SE::SerializationInterface* serial)
 bool LoadRecord(const F4SE::SerializationInterface* serial, unsigned type, unsigned version, unsigned length)
 {
     if (type != kSaveTag) return false;
+    if (length > kMaxRecordBytes) {
+        spdlog::error("workshop: blueprint record ({} bytes) damaged; dropped", length);
+        return true;
+    }
     std::string bytes(length, '\0');
     const auto read = serial->ReadRecordData(bytes.data(), length);
     const std::lock_guard lock(mutex);

@@ -4,11 +4,13 @@
 #include "hud/Rewards.h"
 #include "hud/Settings.h"
 #include "hud/Style.h"
+#include "inspect/Inspect.h"
 #include "GameIDs.h"
 #include "fusionframework/Api.h"
 #include "fusionframework/Hooks.h"
 #include "fusionframework/Items.h"
 #include "fusionframework/contracts/B21Legendary.h"
+#include "lists/ItemSorter.h"
 
 #include <RE/B/BGSInventoryInterface.h>
 #include <RE/I/InventoryInterface.h>
@@ -27,6 +29,7 @@ namespace fusionhud::pickups {
             std::uint32_t id{};
             std::string title;
             std::vector<std::string> lines;
+            std::string grant;  // a magazine's perk, a bobblehead's bonus
             int stars{}, count{1};
             bool fresh{};    // FO4 flags the item new: the banner's NEW! header
             bool labeled{};  // the title went through the providers' label (UI thread)
@@ -42,7 +45,7 @@ namespace fusionhud::pickups {
 
         hud::Reward Facts(const Pickup& row) {
             return {.kind = hud::RewardKind::Item, .header = row.fresh ? "$NEW" : "", .title = row.title, .lines = row.lines,
-                    .stars = row.stars, .age = row.age, .id = row.id, .form = row.object, .extra = row.extra.get(), .count = row.count};
+                    .stars = row.stars, .description = row.grant, .age = row.age, .id = row.id, .form = row.object, .extra = row.extra.get(), .count = row.count};
         }
 
         // Game thread. Stars and effect lines are read now, while the stack is the one picked up.
@@ -54,6 +57,7 @@ namespace fusionhud::pickups {
             // Starred effects by slot, then the unstarred lines (unique bonuses).
             std::ranges::stable_sort(legendary.effects, {}, [](const auto& effect) { return effect.stars == 0 ? 6 : effect.stars; });
             for (auto& effect : legendary.effects) row.lines.push_back(std::move(effect.text));
+            row.grant = inspect::Grant(*object).second;
             std::scoped_lock lock(mutex);
             if (std::ranges::any_of(queue, [&](const Pickup& queued) { return queued.object == object && queued.extra.get() == row.extra.get(); }))
                 return true;
@@ -127,9 +131,9 @@ namespace fusionhud::pickups {
         std::scoped_lock lock(mutex);
         if (queue.empty()) return std::nullopt;
         auto& row = queue.front();
-        if (!std::exchange(row.labeled, true)) row.title = pull::LabelOf(row.title).text;
+        if (!std::exchange(row.labeled, true)) row.title = itemsorter::Of(nullptr, pull::LabelOf(row.title).text).name;
         auto facts = Facts(row);
-        const auto shown = rewards::Present(facts, rewards::Current());
+        const auto shown = rewards::Present(facts, rewards::Current(), true);
         const float life = shown.banner ? hud::RewardLife(*shown.banner, style::Family()) : 0.0F;
         // Checked before it ages, so a traditional pickup line gets its one frame to post.
         if (row.age > life) {

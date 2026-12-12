@@ -6,6 +6,7 @@
 #include "hud/Settings.h"
 #include "pipboy/core/Keys.h"
 #include "hud/InputHandlers.h"
+#include "lists/ItemSorter.h"
 
 #include <RE/A/ActorEquipManager.h>
 #include <RE/C/ControlMap.h>
@@ -17,6 +18,57 @@
 #include <vector>
 
 namespace fusionhud::heal {
+    namespace {
+        using EffectFlag = RE::EffectSetting::EffectSettingData::Flag;
+
+        bool IsStimpak(const RE::EffectSetting& base) { return base.data.archetype == RE::EffectArchetypes::ArchetypeID::kStimpak; }
+
+        bool Heals(const RE::EffectSetting& base) {
+            const auto& data = base.data;
+            const bool health = data.archetype == RE::EffectArchetypes::ArchetypeID::kValueModifier &&
+                                data.primaryAV == RE::ActorValue::GetSingleton()->health;
+            return (health || IsStimpak(base)) && !data.flags.any(EffectFlag::kHostile, EffectFlag::kDetrimental, EffectFlag::kRecover);
+        }
+    }
+
+    float Pending(RE::PlayerCharacter& player) {
+        const auto* effects = player.GetActiveEffectList();
+        if (!effects) return 0;
+        using Flag = RE::ActiveEffect::Flags;
+        float total{};
+        for (const auto& active : effects->data) {
+            // A stimpak's magnitude is a percent until the effect starts (kAppliedEffects), points a second after.
+            if (!active || !active->effect || !active->effect->effectSetting || !active->flags.all(Flag::kAppliedEffects) ||
+                active->flags.any(Flag::kInactive, Flag::kDispelled, Flag::kWornOff, Flag::kRemovedEffects))
+                continue;
+            const auto& base = *active->effect->effectSetting;
+            if (Heals(base) && !base.data.flags.any(EffectFlag::kNoDuration))
+                total += Remaining(active->magnitude, active->duration, active->elapsedSeconds);
+        }
+        return total;
+    }
+
+    float Healing(RE::AlchemyItem& item, RE::PlayerCharacter& player, float maximum, bool displayed) {
+        if (item.IsPoison()) return 0;
+        float total{};
+        for (auto* effect : item.listOfEffects) {
+            const auto* base = effect ? effect->effectSetting : nullptr;
+            if (!base) continue;
+            const auto& data = base->data;
+            const bool stimpak = IsStimpak(*base);
+            if (!Heals(*base) || !effect->conditions.IsTrue(&player, &player) || !base->conditions.IsTrue(&player, &player)) continue;
+            float magnitude = effect->data.magnitude;
+            float duration = data.flags.any(EffectFlag::kNoDuration) ? 0.0F : static_cast<float>(effect->data.duration);
+            if (displayed) {
+                RE::nsStatsMenuUtils::GetEffectDisplayInfo(&item, effect, magnitude, duration);
+                // A stimpak's displayed magnitude already covers its duration.
+                if (stimpak || data.flags.any(EffectFlag::kNoDuration)) duration = 0;
+            }
+            total += Restoration(magnitude, duration, stimpak, maximum);
+        }
+        return std::isfinite(total) ? total : 0;
+    }
+
     namespace {
         namespace menurefs = fusionui::fo4::menurefs;
 
@@ -89,35 +141,16 @@ namespace fusionhud::heal {
             return g_loaded && key && !pull::HealBlocked(key) && Gameplay();
         }
 
-        float Healing(RE::AlchemyItem& item, RE::PlayerCharacter& player, float maximum) {
-            if (item.IsPoison()) return 0;
-            const auto* values = RE::ActorValue::GetSingleton();
-            float total{};
-            for (const auto* effect : item.listOfEffects) {
-                const auto* base = effect ? effect->effectSetting : nullptr;
-                if (!base) continue;
-                const auto& data = base->data;
-                using Flag = RE::EffectSetting::EffectSettingData::Flag;
-                using Archetype = RE::EffectArchetypes::ArchetypeID;
-                const bool stimpak = data.archetype == Archetype::kStimpak;
-                if ((!stimpak && (data.archetype != Archetype::kValueModifier || data.primaryAV != values->health)) ||
-                    data.flags.any(Flag::kHostile, Flag::kDetrimental, Flag::kRecover) || !effect->conditions.IsTrue(&player, &player) ||
-                    !base->conditions.IsTrue(&player, &player))
-                    continue;
-                total += Restoration(effect->data.magnitude, data.flags.any(Flag::kNoDuration) ? 0 : effect->data.duration, stimpak, maximum);
-            }
-            return std::isfinite(total) ? total : 0;
-        }
-
-        void UseBest(int key) {
+        // True when it used an item.
+        bool UseBest(int key) {
             auto* player = RE::PlayerCharacter::GetSingleton();
             const auto* values = RE::ActorValue::GetSingleton();
             if (!Available(key) || !player || player->lifeState != 0 || !player->parentCell || !player->Get3D() || !player->inventoryList ||
                 !values || !values->health || !values->rads)
-                return;
+                return false;
             const auto maximum =
                 player->GetPermanentActorValue(*values->health) + player->GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, *values->health);
-            if (!NeedsHealing(player->GetActorValue(*values->health), maximum, player->GetActorValue(*values->rads))) return;
+            if (!NeedsHealing(player->GetActorValue(*values->health), maximum, player->GetActorValue(*values->rads))) return false;
 
             struct Candidate {
                 RE::AlchemyItem* item;
@@ -157,10 +190,14 @@ namespace fusionhud::heal {
                                                           false, true, false, false);
                 spdlog::debug("heal hotkey: use {:08X}, base healing {:.1f}, immediate={}", best.item->GetFormID(), bestHealing, immediate);
                 std::scoped_lock lock(g_useMutex);
-                g_lastUse = Use{std::string(RE::TESFullName::GetFullName(*best.item)), std::max(best.count - 1, 0),
+                g_lastUse = Use{itemsorter::Of(nullptr, RE::TESFullName::GetFullName(*best.item)).name, std::max(best.count - 1, 0),
                                 std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()};
+                return true;
             }
+            return false;
         }
+
+        QuickkeyRelease g_release;
 
         class Watch : public RE::BSInputEventUser {
         public:
@@ -174,26 +211,21 @@ namespace fusionhud::heal {
                 const bool gamepad = event->device == RE::INPUT_DEVICE::kGamepad;
                 const auto code = std::to_underlying(event->GetBSButtonCode());
                 if (gamepad && code == kGamepadKey && event->QReleased()) {
-                    if (release_.Stops()) const_cast<RE::ButtonEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
+                    if (g_release.Stops()) const_cast<RE::ButtonEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
                     return;
                 }
-                if (gamepad && code == kGamepadKey && event->QJustPressed()) release_.Pressed(false);
+                if (gamepad && code == kGamepadKey && event->QJustPressed()) g_release.Pressed(false);
                 if (event->disabled || !event->QJustPressed() || event->handled == RE::InputEvent::HANDLED_RESULT::kStop) return;
                 const auto binding = Read();
                 const auto key = gamepad ? kGamepadKey : binding.key;
                 if (code != key) return;
                 const bool heals = binding.enabled && Available(key);
-                if (gamepad) release_.Pressed(heals);
+                if (gamepad) g_release.Pressed(heals);
                 if (!heals) return;
                 const auto epoch = g_generation.load();
                 if (auto* tasks = F4SE::GetTaskInterface())
-                    tasks->AddTask([epoch, key] {
-                        if (g_generation == epoch) UseBest(key);
-                    });
+                    tasks->AddTask([epoch, key] { g_release.Ran(g_generation == epoch && UseBest(key)); });
             }
-
-        private:
-            QuickkeyRelease release_;  // input thread
         };
     }
 

@@ -4,6 +4,7 @@
 #include "fusionui/Icons.h"
 #include "styles/starfield/Palette.h"
 #include "fusionui/Colorblind.h"
+#include <numbers>
 
 // Positions follow HUDMarkerData::CalculateFloatingMarkerPositionAndVisiblity: only on screen and in front, no edge
 // clamp; FO4's distance fade is already in the marker's alpha.
@@ -58,9 +59,7 @@ namespace fusionui::styles::overlays {
             const auto type = marker.type;
             const std::string_view pack = family == Family::Skyrim ? "skyrim" : family == Family::Starfield ? "starfield"
                                         : family == Family::Fallout3 ? "fo3" : "fnv";
-            if (type == MarkerType::PlayerSet)
-                return family == Family::Skyrim ? "skyrim.tales.pin" : family == Family::Starfield ? "starfield.map.marker.plot"
-                     : family == Family::Fallout3 ? "fo3.marker.x" : "fnv.marker.x";
+            if (type == MarkerType::PlayerSet) return PinArt(family);
             constexpr std::string_view kKeys[]{"compass.quest", "compass.quest.door", "", "compass.location", "compass.teammate",
                                                "compass.powerarmor", "compass.enemy", "compass.enemy.targeted", "compass.enemy.targeted"};
             // Dogmeat keeps the pet art.
@@ -80,23 +79,33 @@ namespace fusionui::styles::overlays {
             Anchor(Edge::Left);
             for (const auto& marker : markers) {
                 const float x = marker.at.x / Scale(), y = marker.at.y / Scale();
-                const auto ink = Fade(marker.hostile ? palette.hostile : palette.hud, alpha * marker.alpha);
+                const auto ink = Fade(marker.hostile ? EnemyInk(palette) : palette.hud, alpha * marker.alpha);
+                const auto mark = quest_markers::Key(family, fusionhud::core::stylemarkers::World(marker));
+                if (family == Family::Fallout4 && !mark.empty()) {
+                    const float size = marker.type == MarkerType::Companion ? 20.0F : 38.0F;
+                    icons::Draw(kit::Canvas(), mark, At(x, y - size / 2), Px(size), ink);
+                    continue;
+                }
                 if (family == Family::Fallout4) {
                     Fo4Marker(marker.type, x, y, ink);
                     continue;
                 }
-                const auto art = Art(family, marker);
+                const auto art = mark.empty() ? Art(family, marker) : mark;
                 if (art.empty()) continue;
                 if (family == Family::Skyrim) {
                     // hudmenu.swf's enemy dot is a quarter of the quest art's size.
                     const bool dot = marker.type == MarkerType::Enemy || marker.type == MarkerType::EnemyTargeted || marker.type == MarkerType::Recon;
-                    SkyrimMarker(art, x, y, dot ? 9.0F : 30.0F, ink);
+                    SkyrimMarker(art, x, y, dot ? 9.0F : mark.empty() ? 30.0F : 34.0F, ink);
                 } else if (family == Family::Starfield) {
                     const bool quest = !marker.hostile && (marker.type == MarkerType::Quest || marker.type == MarkerType::QuestDoor);
-                    icons::Draw(kit::Canvas(), art, At(x, y - 9), Px(18), quest ? Fade(colorblind::Recolor(colorblind::Role::Quest, starfield::kQuest), alpha * marker.alpha) : ink);
-                    Text(x, y - 32, 10, marker.distance, ink, Align::Center);
+                    icons::Draw(kit::Canvas(), art, At(x, y - (mark.empty() ? 9 : 12)), Px(mark.empty() ? 18 : 24), quest ? Fade(colorblind::Recolor(colorblind::Role::Quest, starfield::kQuest), alpha * marker.alpha) : ink);
+                    Text(x, y - (mark.empty() ? 32 : 38), 10, marker.distance, ink, Align::Center);
                 } else {
-                    icons::Draw(kit::Canvas(), art, At(x, y - 9), Px(16), ink);
+                    // Fallout 3 / New Vegas quest marks point down at the target; the art points up, for the compass.
+                    const auto kind = fusionhud::core::stylemarkers::World(marker);
+                    const bool down = !mark.empty() && (kind == quest_markers::Mark::Main || kind == quest_markers::Mark::Side);
+                    icons::Draw(kit::Canvas(), art, At(x, y - (mark.empty() ? 9 : 11)), Px(mark.empty() ? 16 : 22), ink, 1.0F, false,
+                                down ? std::numbers::pi_v<float> : 0.0F);
                 }
             }
         });

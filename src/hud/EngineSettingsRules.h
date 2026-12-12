@@ -16,7 +16,7 @@
 
 namespace fusionhud::enginesettings {
     enum class Control { Stepper = 1, Checkbox = 2 };  // the stock OptionsList movieType
-    enum class Category { Gameplay = 0, Display = 2 };  // the stock SettingsList_mc row
+    enum class Category { None = -1, Gameplay = 0, Display = 2 };  // the stock SettingsList_mc row; None: MOD SETTINGS only
 
     struct Write {
         std::string_view setting;  // "name:Section"
@@ -33,6 +33,8 @@ namespace fusionhud::enginesettings {
         std::vector<Choice> choices;  // a checkbox has exactly [off, on]; every choice writes the same settings
         std::string_view help{};
     };
+    // FusionHUD.toml's, unlike every other row's: its default replaces the game's bPipboyDisableFX without touching the ini.
+    inline constexpr std::string_view kNoPipboyEffects = "bDisableScreenEffects:QuickBoy";
     using Reader = std::function<std::optional<std::string>(std::string_view)>;
     struct Name {
         std::string_view key, section;
@@ -127,16 +129,17 @@ namespace fusionhud::enginesettings {
             Toggle("Screen Space Reflections", "bScreenSpaceReflections:LightingShader"),
             Toggle("Wetness", "bEnableWetnessMaterials:Display"),
             Toggle("Rain Occlusion", "bPrecipitationOcclusion:Display"),
-            // The Pip-Boy screen pass (scanlines, flicker, burst and the screen colour): Interface3D::Renderer::DrawPostFX
-            // reads bPipboyDisableFX every frame and swaps the effect for a plain copy, so it applies live. Inverted: On = vanilla.
             {"Pip-Boy Screen Effects", Control::Checkbox, Category::Display,
-             {{"OFF", {{"bPipboyDisableFX:Pipboy", "1"}}}, {"ON", {{"bPipboyDisableFX:Pipboy", "0"}}}},
+             {{"OFF", {{kNoPipboyEffects, "1"}}}, {"ON", {{kNoPipboyEffects, "0"}}}},
              "The screen distortion, flicker and scanlines (FX) when using the Pip-Boy."},
             // FO4's stock slider is X; its Y scale ships at 0.021 like X.
             Steps("Vertical Look Sensitivity", {"fMouseHeadingYScale:Controls"},
                   {{"50%", {"0.0105"}}, {"75%", {"0.0158"}}, {"100%", {"0.0210"}}, {"125%", {"0.0263"}}, {"150%", {"0.0315"}},
                    {"200%", {"0.0420"}}},
                   Category::Gameplay),
+            Toggle("Compass", "bShowCompass:Interface", Category::None),
+            Toggle("Crosshair", "bCrosshairEnabled:MAIN", Category::None),
+            Toggle("World Markers", "bShowFloatingQuestMarkers:GamePlay", Category::None),
         };
         return catalog;
     }

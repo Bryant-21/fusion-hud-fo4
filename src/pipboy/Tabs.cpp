@@ -29,6 +29,8 @@ constexpr const char* kMovieURL = "Fusion/PipboyTabs.swf";
 constexpr const char* kMovieURLFallback = "Interface/Fusion/PipboyTabs.swf";
 constexpr std::string_view kPipboyMovie = "pipboymenu.swf";
 bool g_itemCardInputInstalled{};
+bool g_tabsOn{};
+bool g_questTabsOn{};
 
 enum class AttachResult { Attached, Deferred, Failed };
 
@@ -86,6 +88,16 @@ std::optional<std::uint32_t> BoundedTabIndex(const Value& value)
         return static_cast<std::uint32_t>(n);
     }
     return std::nullopt;
+}
+
+std::optional<std::uint32_t> ReadFormID(const Value& value)
+{
+    if (value.IsUInt()) return value.GetUInt();
+    if (value.IsInt()) return static_cast<std::uint32_t>(value.GetInt());
+    if (!value.IsNumber()) return std::nullopt;
+    const auto n = value.GetNumber();
+    if (!std::isfinite(n) || n < 0.0 || n > 4294967295.0) return std::nullopt;
+    return static_cast<std::uint32_t>(n);
 }
 
 std::optional<std::vector<std::uint32_t>> ReadIndexArray(const Value& array, std::uint32_t expectedSize)
@@ -168,27 +180,21 @@ public:
     }
 };
 
-class GetQuestCategoriesHandler : public Scaleform::GFx::FunctionHandler {
+class GetQuestCategoryHandler : public Scaleform::GFx::FunctionHandler {
 public:
     void Call(const Params& params) override
     {
-        auto* data = RE::TESDataHandler::GetSingleton();
-        if (!params.movie || !params.retVal || !data) return;
-        params.movie->CreateArray(params.retVal);
-        for (const auto* quest : data->GetFormArray<RE::TESQuest>()) {
-            if (!quest) continue;
-            const auto category = pull::PipboyQuestCategory(quest).value_or(static_cast<int>(core::ClassifyFo4QuestType(quest->data.questType)));
-            Value row;
-            params.movie->CreateObject(&row);
-            row.SetMember("formID", Value(quest->formID));
-            row.SetMember("category", Value(static_cast<std::uint32_t>(category)));
-            // Miscellaneous-type quests reach DATA only as objectives of one engine row; the child
-            // splits them into rows of their own, titled with this name.
-            if (quest->data.questType == 6) {
-                const std::string name(RE::TESFullName::GetFullName(*quest));
-                if (!name.empty()) row.SetMember("name", Value(name.c_str()));
-            }
-            params.retVal->PushBack(row);
+        if (!params.movie || !params.retVal || params.argCount < 1 || !params.args) return;
+        const auto id = ReadFormID(params.args[0]);
+        const auto* quest = id ? RE::TESForm::GetFormByID<RE::TESQuest>(*id) : nullptr;
+        if (!quest) return;
+        params.movie->CreateObject(params.retVal);
+        params.retVal->SetMember("category", Value(core::QuestTab(pull::PipboyQuestCategory(quest), quest->data.questType)));
+        // Miscellaneous-type quests reach DATA only as objectives of one engine row; the child
+        // splits them into rows of their own, titled with this name.
+        if (quest->data.questType == 6) {
+            const std::string name(RE::TESFullName::GetFullName(*quest));
+            if (!name.empty()) params.retVal->SetMember("name", Value(name.c_str()));
         }
     }
 };
@@ -300,7 +306,7 @@ RegisterDataLayoutHandler g_registerDataLayout;
 ClearDataLayoutHandler g_clearDataLayout;
 DataDisplayTabHandler g_dataDisplayTab;
 GetNewItemsHandler g_getNewItems;
-GetQuestCategoriesHandler g_getQuestCategories;
+GetQuestCategoryHandler g_getQuestCategory;
 GetEffectTimersHandler g_getEffectTimers;
 CompleteHandler g_complete;
 IoErrorHandler g_ioError;
@@ -347,15 +353,17 @@ AttachResult EnsureAttached(Movie& movie, std::string_view url, std::string* rea
         code.SetMember("clearDataLayout", clearDataFn);
         movie.CreateFunction(&dataDisplayTabFn, &g_dataDisplayTab);
         code.SetMember("dataDisplayTab", dataDisplayTabFn);
+        code.SetMember("tabsArmed", Value(g_tabsOn));
+        code.SetMember("questTabsArmed", Value(g_questTabsOn));
         code.SetMember("invTabsArmed", Value(itemtabs::Armed()));
         code.SetMember("classifyArmed", Value(itemclass::Armed()));
         code.SetMember("newItemsArmed", Value(newitems::Armed()));
         Value getNewItemsFn;
         movie.CreateFunction(&getNewItemsFn, &g_getNewItems);
         code.SetMember("getNewItems", getNewItemsFn);
-        Value questCategoriesFn;
-        movie.CreateFunction(&questCategoriesFn, &g_getQuestCategories);
-        code.SetMember("getQuestCategories", questCategoriesFn);
+        Value questCategoryFn;
+        movie.CreateFunction(&questCategoryFn, &g_getQuestCategory);
+        code.SetMember("getQuestCategory", questCategoryFn);
         Value effectTimersFn;
         movie.CreateFunction(&effectTimersFn, &g_getEffectTimers);
         code.SetMember("getEffectTimers", effectTimersFn);
@@ -500,15 +508,17 @@ public:
 };
 }
 
-void Install()
+void Install(bool tabsOn, bool questTabsOn)
 {
     if (g_installed) return;
+    g_tabsOn = tabsOn;
+    g_questTabsOn = questTabsOn;
     const auto* scaleform = F4SE::GetScaleformInterface();
     if (!scaleform || !F4SE::GetTaskInterface()) {
         spdlog::error("Pip-Boy tabs: F4SE Scaleform or task interface missing");
         return;
     }
-    g_itemCardInputInstalled = pipboy::InstallItemCardInput();
+    if (tabsOn) g_itemCardInputInstalled = pipboy::InstallItemCardInput();
     scaleform->Register(kRegistration, OnMovieLoaded);
     spdlog::info("Pip-Boy tabs: PipboyMenu.swf loader registered");
     if (auto* ui = RE::UI::GetSingleton())

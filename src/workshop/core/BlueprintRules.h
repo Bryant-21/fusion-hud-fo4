@@ -65,6 +65,14 @@ struct BlueprintLibrary {
 // Fusion HUD's own caps, chosen rather than measured.
 inline constexpr std::size_t kMaxBlueprintPieces = 100, kMaxBlueprints = 50, kMaxBlueprintName = 25;
 
+// A form a saved piece can name. Selection refuses anything else: one piece the load refuses makes the whole library
+// unreadable, and an unreadable library blocks every later save or delete.
+inline bool Storable(const FormKey& form)
+{
+    return !form.plugin.empty() && form.plugin.size() <= 260 && form.plugin.find_first_of("/\\\0", 0, 3) == std::string::npos &&
+        form.object != 0 && form.object <= 0xFFFFFF;
+}
+
 // A selected object as capture sees it. bottom is the world height of its lowest bound corner.
 struct CapturedObject {
     FormKey recipe, object;
@@ -276,8 +284,7 @@ inline std::optional<BlueprintLibrary> DecodeBlueprints(const nlohmann::json& so
         if (!value.is_object() || !value.contains("plugin") || !value["plugin"].is_string() || !value.contains("object") ||
             !value["object"].is_number_unsigned() || value["object"].get<std::uint64_t>() > 0xFFFFFF) return false;
         form = {value["plugin"].get<std::string>(), value["object"].get<std::uint32_t>()};
-        return !form.plugin.empty() && form.plugin.size() <= 260 && form.plugin.find_first_of("/\\\0", 0, 3) == std::string::npos &&
-            form.object != 0;
+        return Storable(form);
     };
     const auto vector = [](const nlohmann::json& value, Vec3& v) {
         if (!value.is_array() || value.size() != 3 || !std::ranges::all_of(value, [](const auto& n) { return n.is_number(); })) return false;

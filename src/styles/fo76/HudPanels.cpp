@@ -3,6 +3,7 @@
 #include "core/IconRuns.h"
 #include "core/InventoryRows.h"
 #include "core/HoverCardRules.h"
+#include "fusionhud/QuickLootPlace.h"
 #include "styles/fo76/ChallengeTimeline.h"
 #include "styles/fo76/HudWidgets.h"
 #include "styles/fo76/RewardTimelines.h"
@@ -30,20 +31,11 @@ namespace fusionui::fo76::hud {
         constexpr ImU32 kFlyoutBar = IM_COL32(8, 10, 12, 255);
         constexpr ImU32 kFanfare = IM_COL32(24, 28, 29, 255);
 
-        // AnnounceEventWidget filters: names drop 3 with blur 4, titles and descriptions drop 2 with blur 4, fanfare
-        // names add a #181c1d inner drop.
-        constexpr DropShadow kNameShadow{kBlack, 45.0F, 3.0F, 4.0F, 1.0F};
-        constexpr DropShadow kSoft{kBlack, 45.0F, 2.0F, 4.0F, 1.0F};
-        constexpr DropShadow kFanfareInner{kFanfare, 45.0F, 2.0F, 2.0F, 1.0F};
-        constexpr DropShadow kFanfareSoft{kFanfare, 45.0F, 2.0F, 4.0F, 1.0F};
-        constexpr Fx kFanfareName{&kShadow, &kFanfareInner};
-        constexpr Fx kFanfareType{&kShadow, &kFanfareSoft};
-        constexpr DropShadow kReviveTimer{kBlack, 45.0F, 3.0F, 0.0F, 1.0F};
-        constexpr DropShadow kRolloverInner{kBlack, 225.0F, 1.0F, 4.0F, 0.5F};
+        // Shadows: names drop 3 with blur 4, titles and descriptions drop 2 with blur 4; fanfare names add a #181c1d inner drop.
 
         void LootPanel(float left, float top, float right, float bottom, float alpha) {
             const auto scheme = theme::Scheme();
-            Panel(left, top, right, bottom, Fade(theme::SchemeLook(scheme, theme::LootBody, IM_COL32(8, 20, 26, 110)), alpha),
+            Panel(left, top, right, bottom, Fade(modern::theme::SchemeFill(theme::SchemeLook(scheme, theme::LootBody, IM_COL32(8, 20, 26, 110))), alpha),
                   Fade(theme::SchemeLook(scheme, theme::LootStroke, IM_COL32(4, 16, 28, 220)), alpha));
         }
 
@@ -54,9 +46,9 @@ namespace fusionui::fo76::hud {
             list->AddRectFilledMultiColor(fo4::Stage(solid, y0), fo4::Stage(x1, y1), c, clear, clear, c);
         }
 
-        // HUDAnnounceEventWidget: the clip plays its roll-on label to the stop frame, holds until the show timer runs
-        // out, then plays its roll-off label. The timer comes from the engine (fanfareTypes), not the movie: at least
-        // kShow and never shorter than the roll-on. LOCATION DISCOVERED plays straight through. 30 fps.
+        // Each announcement plays its roll-on to the stop frame, holds until the show timer runs out, then plays its
+        // roll-off. The timer is at least kShow and never shorter than the roll-on; LOCATION DISCOVERED plays straight through.
+        // 30 fps.
         constexpr float kShow = 4.0F;
         using Segments = core::hud::ClipSegments;
         Segments SegmentsOf(const Reward& reward, bool described) {
@@ -99,65 +91,74 @@ namespace fusionui::fo76::hud {
         const auto ink = palette.hud;
         const auto description = [&](float top) {
             if (descA <= 0) return;
-            // Desc_tf: 22 px #FFFFCB, centred, wrapping at 700.
+            // Description: 22 px #FFFFCB, centred, wrapping at 700.
             for (const auto& line : Wrap(reward.description, 22 * kCapEm, 700)) {
-                Caps(960, top, 22 * kCapEm, line, Fade(Tint(kCream, palette), descA), false, Align::Center, 0.0F, {&kSoft});
+                Caps(960, top, 22 * kCapEm, line, Fade(Tint(kCream, palette), descA), false, Align::Center, 0.0F, kDrop);
                 top += 27;
             }
         };
         switch (reward.kind) {
         case RewardKind::Legendary: {
-            // uniqueItemContainer tracks: NewAnim_mc (header), FanfareInternal_mc (bar, name, stars),
-            // FanfareDescription_mc (lines). The nested clips' own roll-ons are not replayed.
+            // Three tracks: header, bar with name and stars, description lines. The nested clips' own roll-ons are not replayed.
             Anchor(Edge::Left);
             const float body = at(LegendaryClip::FanfareInternal), lines = at(LegendaryClip::FanfareDescription);
-            if (!reward.header.empty()) Caps(44, 397, 16, reward.header, Fade(ink, at(LegendaryClip::NewAnim)), false, Align::Left, 4.5F, {&kSoft});
+            if (!reward.header.empty()) Caps(44, 397, 16, reward.header, Fade(ink, at(LegendaryClip::NewAnim)), false, Align::Left, 4.5F, kDrop);
             FadeBar(0, 380, 438, 426, 465, IM_COL32(0, 0, 0, 255), body);
-            Caps(42, 437, 17, reward.title, Fade(ink, body), false, Align::Left, 0.0F, {&kFanfareInner});
+            Caps(42, 437, 17, reward.title, Fade(ink, body), false, Align::Left, 0.0F, kDrop);
             if (reward.stars > 0) Icon("legendary.star", 448, 441, 96, IM_COL32(0, 0, 0, 255), body * 0.12F);
             for (int i = 0; i < reward.stars; ++i) Icon("legendary.star", 396 + 51.5F * static_cast<float>(i), 441.5F, 54, ink, body, kDrop);
             float top = 475;
             for (const auto& line : reward.lines) {
-                Caps(46, top, 14, line, Fade(ink, lines), false, Align::Left, 0.0F, {&kFanfareInner});
+                Caps(46, top, 14, line, Fade(ink, lines), false, Align::Left, 0.0F, kDrop);
                 top += 25;
+            }
+            // What the item grants (a magazine's perk), with the effect lines.
+            for (const auto& line : Wrap(reward.description, 13, 560)) {
+                Caps(46, top, 13, line, Fade(Tint(kCream, palette), lines), false, Align::Left, 0.0F, kDrop);
+                top += 22;
             }
             break;
         }
         case RewardKind::Rewards: {
-            // FanfareType_mc, then FanfareName_mc1..6 staggered in (later rows reuse the sixth's track).
+            // The type header, then up to six names staggered in (later rows reuse the sixth's track).
             Anchor(Edge::Center);
-            Caps(960, 230 - lift, 19, reward.header, Fade(Tint(kGold, palette), at(RewardsClip::FanfareType)), true, Align::Center, 0.0F, kFanfareType);
+            Caps(960, 230 - lift, 19, reward.header, Fade(Tint(kGold, palette), at(RewardsClip::FanfareType)), true, Align::Center, 0.0F, kDrop);
             const std::span<const std::uint8_t> rows[] = {RewardsClip::FanfareName1, RewardsClip::FanfareName2, RewardsClip::FanfareName3,
                                                           RewardsClip::FanfareName4, RewardsClip::FanfareName5, RewardsClip::FanfareName6};
             float top = 256 - lift;
             for (std::size_t i = 0; i < reward.lines.size(); ++i) {
-                Caps(960, top, 17, reward.lines[i], Fade(ink, at(rows[std::min<std::size_t>(i, 5)])), true, Align::Center, 0.0F, kFanfareType);
+                Caps(960, top, 17, reward.lines[i], Fade(ink, at(rows[std::min<std::size_t>(i, 5)])), true, Align::Center, 0.0F, kDrop);
                 top += 26.4F;
+            }
+            // What the item grants (a magazine's perk), in the description's cream, with the last row.
+            const float grantA = at(rows[std::min<std::size_t>(reward.lines.size(), 5)]);
+            for (const auto& line : Wrap(reward.description, 13, 620)) {
+                Caps(960, top + 4, 13, line, Fade(Tint(kCream, palette), grantA), false, Align::Center, 0.0F, kDrop);
+                top += 22;
             }
             break;
         }
         case RewardKind::QuestStarted:
-            // AnnounceActiveQuestNew: Title_tf 26 #F5CB5B, Name_tf 42, then the description.
-            // Title_mc goes at frame 132 and Desc_mc takes its place at 134; Name_mc and the Vault Boy stay to the roll-off.
+            // Title 26 #F5CB5B, name 42, then the description. The title goes at frame 132 and the description takes its place at
+            // 134; the name and the Vault Boy stay to the roll-off.
             Anchor(Edge::Center);
             descA = at(QuestStartedClip::Desc);
-            Caps(960, 153 + kDrop76, 19, reward.header, Fade(Tint(kGold, palette), at(QuestStartedClip::Title)), true, Align::Center, 0.0F, {&kSoft});
+            Caps(960, 153 + kDrop76, 19, reward.header, Fade(Tint(kGold, palette), at(QuestStartedClip::Title)), true, Align::Center, 0.0F, kDrop);
             Caps(960, 183 + kDrop76, 31, reward.title, Fade(Tint(kCream, palette), at(QuestStartedClip::Name)), true, Align::Center, 0.0F,
-                 {&kNameShadow});
+                 kDrop);
             description(186 + kDrop76);
-            // No QuestVaultBoy_mc: the quest's own animated Vault Boy plays in FO4's notification.
+            // No Vault Boy here: the quest's own animated one plays in FO4's notification.
             if (!reward.prompt.empty())
-                Caps(960, 590, 20 * kCapEm, reward.prompt, Fade(Tint(kCream, palette), at(QuestStartedClip::Name)), false, Align::Center, 0.0F, {&kSoft});
+                Caps(960, 590, 20 * kCapEm, reward.prompt, Fade(Tint(kCream, palette), at(QuestStartedClip::Name)), false, Align::Center, 0.0F, kDrop);
             break;
         case RewardKind::EventCompleted:
         case RewardKind::QuestCompleted:
-            // QuestCompleteContainer: FanfareType header, FanfareName bold 42 in #F5CB5B, then the description.
-            // With a description the clip plays rollOnDesc / rollOffDesc, where all three rise and fall together.
+            // Type header, name bold 42 in #F5CB5B, then the description. With a description all three rise and fall together.
             Anchor(Edge::Center);
             descA = at(QuestCompletedClip::FanfareDescription);
-            Caps(960, 145 + kDrop76, 18, reward.header, Fade(ink, at(QuestCompletedClip::FanfareType)), true, Align::Center, 0.0F, kFanfareType);
+            Caps(960, 145 + kDrop76, 18, reward.header, Fade(ink, at(QuestCompletedClip::FanfareType)), true, Align::Center, 0.0F, kDrop);
             Caps(960, 176 + kDrop76, 30, reward.title, Fade(reward.kind == RewardKind::QuestCompleted ? Tint(kGold, palette) : ink, at(QuestCompletedClip::FanfareName)), true,
-                 Align::Center, 0.0F, kFanfareName);
+                 Align::Center, 0.0F, kDrop);
             description(180 + kDrop76);
             break;
         case RewardKind::Discovered:
@@ -176,14 +177,13 @@ namespace fusionui::fo76::hud {
         constexpr float kIconY = 726.4F;
         if (pose.iconAlpha > 0)
             icons::Draw(fo4::Canvas(), update.icon, fo4::Stage(901, kIconY), fo4::Px(52 * pose.iconScale), Tint(kGold), alpha * pose.iconAlpha, true);
-        // CurrencyBase_tf: Brush Script 57 px, #F5CB5B, left at 939.2; it rolls from `before` to `before + change`.
-        // Brush Script is a commercial font, so Roboto Condensed Bold stands in, its caps centred on the icon: the
-        // SWF's field top (715.2) only centres Brush Script's metrics.
+        // Total: 57 px #F5CB5B, left at 939.2; it rolls from `before` to `before + change`. Roboto Condensed Bold stands in for
+        // the commercial script face, its caps centred on the icon.
         const int total = update.before + static_cast<int>(static_cast<float>(update.change) * pose.roll);
         const float totalTop = kIconY - 57 * kCapEm / 2;
         if (pose.totalAlpha > 0)
             Caps(939.2F + pose.totalDx, totalTop, 57 * kCapEm, std::to_string(total), Fade(Tint(kGold), alpha * pose.totalAlpha), true, Align::Left, 0.0F, kDrop);
-        // Sign_tf / CurrencyChange_tf: 41 px #FFFFCB, 49 under the total as in the SWF.
+        // Sign and change: 41 px #FFFFCB, 49 under the total.
         if (pose.changeAlpha > 0 && update.change != 0) {
             const float top = totalTop + 49 + pose.changeDy, a = alpha * pose.changeAlpha;
             Caps(932.9F, top, 41 * kCapEm, update.change > 0 ? "+" : "-", Fade(Tint(kCream), a), true, Align::Left, 0.0F, kDrop);
@@ -199,7 +199,7 @@ namespace fusionui::fo76::hud {
         if (a <= 0) return;
         const float dx = -120.0F * (1.0F - EaseOut(progress.age / kFlyoutIn));
         FadeBar(0, 560 + dx, 700 + dx, 547, 603, kFlyoutBar, a);
-        Caps(68 + dx, 568, 17, progress.text, Fade(Tint(IM_COL32(244, 202, 91, 255)), a), false, Align::Left, 0.0F, kGlowOnly);
+        Caps(68 + dx, 568, 17, progress.text, Fade(Tint(IM_COL32(244, 202, 91, 255)), a), false, Align::Left, 0.0F, kDrop);
         Caps(578 + dx, 560, 28, std::format("{}/{}", progress.current, progress.total), Fade(Tint(kCream), a), true, Align::Right, 0.0F, kDrop);
     }
 
@@ -216,8 +216,8 @@ namespace fusionui::fo76::hud {
         };
         FadeBar(0, 320 + blade, 700 + blade, 634, 737, kFlyoutBar, alpha * At(kBladeAlpha, f));
         Caps(68 + At(kHeaderDx, f), 663, 22, done.header, Fade(Tint(IM_COL32(244, 202, 91, 255)), alpha * At(kHeaderAlpha, f)), true,
-             Align::Left, 0.0F, kGlowOnly);
-        Caps(69, 697 + At(kTextDy, f), 17, done.text, Fade(Tint(kCream), alpha * At(kTextAlpha, f)), false, Align::Left, 0.0F, kGlowOnly);
+             Align::Left, 0.0F, kDrop);
+        Caps(69, 697 + At(kTextDy, f), 17, done.text, Fade(Tint(kCream), alpha * At(kTextAlpha, f)), false, Align::Left, 0.0F, kDrop);
         if (done.rewardImage) {
             const float hw = 33.5F * iconScale, hh = 43.5F * iconScale;
             fo4::Canvas()->AddImage(done.rewardImage, fo4::Stage(595.5F - hw, 685.5F - hh), fo4::Stage(595.5F + hw, 685.5F + hh), {0, 0},
@@ -236,11 +236,11 @@ namespace fusionui::fo76::hud {
         const float pitch = std::max(look.compact ? side + 12 : 76.0F, pictures ? side + 20 : 0.0F);
         float top = 862 - pitch * static_cast<float>(team.size());
         const float rounding = look.shape == TeamLook::Shape::Circle ? side / 2 : look.shape == TeamLook::Shape::Rounded ? side * 0.15F : 0.0F;
-        // HUDPartyListEntry LeaderIcon_mc (shape 90, r 11.1 at 0.713) and Meter_mc (shape 93): #181C1D at 66 %.
+        // Leader icon (r 11.1 at 0.713) and meter: #181C1D at 66 %.
         const bool dark = theme::DarkBackers(theme::Scheme());
         constexpr ImU32 kPartyBacker = IM_COL32(0x18, 0x1C, 0x1D, 168);
         for (const auto& member : team) {
-            const auto color = member.downed ? palette.hostile : palette.hud;
+            const auto color = member.downed ? WarningInk(palette) : uicolors::Color(uicolors::Role::Friendly, palette.hud);
             const float health = std::clamp(member.health, 0.0F, 1.0F), rads = std::clamp(member.rads, 0.0F, 1.0F - health);
             const float px0 = look.compact && look.shape == TeamLook::Shape::Circle ? 79.0F : 73.0F, py0 = top, px1 = px0 + side, py1 = top + side;
             if (pictures) {
@@ -268,13 +268,13 @@ namespace fusionui::fo76::hud {
                     }
                     if (rads > 0) {
                         list->PathArcTo(center, r, -kTau / 4 - kTau * rads, -kTau / 4, 24);
-                        list->PathStroke(Fade(palette.hostile, alpha), 0, fo4::Px(4));
+                        list->PathStroke(Fade(RadsInk(palette), alpha), 0, fo4::Px(4));
                     }
                 } else {
                     Panel(px1 + 6, py0, px1 + 12, py1, Fade(kTrack, alpha), Fade(kBlack, alpha));
                     const float inner = side - 2;
                     if (health > 0) Box(px1 + 7, py1 - 1 - inner * health, px1 + 11, py1 - 1, Fade(color, alpha));
-                    if (rads > 0) Box(px1 + 7, py0 + 1, px1 + 11, py0 + 1 + inner * rads, Fade(palette.hostile, alpha));
+                    if (rads > 0) Box(px1 + 7, py0 + 1, px1 + 11, py0 + 1 + inner * rads, Fade(RadsInk(palette), alpha));
                 }
                 top += pitch;
                 continue;
@@ -282,15 +282,15 @@ namespace fusionui::fo76::hud {
             const float textX = pictures ? px1 + 29 : 171, iconX = pictures ? px1 + 11 : 153;
             if (member.leader) {
                 list->AddCircleFilled(fo4::Stage(iconX, top + 10.5F), fo4::Px(dark ? 7.9F : 9.0F), Fade(dark ? kPartyBacker : IM_COL32(10, 12, 12, 255), alpha));
-                Icon("legendary.star", iconX, top + 10.5F, 12, color, alpha, kGlowOnly);
+                Icon("legendary.star", iconX, top + 10.5F, 12, color, alpha, kDrop);
             } else {
                 Icon("hud.team.link", iconX, top + 10.5F, 16, color, alpha, kDrop);
             }
-            Caps(textX, top + 4, 15, member.name, Fade(color, alpha), false, Align::Left, 0.0F, kText);
+            Caps(textX, top + 4, 15, member.name, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
             float x = textX + CapsWidth(15, member.name) + 8;
             if (member.level >= 0) {
                 const auto level = std::format("[{}]", member.level);
-                Caps(x, top + 4, 15, level, Fade(color, alpha), false, Align::Left, 0.0F, kText);
+                Caps(x, top + 4, 15, level, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
                 x += CapsWidth(15, level) + 6;
                 if (member.levelUp) {
                     Box(x, top + 3, x + 15, top + 18, Fade(color, alpha));
@@ -307,38 +307,36 @@ namespace fusionui::fo76::hud {
             });
             Box(barX0, top + 24, barX1, top + 30, Fade(dark ? kPartyBacker : IM_COL32(20, 21, 18, 230), alpha));
             if (health > 0) Box(barX0 + 1, top + 25, barX0 + 1 + 164 * health, top + 28, Fade(color, alpha));
-            if (rads > 0) Box(barX0 + 1 + 164 * (1 - rads), top + 25, barX0 + 165, top + 28, Fade(palette.hostile, alpha));
-            Caps(textX, top + 35, 10.5F, member.subtitle, Fade(color, alpha), false, Align::Left, 0.0F, kText);
+            if (rads > 0) Box(barX0 + 1 + 164 * (1 - rads), top + 25, barX0 + 165, top + 28, Fade(RadsInk(palette), alpha));
+            Caps(textX, top + 35, 10.5F, member.subtitle, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
             top += pitch;
         }
     }
 
     void RevivePrompt(const Revive& revive, float alpha) {
         Anchor(Edge::Center);
-        Caps(960, 710, 22, Upper(revive.title), Fade(Tint(kCream), alpha), true, Align::Center, 0.0F, kHaloOnly);
-        Caps(960, 760, 22, std::format("{}s", revive.seconds), Fade(Tint(kCream), alpha), true, Align::Center, 0.0F, {&kReviveTimer});
-        Caps(960, 812, 16, revive.hint, Fade(Tint(IM_COL32(211, 214, 173, 255)), alpha), false, Align::Center, 0.0F, kGlowOnly);
+        Caps(960, 710, 22, Upper(revive.title), Fade(Tint(kCream), alpha), true, Align::Center, 0.0F, kDrop);
+        Caps(960, 760, 22, std::format("{}s", revive.seconds), Fade(Tint(kCream), alpha), true, Align::Center, 0.0F, kDrop);
+        Caps(960, 812, 16, revive.hint, Fade(Tint(IM_COL32(211, 214, 173, 255)), alpha), false, Align::Center, 0.0F, kDrop);
         if (revive.hold > 0) Meter(880, 840, 1040, 851, revive.hold, Tint(kCream), alpha);
     }
 
-    // WEIGHT / VALUE / CONDITION card; lines < 0 are left out.
-    float StatsCard(float left, float top, float right, float weight, int value, float condition, ImU32 ink, float alpha,
-                    float damage = -1, float armor = -1) {
+    float StatsCard(float left, float top, float right, std::span<const fusionhud::hovercard::Stat> rows, float condition, ImU32 ink, float alpha) {
         constexpr float kLine = 28;
-        const auto rows = fusionhud::hovercard::Stats(damage, armor, weight, value);
         const int lines = static_cast<int>(rows.size()) + (condition >= 0);
         const float bottom = top + 8 + kLine * static_cast<float>(lines);
         LootPanel(left, top, right, bottom, alpha);
         const auto hud = Fade(ink, alpha);
         float line = top + 10;
         for (const auto& row : rows) {
-            Caps(left + 14, line + 2, 15, Upper(row.label), hud, false, Align::Left, 0.0F, kGlowOnly);
-            Caps(right - 14, line + 2, 15, row.value, hud, true, Align::Right, 0.0F, kGlowOnly);
-            Icon(row.icon, right - 26 - CapsWidth(15, row.value, true), line + 9, 18, ink, alpha, kGlowOnly);
+            const float taken = CapsWidth(15, row.value, true) + (row.icon.empty() ? 8.0F : 30.0F);
+            Caps(left + 14, line + 2, 15, Ellipsize(Upper(row.label), 15, right - left - 28 - taken), hud, false, Align::Left, 0.0F, kDrop);
+            Caps(right - 14, line + 2, 15, row.value, hud, true, Align::Right, 0.0F, kDrop);
+            if (!std::string_view(row.icon).empty()) Icon(row.icon, right - 26 - CapsWidth(15, row.value, true), line + 9, 18, ink, alpha, kDrop);
             line += kLine;
         }
         if (condition >= 0) {
-            Caps(left + 14, line + 2, 15, fusionhud::i18n::Text("$FusionHUD_ConditionCaps", "CONDITION"), hud, false, Align::Left, 0.0F, kGlowOnly);
+            Caps(left + 14, line + 2, 15, fusionhud::i18n::Text("$FusionHUD_ConditionCaps", "CONDITION"), hud, false, Align::Left, 0.0F, kDrop);
             Panel(right - 104, line + 4, right - 14, line + 14, 0, hud);
             Box(right - 102, line + 6, right - 102 + 86 * std::clamp(condition, 0.0F, 1.0F), line + 12, hud);
         }
@@ -347,64 +345,88 @@ namespace fusionui::fo76::hud {
 
     void QuickLootPanel(const QuickLoot& loot, const Palette& palette, float alpha) {
         Anchor(Edge::Center);
-        constexpr float kLeft = 1015, kRight = 1423, kTop = 398, kBottom = 666, kFooter = 635, kPitch = 45;
-        constexpr float kRowCap = 21.3F;  // $MAIN_Font 20 at 1.5
+        constexpr float kRight = 1423, kTop = 398, kBottom = 666, kFooter = 635, kPitch = 45;
+        const bool under = loot.components == LootComponents::Below;
+        const float taller = under ? fusionhud::quicklootplace::kFo76Under : 0.0F;
+        const auto [left, top, pitch, up, pageRows] = fusionhud::quicklootplace::Of(core::hudlayout::Family::Fo76, {loot.pageRows, under, loot.iconScale});
+        const int page = std::max(5, pageRows);
+        const int tall = !loot.fit ? page : std::clamp(static_cast<int>(loot.rows.size()), 1, pageRows);
+        const float down = pitch * static_cast<float>(std::max(0, pageRows - 5) - (page - tall)) - up + 5 * taller;
+        constexpr float kRowCap = 21.3F;  // font 20 at 1.5
         constexpr float kColumn = 64, kColumnCap = 15, kIcon = 30;
-        // QuickContainerItem / WeightText: #FFFFCB body text, #F5CB5B header (GlobalFunc COLOR_TEXT_BODY / _HEADER).
-        const auto cream = Tint(kCream, palette), hud = Fade(cream, alpha);
+        // #FFFFCB body text, #F5CB5B header.
+        // Stealing: the whole box in the hostile colour, where a scheme's own inks would stay.
+        const auto tint = [&](ImU32 color) {
+            return loot.crime ? (WarningInk(palette) & ~IM_COL32_A_MASK) | (color & IM_COL32_A_MASK) : Tint(color, palette);
+        };
+        const auto cream = tint(kCream), hud = Fade(cream, alpha);
         const auto scheme = theme::Scheme();
-        const bool columns = std::ranges::any_of(loot.rows, [](const LootRow& r) { return r.weight >= 0 || r.value >= 0; });
-        const bool cnd = columns && std::ranges::any_of(loot.rows, [](const LootRow& r) { return r.condition >= 0; });
-        const int count = columns ? 3 + cnd : 0;
+        const bool values = std::ranges::any_of(loot.rows, [](const LootRow& r) { return r.weight >= 0 || r.value >= 0; });
+        std::vector<std::size_t> kinds;
+        for (const std::size_t kind : {2u, 1u, 0u})
+            if (values && loot.columns[kind]) kinds.push_back(kind);
+        const bool cnd = values && std::ranges::any_of(loot.rows, [](const LootRow& r) { return r.condition >= 0; });
+        const int count = static_cast<int>(kinds.size()) + cnd;
+        const bool columns = count > 0;
         const float wide = kColumn * static_cast<float>(count), panelRight = kRight + wide, columnsRight = 1405 + wide;
-        Caps(1033, 368, kRowCap, Ellipsize(Upper(loot.title), kRowCap, (columns ? columnsRight - wide - 8 : kRight) - 1033, true),
-             Fade(Tint(kGold, palette), alpha), true, Align::Left, 0.0F, kText);
+        Caps(1033, top, kRowCap, Ellipsize(Upper(loot.title), kRowCap, (columns ? columnsRight - wide - 8 : kRight) - 1033, true),
+             Fade(tint(kGold), alpha), true, Align::Left, 0.0F, kDrop);
         if (columns) {
-            const std::array<std::string, 4> headings{"V/W", fusionhud::i18n::Text("$ItemInfo_VAL", "VAL"), fusionhud::i18n::Text("$ItemInfo_WT", "WT"),
-                                                      fusionhud::i18n::Text("$ItemInfo_CND", "CND")};
-            for (int c = 0; c < count; ++c)
-                Caps(columnsRight - kColumn * static_cast<float>(c), 380, 12, headings[static_cast<std::size_t>(c)], hud, true, Align::Right, 0.0F, kDrop);
+            const std::array<std::string, 3> stock{fusionhud::i18n::Text("$ItemInfo_WT", "WT"), fusionhud::i18n::Text("$ItemInfo_VAL", "VAL"), "V/W"};
+            for (int c = 0; c < count; ++c) {
+                const auto kind = static_cast<std::size_t>(c) < kinds.size() ? kinds[static_cast<std::size_t>(c)] : 3;
+                const auto heading = kind == 3 ? fusionhud::i18n::Text("$ItemInfo_CND", "CND") : !loot.headings[kind].empty() ? loot.headings[kind] : stock[kind];
+                Caps(columnsRight - kColumn * static_cast<float>(c), 380 - up, 12, heading, hud, true, Align::Right, 0.0F, kDrop);
+                if (loot.dividers) {
+                    const float line = columnsRight - kColumn * static_cast<float>(c + 1) + 8;
+                    const auto rows = static_cast<float>(std::min(loot.rows.size(), static_cast<std::size_t>(pageRows)));
+                    Box(line, 378 - up, line + 1, kTop - up + 8 + pitch * rows, Fade(cream, alpha * 0.25F));
+                }
+            }
         }
         if (loot.framed) {
-            LootPanel(kLeft, kTop, panelRight, kBottom, alpha);
-            Box(kLeft + 1, kFooter, panelRight - 1, kBottom - 1, Fade(theme::SchemeLook(scheme, theme::LootFooter, IM_COL32(0, 8, 12, 40)), alpha));
+            LootPanel(left, kTop - up, panelRight, kBottom + down, alpha);
+            if (loot.crime) Panel(left, kTop - up, panelRight, kBottom + down, 0, hud);
+            Box(left + 1, kFooter + down, panelRight - 1, kBottom + down - 1, Fade(modern::theme::SchemeFill(theme::SchemeLook(scheme, theme::LootFooter, IM_COL32(0, 8, 12, 40))), alpha));
         }
         auto* list = fo4::Canvas();
-        const int first = std::max(0, std::min(loot.selected - 4, static_cast<int>(loot.rows.size()) - 5));
-        for (int i = first, row = 0; i < static_cast<int>(loot.rows.size()) && row < 5; ++i, ++row) {
+        const int first = std::max(0, std::min(loot.selected - pageRows + 1, static_cast<int>(loot.rows.size()) - pageRows));
+        for (int i = first, row = 0; i < static_cast<int>(loot.rows.size()) && row < pageRows; ++i, ++row) {
             const auto& item = loot.rows[static_cast<std::size_t>(i)];
-            const float y = kTop + 8 + kPitch * static_cast<float>(row);
+            const float rowTop = kTop - up + 8 + pitch * static_cast<float>(row), rowEnd = rowTop + 42 + taller, y = rowTop + taller / 2;
             const bool selected = i == loot.selected;
             if (selected) {
-                // SelectionIndicator: #F6D26B at 25% over an opaque radial #F9E18C -> #F5CB5B (morph shape 1558), GlowFilter
-                // #F5CB5B blur 8. HUD Color keeps its translucent left-to-right band.
-                for (float g = 4; g >= 1; --g) Box(1026 - g, y - g, 1414 + wide + g, y + 42 + g, Fade(Tint(kGold), alpha * 0.05F));
+                // Selection: #F6D26B at 25% over an opaque radial #F9E18C -> #F5CB5B, with a #F5CB5B glow of blur 8. HUD Color keeps
+                // its translucent left-to-right band.
+                for (float g = 4; g >= 1; --g) Box(1026 - g, rowTop - g, 1414 + wide + g, rowEnd + g, Fade(loot.crime ? tint(kGold) : Tint(kGold), alpha * 0.05F));
                 if (theme::DarkBackers(scheme)) {
-                    RadialRect(1026, y, 1415 + wide, y + 43, Fade(Tint(theme::GoldLight, palette), alpha), Fade(Tint(kGold, palette), alpha));
+                    RadialRect(1026, rowTop, 1415 + wide, rowEnd + 1, Fade(tint(theme::GoldLight), alpha), Fade(tint(kGold), alpha));
                 } else {
-                    const auto strong = Fade(palette.hud, alpha * 0.55F), weak = Fade(palette.hud, alpha * 0.25F);
-                    list->AddRectFilledMultiColor(fo4::Stage(1026, y), fo4::Stage(1415 + wide, y + 43), strong, weak, weak, strong);
+                    const auto band = loot.crime ? palette.hud : uicolors::Color(uicolors::Role::Highlight, palette.hud);
+                    const auto strong = Fade(band, alpha * 0.55F), weak = Fade(band, alpha * 0.25F);
+                    list->AddRectFilledMultiColor(fo4::Stage(1026, rowTop), fo4::Stage(1415 + wide, rowEnd + 1), strong, weak, weak, strong);
                 }
-                Box(1026, y, 1414 + wide, y + 42, Fade(Tint(IM_COL32(246, 210, 107, 63), palette), alpha));
+                Box(1026, rowTop, 1414 + wide, rowEnd, Fade(tint(IM_COL32(246, 210, 107, 63)), alpha));
             }
-            const auto ink = selected ? Fade(theme::SchemeLook(scheme, theme::DarkOnGold, IM_COL32(8, 10, 12, 255)), alpha) : hud;
-            const auto iconTint = selected ? IM_COL32(8, 10, 12, 255) : palette.hud;
+            const ImU32 dark = theme::SchemeLook(scheme, theme::DarkOnGold, IM_COL32(8, 10, 12, 255));
+            const auto ink = selected ? Fade(loot.crime ? dark : uicolors::OnHighlight(dark), alpha) : hud;
+            const auto iconTint = selected ? loot.crime ? IM_COL32(8, 10, 12, 255) : uicolors::OnHighlight(IM_COL32(8, 10, 12, 255)) : palette.hud;
             // Dark text on the bright selection bar takes no glow; a black glow there smears it.
-            const Fx fx = selected ? Fx{} : kGlowOnly;
+            const Fx fx = selected ? Fx{} : kDrop;
             float right = columnsRight;
             if (item.rarity) {
                 Box(right - 5, y + 13, right, y + 29, Fade(item.rarity, alpha));
                 right -= 12;
             }
             if (columns) {
-                const auto cell = [&](int c, const std::string& text) {
+                for (std::size_t c = 0; c < kinds.size(); ++c) {
+                    const auto text = kinds[c] == 2   ? core::inventory::ValuePerWeight(item.value, item.weight)
+                                      : kinds[c] == 1 ? (item.value >= 0 ? std::to_string(item.value) : "--")
+                                                      : (item.weight >= 0 ? core::inventory::FormatNumber(item.weight, 2) : "--");
                     Caps(right - kColumn * static_cast<float>(c), y + 13, kColumnCap, text, ink, false, Align::Right, 0.0F, fx);
-                };
-                cell(0, core::inventory::ValuePerWeight(item.value, item.weight));
-                cell(1, item.value >= 0 ? std::to_string(item.value) : "--");
-                cell(2, item.weight >= 0 ? core::inventory::FormatNumber(item.weight, 2) : "--");
+                }
                 if (cnd && item.condition >= 0) {
-                    const float x1 = right - 3 * kColumn, x0 = x1 - 48;
+                    const float x1 = right - kColumn * static_cast<float>(kinds.size()), x0 = x1 - 48;
                     Panel(x0, y + 16, x1, y + 26, 0, ink);
                     Box(x0 + 2, y + 18, x0 + 2 + 44 * std::clamp(item.condition, 0.0F, 1.0F), y + 24, ink);
                 }
@@ -422,57 +444,81 @@ namespace fusionui::fo76::hud {
             if (item.quest) flags.push_back({"item.quest", 18.0F});
             if (item.tagged) flags.push_back({"item.tagged", 20.0F});
             if (item.locked) flags.push_back({"item.locked", 18.0F});
+            const bool icon = !item.runs.empty() || !item.icon.empty();
+            if (item.radBadge && !icon) flags.push_back({"damage.radiation", 18.0F});
             float flagsWidth = item.better ? 14.0F : 0.0F;
             for (const auto& flag : flags) flagsWidth += flag.second + 2;
+            if (item.favorite && !item.favoriteKey.empty()) flagsWidth += CapsWidth(14, item.favoriteKey, true) + 2;
             const auto text = item.count > 1 ? std::format("{} ({})", item.text, item.count) : item.text;
             float x = 1039;
+            // The rows keep their height: a larger icon stops at it.
+            const float iconSize = std::min(kIcon * loot.iconScale, kPitch - 3), iconX = x + std::max(kIcon, iconSize) / 2;
             if (!item.runs.empty()) {
-                core::iconruns::DrawRuns(list, item.runs, x + kIcon / 2 + GroupShift().x, y + 21 + GroupShift().y, kIcon,
+                core::iconruns::DrawRuns(list, item.runs, iconX + GroupShift().x, y + 21 + GroupShift().y, iconSize,
                                          Fade(item.tint && !selected ? item.tint : iconTint, alpha), fo4::Stage);
-                x += kIcon + 6;
             } else if (!item.icon.empty()) {
-                Icon(item.icon, x + kIcon / 2, y + 21, kIcon * 0.8F, item.tint && !selected ? item.tint : iconTint, alpha, fx);
-                x += kIcon + 6;
+                Icon(item.icon, iconX, y + 21, iconSize * 0.8F, item.tint && !selected ? item.tint : iconTint, alpha, fx);
             }
+            if (icon && item.radBadge) {
+                const float mark = std::max(12.0F, iconSize * 0.5F), cx = iconX + iconSize / 2 - mark / 2, cy = y + 21 + iconSize / 2 - mark / 2;
+                list->AddCircleFilled(fo4::Stage(cx, cy), fo4::Px(mark * 0.62F), Fade(IM_COL32(0, 0, 0, 170), alpha));
+                Icon("damage.radiation", cx, cy, mark, item.radBadge, alpha);
+            }
+            if (icon) x += std::max(kIcon, iconSize) + 6;
             const auto shown = Ellipsize(text, kRowCap, right - x - flagsWidth - 4);
-            Caps(x, y + 10, kRowCap, shown, ink, false, Align::Left, 0.0F, fx);
+            const auto parts = [&](float cap, float room) {
+                return fusionhud::hovercard::Joined(item.components, room, [&](const std::string& t) { return CapsWidth(cap, t); });
+            };
+            const auto below = under ? parts(12, right - x - 4) : std::string{};
+            const float nameTop = below.empty() ? y + 10 : rowTop + 6, flagY = nameTop + kRowCap / 2;
+            if (!below.empty()) Caps(x, rowTop + 34, 12, below, ink, false, Align::Left, 0.0F, fx);
+            Caps(x, nameTop, kRowCap, shown, ink, false, Align::Left, 0.0F, fx);
             x += CapsWidth(kRowCap, shown) + 4;
             for (const auto& [key, size] : flags) {
-                Icon(key, x + size / 2, y + 21, size, iconTint, alpha, fx);
+                Icon(key, x + size / 2, flagY, size, std::string_view(key) == "damage.radiation" ? item.radBadge : iconTint, alpha, fx);
                 x += size + 2;
+                if (std::string_view(key) == "item.favorite" && !item.favoriteKey.empty()) {
+                    Caps(x, flagY - 7, 14, item.favoriteKey, ink, true, Align::Left, 0.0F, fx);
+                    x += CapsWidth(14, item.favoriteKey, true) + 2;
+                }
             }
-            if (item.better) Caps(x, y + 13, 14, "+", ink, true, Align::Left, 0.0F, fx);
+            if (item.better) {
+                Caps(x, flagY - 7, 14, "+", ink, true, Align::Left, 0.0F, fx);
+                x += 14;
+            }
+            if (loot.components == LootComponents::Inline)
+                Caps(x + 8, y + 14, 13, parts(13, right - x - 12), ink, false, Align::Left, 0.0F, fx);
         }
-        if (loot.framed) Icon("item.weight", 1035.5F, 650, 18, cream, alpha, kDrop);
-        Caps(1052, 643, 16, loot.weight, hud, true, Align::Left, 0.0F, kText);
+        if (loot.framed) Icon("item.weight", 1035.5F, 650 + down, 18, cream, alpha, kDrop);
+        Caps(1052, 643 + down, 16, loot.weight, hud, true, Align::Left, 0.0F, kDrop);
         if (loot.searching || !loot.search.empty()) {
             const auto query = loot.search + (loot.searching ? "_" : "");
             const auto search = std::vformat(fusionhud::i18n::Text("$FusionHUD_SearchQuery", "SEARCH: {}"), std::make_format_args(query));
-            Caps(panelRight - 12, 643, 16, Ellipsize(search, 16, (panelRight - kLeft) / 2), hud, true, Align::Right, 0.0F, kText);
+            Caps(panelRight - 12, 643 + down, 16, Ellipsize(search, 16, (panelRight - left) / 2), hud, true, Align::Right, 0.0F, kDrop);
         }
         constexpr float kKeyGap = 6;
         float width = 0;
         for (const auto& hint : loot.hints) width += KeyCapsWidth(18, hint.key, hint.pad) + kKeyGap + CapsWidth(18, Upper(hint.label), true) + 26;
-        float x = (kLeft + panelRight) / 2 - (width - 26) / 2;
-        const auto hintInk = loot.crime ? Fade(palette.hostile, alpha) : hud;
+        float x = (left + panelRight) / 2 - (width - 26) / 2;
+        const auto hintInk = loot.crime ? Fade(WarningInk(palette), alpha) : hud;
         for (const auto& hint : loot.hints) {
-            KeyCaps(x, 686, 18, hint.key, hint.pad, hintInk, Align::Left, kDrop);
+            KeyCaps(x, 686 + down, 18, hint.key, hint.pad, hintInk, Align::Left, kDrop);
             x += KeyCapsWidth(18, hint.key, hint.pad) + kKeyGap;
-            Caps(x, 686, 18, Upper(hint.label), hintInk, true, Align::Left, 0.0F, kDrop);
+            Caps(x, 686 + down, 18, Upper(hint.label), hintInk, true, Align::Left, 0.0F, kDrop);
             x += CapsWidth(18, Upper(hint.label), true) + 26;
         }
         if (loot.selected < 0 || loot.selected >= static_cast<int>(loot.rows.size())) return;
         const auto& chosen = loot.rows[static_cast<std::size_t>(loot.selected)];
-        float detailsTop = 731;
-        if (fusionhud::hovercard::StatsCardShown(loot.statsCard, chosen.weight, chosen.value))
-            detailsTop = StatsCard(kLeft, 716, panelRight, chosen.weight, chosen.value, chosen.condition, cream, alpha) + 12;
-        if (!chosen.components.empty())
-            Caps(1018, detailsTop, 12, Ellipsize(chosen.components, 12, panelRight - 1018), hud, false, Align::Left, 0.0F, kDrop);
+        auto facts = fusionhud::hovercard::FactsOf(chosen, loot.valuePerWeight);
+        if (loot.components == LootComponents::Selected) facts.components = chosen.components;
+        const auto rows = fusionhud::hovercard::Rows(loot.statsCard, facts, loot.cardRows);
+        const float condition = loot.statsCard ? chosen.condition : -1.0F;
+        if (!rows.empty() || condition >= 0) StatsCard(left, 716 + down, panelRight, rows, condition, cream, alpha);
     }
 
     void ItemHoverDetails(const ItemHover& item, const Palette& palette, float alpha) {
         Anchor(Edge::Center);
-        const ImU32 kName = item.crime ? palette.hostile : Tint(kGold, palette), kBody = item.crime ? palette.hostile : Tint(kCream, palette);
+        const ImU32 kName = item.crime ? WarningInk(palette) : Tint(kGold, palette), kBody = item.crime ? WarningInk(palette) : Tint(kCream, palette);
         constexpr float kScale = 20.5F / 16.0F, kTitle = 20.5F, kIcon = 24 * kScale;
         const float dx = item.icon.empty() && item.runs.empty() ? 52.0F : 42.0F + kIcon, top = 540 - kTitle / 2, iconX = 962 + dx - kIcon / 2 - 3.5F;
         const auto below = [&](float offset) { return top + offset * kScale; };  // offsets from the name's top, at a 16 cap
@@ -481,31 +527,14 @@ namespace fusionui::fo76::hud {
             core::iconruns::DrawRuns(fo4::Canvas(), item.runs, iconX, below(3.5F), kIcon, Fade(iconInk, alpha), fo4::Stage);
         else if (!item.icon.empty()) Icon(item.icon, iconX, below(3.5F), kIcon, iconInk, alpha, kDrop);
         const auto name = Upper(item.name);
-        Caps(962 + dx, top, kTitle, name, Fade(kName, alpha), false, Align::Left, 0.0F, {&kShadow, &kRolloverInner});
+        Caps(962 + dx, top, kTitle, name, Fade(kName, alpha), false, Align::Left, 0.0F, kDrop);
         float x = 962 + dx + CapsWidth(kTitle, name) + 10;
-        for (int i = 0; i < item.stars; ++i, x += 16 * kScale) Icon("legendary.star", x + 6, below(8), 13 * kScale, kName, alpha, {&kHard});
+        for (int i = 0; i < item.stars; ++i, x += 16 * kScale) Icon("legendary.star", x + 6, below(8), 13 * kScale, kName, alpha, kDrop);
         if (item.tagged) Icon("item.tagged", x + 8 * kScale, below(8), 16 * kScale, kName, alpha, kDrop);
-        constexpr float kPart = 12 * kScale, kPartPitch = 18 * kScale, kTag = 16 * kScale;
-        const auto lines = fusionhud::hovercard::Lines(item.components, 420 * kScale, kTag, CapsWidth(kPart, ", "),
-                                                       [](const std::string& text) { return CapsWidth(kPart, text); });
-        float partY = below(36);
-        for (const auto& line : lines) {
-            float x = 965 + dx;
-            for (std::size_t i = 0; i < line.size(); ++i) {
-                const auto& part = item.components[line[i]];
-                const auto label = (i ? ", " : "") + fusionhud::hovercard::Label(part);
-                Caps(x, partY, kPart, label, Fade(kBody, alpha), false, Align::Left, 0.0F, kDrop);
-                x += CapsWidth(kPart, label);
-                if (part.tagged) { Icon("item.tagged", x + kTag / 2, partY + 7 * kScale, 14 * kScale, kBody, alpha, kDrop); x += kTag; }
-            }
-            partY += kPartPitch;
-        }
-        const float extra = lines.size() > 1 ? kPartPitch * static_cast<float>(lines.size() - 1) : 0.0F;
-        float keyY = below(67) + extra;
-        if (fusionhud::hovercard::StatsCardShown(item.statsCard, item.weight, item.value, item.condition, item.damage, item.armor)) {
-            const float left = 950 + dx, cardTop = lines.empty() ? below(29) : below(61) + extra;
-            keyY = StatsCard(left, cardTop, left + 320, item.weight, item.value, item.condition, kBody, alpha, item.damage, item.armor) + 10;
-        }
+        float keyY = below(67);
+        const auto rows = fusionhud::hovercard::Rows(item.statsCard, fusionhud::hovercard::FactsOf(item), item.cardRows);
+        if (!rows.empty() || item.condition >= 0)
+            keyY = StatsCard(950 + dx, below(29), 1270 + dx, rows, item.condition, kBody, alpha) + 10;
         constexpr float kKey = 16, kAction = 17, kRing = 13;
         const auto ink = Fade(kBody, alpha);
         float hintX = 963 + dx;
@@ -535,7 +564,7 @@ namespace fusionui::fo76::hud {
 
     void CampHintBanner(const CampHint& hint, const Palette& palette, float alpha) {
         Anchor(Edge::Center);
-        Caps(960, 600, 16, Upper(hint.text), Fade(Tint(kGold, palette), alpha), true, Align::Center, 0.6F, kText);
+        Caps(960, 600, 16, Upper(hint.text), Fade(Tint(kGold, palette), alpha), true, Align::Center, 0.6F, kDrop);
         if (hint.key.empty()) return;
         const auto action = Upper(hint.action);
         const float width = CapsWidth(13, hint.key) + 10 + CapsWidth(13, action, true);
@@ -567,14 +596,14 @@ namespace fusionui::fo76::hud {
         const float height = 28 + (panel.subtitle.empty() ? 0 : 24) + (panel.status.empty() ? 0 : 24) + 26 * static_cast<float>(rows.size());
         // Stock compass markers reach up to 917 of the 1080 stage; the panel ends above them.
         float y = 900 - height;
-        Caps(960, y, 16, Upper(panel.title), title, true, Align::Center, 0.6F, kText);
+        Caps(960, y, 16, Upper(panel.title), title, true, Align::Center, 0.6F, kDrop);
         y += 28;
         if (!panel.subtitle.empty()) {
             Caps(960, y, 13, Upper(panel.subtitle), ink, false, Align::Center, 0.0F, kDrop);
             y += 24;
         }
         if (!panel.status.empty()) {
-            Caps(960, y, 13, Upper(panel.status), Fade(palette.hostile, alpha), true, Align::Center, 0.0F, kDrop);
+            Caps(960, y, 13, Upper(panel.status), Fade(WarningInk(palette), alpha), true, Align::Center, 0.0F, kDrop);
             y += 24;
         }
         for (const auto& indices : rows) {

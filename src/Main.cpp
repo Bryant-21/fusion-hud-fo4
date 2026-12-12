@@ -8,11 +8,14 @@
 #include "fusionframework/Log.h"
 #include "fusionui/FusionUI.h"
 #include "fusionframework/Require.h"
+#include "fusionui/screens/Layout.h"
 #include "fusionframework/Translations.h"
 #include "hud/ButtonBar.h"
+#include "hud/EngineSettings.h"
 #include "hud/CompassRelations.h"
 #include "hud/PowerArmorHud.h"
 #include "hud/Currency.h"
+#include "hud/AidUse.h"
 #include "hud/HealHotkey.h"
 #include "hud/HudLayoutMenu.h"
 #include "hud/ItemIcons.h"
@@ -29,11 +32,16 @@
 #include "inspect/WorkbenchQuantity.h"
 #include "inspect/Rename.h"
 #include "lists/CorpseHighlight.h"
+#include "lists/FusionIcons.h"
+#include "lists/IconLibraries.h"
 #include "lists/ItemSorter.h"
 #include "lists/Lists.h"
 #include "loading/LoadScreen.h"
 #include "lockterm/LockTerm.h"
+#include "looks/Body.h"
+#include "looks/BodyMorphs.h"
 #include "looks/LooksMenu.h"
+#include "looks/OverlayScript.h"
 #include "special/SpecialMenu.h"
 #include "vats/Vats.h"
 #include "menus/Menus.h"
@@ -48,6 +56,7 @@
 #include "sleepwait/SleepWaitMenu.h"
 #include "transfer/Transfer.h"
 #include "workshop/Modify.h"
+#include "workshop/Placement.h"
 #include "workshop/Workshop.h"
 
 static_assert(COMMONLIB_RUNTIMECOUNT == 3);
@@ -56,12 +65,28 @@ extern "C" F4SE::PluginVersionData F4SEPlugin_Version;
 namespace {
     bool dllsReady{};
 
+    // New Game sends no kPreLoadGame, so it runs these itself; the last character's HUD and menu state would carry over.
+    void BeforeLoad() {
+        fusionhud::statushud::BeforeLoad();
+        fusionhud::pickups::Clear();
+        fusionhud::currency::BeforeLoad();
+        fusionhud::itemicons::BeforeLoad();
+        fusionhud::pipboy::BeforeLoad();
+        fusionhud::favorites::BeforeLoad();
+        fusionhud::lists::BeforeLoad();
+        fusionhud::exchange::BeforeLoad();
+        fusionhud::repair::BeforeLoad();
+        fusionhud::heal::BeforeLoad();
+        fusionhud::workshop::modify::BeforeLoad();
+    }
+
     void OnMessage(F4SE::MessagingInterface::Message* msg) {
         if (!msg) return;
         switch (msg->type) {
         case F4SE::MessagingInterface::kPostLoad:
             // MOD SETTINGS opens from the title menu, which runs ~20 s before kGameDataReady.
             fusionhud::settingsmenu::Register();
+            fusionhud::workshop::placement::InstallChecks();
             break;
         case F4SE::MessagingInterface::kGameDataReady:
             fusionframework::translations::Load("FusionHUD");
@@ -74,8 +99,11 @@ namespace {
                 spdlog::warn("Fusion HUD is OFF ([General] sElements = \"off\"): it draws nothing and every menu, the HUD and the "
                              "Pip-Boy (its hotkey hint bar included) are the game's own. To turn it back on set sElements = \"on\" "
                              "in FusionHUD.toml, or FUSION SETTINGS > Hud > Fusion HUD Elements > On.");
+            fusionhud::enginesettings::ApplyPipboyEffects();
             fusionhud::itemicons::Load();
             fusionhud::itemsorter::Load();
+            fusionhud::iconlibraries::Load();
+            fusionhud::fusionicons::Load();
             fusionhud::buttonbar::Install();
             fusionhud::statushud::Install();
             fusionhud::currency::Install();
@@ -88,6 +116,7 @@ namespace {
             fusionhud::inspect::Install();
             fusionhud::inspect::rename::Install();
             fusionhud::heal::Install();
+            fusionhud::aiduse::Install();
             fusionhud::powerarmorhud::Install();
             fusionhud::sleepwait::Install();
             fusionhud::looks::Install();
@@ -101,6 +130,7 @@ namespace {
             fusionhud::messagebox::InstallExamineConfirm();
             fusionhud::messagebox::InstallMultiActivate();
             fusionhud::inspect::InstallWorkbenchList();
+            fusionhud::inspect::InstallWorkbenchScrap();
             fusionhud::inspect::quantity::Install();
             fusionhud::inspect::InstallWorkbenchHighlight();
             fusionhud::inspect::InstallArmorPreview();
@@ -123,28 +153,20 @@ namespace {
             fusionhud::inspect::cursor::Install();
             break;
         case F4SE::MessagingInterface::kPreLoadGame:
-            fusionhud::statushud::BeforeLoad();
-            fusionhud::pickups::Clear();
-            fusionhud::currency::BeforeLoad();
-            fusionhud::itemicons::BeforeLoad();
-            fusionhud::pipboy::BeforeLoad();
-            fusionhud::favorites::BeforeLoad();
-            fusionhud::lists::BeforeLoad();
-            fusionhud::exchange::BeforeLoad();
-            fusionhud::repair::BeforeLoad();
-            fusionhud::heal::BeforeLoad();
-            fusionhud::workshop::modify::BeforeLoad();
+            BeforeLoad();
             break;
         case F4SE::MessagingInterface::kPostLoadGame:
         case F4SE::MessagingInterface::kNewGame:
+            if (msg->type == F4SE::MessagingInterface::kNewGame) BeforeLoad();
             if (msg->type == F4SE::MessagingInterface::kNewGame || msg->data) {
                 fusionhud::statushud::AfterLoad();
                 fusionhud::currency::AfterLoad();
             }
-            fusionhud::pipboy::AfterLoad(msg->type == F4SE::MessagingInterface::kNewGame);
-            if (msg->type == F4SE::MessagingInterface::kNewGame) fusionhud::lists::BeforeLoad();
+            fusionhud::pipboy::AfterLoad();
             fusionhud::corpses::highlight::AfterLoad();
             fusionhud::heal::AfterLoad();
+            fusionhud::looks::body::AfterLoad();
+            fusionhud::looks::body::morphs::AfterLoad();
             fusionhud::legends::skills::AfterLoad();
             fusionhud::skyrim::AfterLoad();
             fusionhud::oblivion::AfterLoad();
@@ -182,12 +204,15 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se) {
     F4SE::Init(a_f4se, info);
     fusionframework::log::Init("FusionHUD");
     spdlog::info("FusionHUD loaded");
-    if (!fusionframework::require::Check("Fusion HUD", {fusionframework::require::kFramework}).empty())
+    if (!fusionframework::require::Check("Fusion HUD", {fusionui::screens::kRequire}).empty())
         return true;
     dllsReady = true;
     fusionhud::i18n::textSource = &fusionframework::translations::Text;
     fusionhud::pipboy::Load();
     fusionhud::menus::InstallEarly();
+    if (const auto* papyrus = F4SE::GetPapyrusInterface(); !papyrus || !papyrus->Register(&fusionhud::looks::body::morphs::RegisterScript))
+        spdlog::error("looks menu: could not register script functions");
+    fusionhud::looks::overlayscript::Register();
     if (auto* msg = F4SE::GetMessagingInterface()) {
         if (!msg->RegisterListener(OnMessage)) spdlog::error("RegisterListener failed");
     } else {

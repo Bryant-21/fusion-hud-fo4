@@ -4,11 +4,17 @@
 #include "core/HudStyles.h"
 #include "core/IconRuns.h"
 #include "styles/ConditionArt.h"
+#include "fusionui/fo76/Markers.h"
 
 #include <span>
 
 namespace fusionui::fo76::hud::draw {
     inline ImU32 Tint(ImU32 color, const Palette& palette) { return theme::SchemeInk(theme::Scheme(), color, palette.hud, theme::Highlight()); }
+
+    inline markers::Inks MarkerInks(const Palette& palette) { return markers::SchemeInks(theme::Scheme(), palette.hud, theme::Highlight()); }
+    inline void Marker(markers::Shape shape, float x, float y, float scale, const markers::Inks& inks, float alpha) {
+        markers::Draw(fo4::Canvas(), shape, fo4::Stage(x + GroupShift().x, y + GroupShift().y), fo4::Px(scale), inks, alpha);
+    }
 
     inline float KeyCapsWidth(float cap, std::string_view key, std::uint32_t pad) {
         if (!fusionui::core::hud::styles::PadShown(pad)) return CapsWidth(cap, key);
@@ -20,8 +26,8 @@ namespace fusionui::fo76::hud::draw {
         const float half = KeyCapsWidth(cap, key, pad) / 2;
         const float cx = align == Align::Center ? x : align == Align::Right ? x - half : x + half;
         Filtered(fx, color, [&](float dx, float dy, ImU32 c) {
-            fusionui::common::PadGlyph(fo4::Canvas(), fo4::Stage(cx + dx + GroupShift().x, capTop + cap / 2 + dy + GroupShift().y),
-                                       fo4::Px(cap * 0.7F), pad, c);
+            fusionui::common::PadGlyphLayer(fo4::Canvas(), fo4::Stage(cx + dx + GroupShift().x, capTop + cap / 2 + dy + GroupShift().y),
+                                            fo4::Px(cap * 0.7F), pad, c, dx || dy);
         });
     }
 
@@ -60,9 +66,9 @@ namespace fusionui::fo76::hud::draw {
         });
     }
 
-    // $MAIN_Font 24 (cap 17); padding 10 at the ends, 18 between groups, 6 from an icon (21 tall) to its value.
+    // Font 24 (cap 17); padding 10 at the ends, 18 between groups, 6 from an icon (21 tall) to its value.
     inline void DetailsRow(float ox, float oy, float s, std::string_view healthText, const std::vector<Resistance>& resistances,
-                           ImU32 color, float alpha, Fx fx = {&kDetailShadow}) {
+                           ImU32 color, float alpha, Fx fx = kDrop) {
         constexpr float kTextCap = 17, kIcon = 21, kPad = 10, kGap = 18, kIconGap = 6;
         const auto X = [&](float dx) { return ox + dx * s; };
         const auto Y = [&](float dy) { return oy + dy * s; };

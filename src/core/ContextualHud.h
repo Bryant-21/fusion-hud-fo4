@@ -42,6 +42,8 @@ namespace fusionhud::contextual {
         }();
         float delay = kDefaultDelay;  // seconds an element stays up after the last thing that needed it
         float fade = kDefaultFade;
+        // 0..1 of the bar; above 0 the bar ignores every other trigger and shows only while under it (1: any loss).
+        float healthBelow = 0, actionPointsBelow = 0;
     };
 
     // A meter is full when what is missing is under one point, or under 1% of a large pool: regeneration that stalls a
@@ -131,13 +133,28 @@ namespace fusionhud::contextual {
         return wake;
     }
 
+    inline Wake Compare(const Sample& before, const Sample& now, const Settings& settings) {
+        auto wake = Compare(before, now);
+        const auto gate = [&](Element element, float below, float value, bool full) {
+            if (!(below > 0)) return;
+            if (wake.all) {
+                wake.elements.set();
+                wake.all = false;
+            }
+            wake.elements[Index(element)] = value >= 0 && (below >= 1 ? !full : value < below);
+        };
+        gate(Element::Health, settings.healthBelow, now.hp, now.hpFull);
+        gate(Element::ActionPoints, settings.actionPointsBelow, now.ap, now.apFull);
+        return wake;
+    }
+
     class Visibility {
     public:
         const std::array<float, kElements>& Advance(const Settings& settings, const Wake& wake, float delta) {
             const float step = settings.fade > 0 ? std::max(delta, 0.0F) / settings.fade : 1.0F;
             for (std::size_t i = 0; i < kElements; ++i) {
                 const auto element = static_cast<Element>(i);
-                switch (settings.enabled ? settings.modes[i] : Mode::Always) {
+                switch (settings.enabled || settings.modes[i] == Mode::Hidden ? settings.modes[i] : Mode::Always) {
                 case Mode::Always: alpha_[i] = 1; continue;
                 case Mode::Hidden: alpha_[i] = 0; continue;
                 case Mode::Contextual: break;

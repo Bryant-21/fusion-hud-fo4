@@ -52,10 +52,12 @@ void Install()
     quickboy::Install();
     RegisterKeys();
     menuperformance::Install();
+    healpreview::Install();
     mapareas::Install();
     const bool tabsOn = ini->GetBool("PipboyTabs", "bEnabled", true);
     // Providers observe the rows (pipboyRow) with the tabs off too.
     itemclass::Install(tabsOn);
+    if (tabsOn || ini->GetBool("ItemLists", "bEnabled", true)) tabs::Install(tabsOn, ini->GetBool("PipboyTabs", "bQuestTabs", true));
     if (!tabsOn) {
         spdlog::info("Pip-Boy tabs: off in FusionHUD.toml");
         return;
@@ -63,7 +65,6 @@ void Install()
     itemtabs::Install();
     effecticons::Install();
     newitems::Install(static_cast<int>(ini->GetInt("PipboyTabs", "iNewItemCount", core::kDefaultNewItemCount)));
-    tabs::Install();
     providertabs::Install();
 }
 
@@ -102,11 +103,10 @@ void WarnIfFilesMissing()
     RE::SendHUDMessage::ShowHUDMessage(text.c_str(), nullptr, false, true);
 }
 
-void AfterLoad(bool newGame)
+void AfterLoad()
 {
     WarnIfFilesMissing();
     hotkeys::Reset();
-    if (newGame) quickboy::BeforeLoad();
 }
 
 std::uint32_t NewItems(std::uint32_t* out, std::uint32_t capacity)

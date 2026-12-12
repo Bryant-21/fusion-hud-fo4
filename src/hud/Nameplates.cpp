@@ -2,6 +2,7 @@
 #include "hud/Nameplates.h"
 #include "hud/HudRules.h"
 #include "hud/Pull.h"
+#include "lists/ItemSorter.h"
 #include "fusionframework/FormLookup.h"
 #include <RE/B/bhkPickData.h>
 #include <RE/M/Main.h>
@@ -25,10 +26,12 @@ struct Entry {
     float health, distance, height, current{}, maximum{};
     int level, rank;
     bool boss, inTeam;
+    bool pet{};
     std::vector<ResistanceValue> resistances;
     int encounter{};
     std::vector<std::string> dots;
     RE::ObjectRefHandle handle{};
+    std::string weapon;
 };
 std::mutex mutex;
 Options current;
@@ -157,6 +160,7 @@ std::optional<Entry> Read(RE::Actor& actor, Standing standing, float distance, b
         std::max(0.0F, hp), maximum, actor.GetLevel(),
         info.stars, info.boss != 0, InTeam(actor), {}};
     row.encounter = standing == Standing::Enemy ? hudrules::EncounterLevel(row.level, playerLevel, row.boss) : 0;
+    row.pet = Pet(actor, row.inTeam);
     row.dots = Dots(actor);
     row.handle = actor.GetHandle();
     if (resistances)
@@ -165,6 +169,27 @@ std::optional<Entry> Read(RE::Actor& actor, Standing standing, float distance, b
             if (std::isfinite(value)) row.resistances.push_back({resistance.label, value, resistance.icon});
         }
     return row;
+}
+
+std::string WeaponName(RE::Actor& actor)
+{
+    RE::BGSObjectInstance equipped{nullptr, nullptr};
+    actor.GetEquippedItem(&equipped, RE::BGSEquipIndex{0});
+    auto* weapon = equipped.object ? equipped.object->As<RE::TESObjectWEAP>() : nullptr;
+    if (!weapon) return {};
+    std::string name;
+    if (auto* inventory = actor.inventoryList) {
+        RE::BSAutoReadLock lock{inventory->rwLock};
+        for (auto& item : inventory->data) {
+            if (item.object != weapon) continue;
+            std::uint32_t index = 0;
+            for (auto* stack = item.stackData.get(); stack && name.empty(); stack = stack->nextStack.get(), ++index)
+                if (const char* shown = stack->IsEquipped() ? item.GetDisplayFullName(index) : nullptr) name = shown;
+            if (!name.empty()) break;
+        }
+    }
+    if (name.empty()) name = RE::TESFullName::GetFullName(*weapon);
+    return WeaponRow(weapon->GetPlayable(equipped.instanceData.get()), itemsorter::Of(weapon, name).name);
 }
 
 std::vector<hud::Resistance> Resistances(const Entry& entry)
@@ -179,6 +204,12 @@ std::vector<hud::Resistance> Resistances(const Entry& entry)
 
 ImU32 NeutralColor() { return fusionui::colorblind::Recolor(fusionui::colorblind::Role::Friendly, hud::Palette{}.friendly); }
 
+ImU32 PlateColor(const Entry& entry, const Options& options)
+{
+    const auto color = hudrules::StandingColor(entry.standing, options.ColorFor(entry.standing, entry.inTeam), NeutralColor());
+    return color || entry.standing == Standing::Enemy ? color : fusionui::uicolors::Picked(fusionui::uicolors::Role::Friendly);
+}
+
 hud::Nameplate Look(const Entry& entry, const Options& options, float trail)
 {
     hud::Nameplate plate;
@@ -190,15 +221,27 @@ hud::Nameplate Look(const Entry& entry, const Options& options, float trail)
     plate.encounter = entry.encounter > 0 ? hud::EncounterType::Skull : hud::EncounterType::None;
     plate.encounterLevel = entry.encounter;
     plate.disposition = hudrules::DispositionOf(entry.standing);
-    plate.color = hudrules::StandingColor(entry.standing, options.ColorFor(entry.standing, entry.inTeam), NeutralColor());
+    plate.color = PlateColor(entry, options);
     plate.health = entry.health;
     plate.trail = trail;
     plate.dots = entry.dots;
     plate.expanded = options.expandedPanel;
     plate.healthText = hudrules::HealthText(entry.current, entry.maximum);
     plate.resistances = Resistances(entry);
+    plate.pet = entry.pet;
     return plate;
 }
+}
+
+bool Pet(RE::Actor& actor, bool teammate)
+{
+    if (!teammate) return false;
+    static const auto* dogmeat = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x06E5A5, "Fallout4.esm");
+    static const auto* animal = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x013798, "Fallout4.esm");
+    static const auto* creature = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x013795, "Fallout4.esm");
+    const auto* race = static_cast<const RE::BGSKeywordForm*>(actor.race);
+    const auto has = [&](const RE::BGSKeyword* keyword) { return keyword && (actor.HasKeyword(keyword) || (race && race->HasKeyword(keyword))); };
+    return IsPet(teammate, {has(dogmeat), has(animal), has(creature)});
 }
 
 overlay::WorldPoint HeadAnchor(RE::Actor& actor)
@@ -226,6 +269,7 @@ void Sample(RE::PlayerCharacter* player, RE::Actor* target, Options options)
     if (target && (options.expandedPanel || options.customTeamColor)) {
         const auto standing = Classify(player && target->GetHostileToActor(player), InTeam(*target));
         nextTarget = Read(*target, standing, 0, options.expandedPanel, player ? player->GetLevel() : 1);
+        if (nextTarget && options.expandedPanel && options.targetWeapon) nextTarget->weapon = WeaponName(*target);
     }
     const auto* processes = RE::ProcessLists::GetSingleton();
     const auto* values = RE::ActorValue::GetSingleton();
@@ -308,12 +352,19 @@ std::vector<Plate> Plates()
     return plates;
 }
 
+bool Any()
+{
+    std::scoped_lock lock(mutex);
+    return current.Enabled() && std::chrono::duration<float>(Clock::now() - sampled).count() < .5F && !entries.empty();
+}
+
 std::optional<Target> CurrentTarget()
 {
     std::scoped_lock lock(mutex);
     if (!targetEntry || std::chrono::duration<float>(Clock::now()-sampled).count() >= .5F) return std::nullopt;
     const auto& entry = *targetEntry;
-    return Target{entry.id, entry.standing, hudrules::StandingColor(entry.standing, current.ColorFor(entry.standing, entry.inTeam), NeutralColor()),
-                  current.expandedPanel, hudrules::HealthText(entry.current, entry.maximum), Resistances(entry), entry.encounter};
+    return Target{entry.id, entry.standing, PlateColor(entry, current),
+                  current.expandedPanel, hudrules::HealthText(entry.current, entry.maximum), Resistances(entry), entry.encounter,
+                  entry.weapon};
 }
 }

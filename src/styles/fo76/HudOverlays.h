@@ -1,5 +1,5 @@
 #pragma once
-// Ages are seconds since the item appeared; the timing below is read from each movie's timeline (30 fps).
+// Ages are seconds since the item appeared.
 #include "styles/fo76/Hud.h"
 
 #include <algorithm>

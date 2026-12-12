@@ -1,5 +1,5 @@
 #pragma once
-// Read from levelupmenu.swf (LevelUpMenu.as, PerkGrid.as) and the engine's PerkAccumulatorFunc (1.10.155 PDB).
+// Read from levelupmenu.swf (LevelUpMenu.as, PerkGrid.as) and the engine's PerkAccumulatorFunc.
 #include "fusionui/Abi.h"
 
 #include <algorithm>
@@ -45,6 +45,13 @@ namespace fusionhud::perks {
             return entry ? std::string_view{entry->name} : std::string_view{};
         }
     };
+
+    // The first character of UTF-8 text, whole: a byte cut from a Cyrillic letter draws as the font's "?" glyph.
+    inline std::string_view Initial(std::string_view text) {
+        if (text.empty()) return {};
+        const auto lead = static_cast<unsigned char>(text[0]);
+        return text.substr(0, lead < 0xC0 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4);
+    }
 
     struct Description {
         std::string requirements, text;
@@ -273,6 +280,12 @@ namespace fusionhud::perks {
             if (rowChanged && cell.row == 0) goalY = 1e9F;
             if (rowChanged && cell.row == rows - 1) goalY = -1e9F;
             Clamp(view, contentH);
+        }
+        // PerkGrid.onUpdate's hover scroll: the pointer at the view's edge pans the poster, in stage units per 60 fps frame.
+        static std::array<float, 2> EdgeScroll(float mouseX, float mouseY, const Bounds& view) {
+            const float dx = mouseX < view[0] + 20 ? 22.5F : mouseX > view[2] - 70 ? -22.5F : 0.0F;
+            const float dy = mouseY < view[1] + 10 ? 15.0F : mouseY > view[3] - 15 ? -15.0F : 0.0F;
+            return {dx, dy};
         }
         // The tween's Strong.easeOut over 10 frames, as an exponential ease.
         void Ease(float dt) { y += (goalY - y) * std::min(1.0F, dt * 12); }

@@ -14,6 +14,9 @@ namespace fusionhud::enginesettings {
 
     std::optional<std::array<float, 3>> Color(const ColorTarget& target);
 
+    // [QuickBoy] bDisableScreenEffects into the game's setting, this session only.
+    void ApplyPipboyEffects();
+
     // Also persists to the ini the engine reads them from. Game thread.
-    void Apply(const Choice& choice);
+    void Apply(const Choice& choice, bool save = true);
 }

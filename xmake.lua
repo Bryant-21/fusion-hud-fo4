@@ -8,6 +8,7 @@ function fusionhud_use()
     fusionhud_dirs()
     add_files(path.join(fusionhud_root, "src/core/*.cpp"), path.join(fusionhud_root, "src/screens/*.cpp"),
         path.join(fusionhud_root, "src/styles/*/*.cpp"))
+    add_packages("zlib")
 end
 
 if os.scriptdir() == os.projectdir() then
@@ -17,8 +18,9 @@ if os.scriptdir() == os.projectdir() then
     local minhook = fusionframework_minhook_dir()
 
     set_project("FusionHUD")
-    set_version("1.4.0")
+    set_version("1.8.1")
     set_languages("c++23")
+    set_encodings("utf-8")
     set_warnings("allextra")
 
     add_rules("mode.debug", "mode.releasedbg")
@@ -76,6 +78,8 @@ if os.scriptdir() == os.projectdir() then
             os.cp(path.join(minhook, "LICENSE.txt"), path.join(assets, "MinHook-LICENSE.txt"))
             os.mkdir(path.join(assets, "icons"))
             os.cp(path.join(os.projectdir(), "assets/icons/fo4.json"), path.join(assets, "icons"))
+            os.mkdir(path.join(assets, "Skins"))
+            os.cp(path.join(os.projectdir(), "assets/skins/*.json"), path.join(assets, "Skins"))
             os.mkdir(path.join(assets, "ColorSets"))
             os.cp(path.join(os.projectdir(), "assets/ColorSets/Default.toml"), path.join(assets, "ColorSets"))
         end)

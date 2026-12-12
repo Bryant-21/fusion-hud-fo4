@@ -3,8 +3,10 @@
 #include "hud/HudRules.h"
 #include "core/Fo4HudGeometry.h"
 #include "core/HintBarMirror.h"
+#include "lists/Parts.h"
 
 #include <algorithm>
+#include <format>
 #include <limits>
 #include <mutex>
 #include <unordered_map>
@@ -99,6 +101,8 @@ void Details(Value& marker, Marker& row)
     row.relativeHeight = static_cast<int>(Number(marker, "B21Height", 0));
     row.questText = String(marker, "B21QuestText");
     row.questCount = static_cast<int>(Number(marker, "B21QuestCount", 0));
+    row.mainQuest = row.label.starts_with("Quest") && Boolean(marker, "B21MainQuest");
+    row.pet = row.label.starts_with("Enemy") && Boolean(marker, "B21Pet");
     if (row.label.starts_with("Enemy") && row.distance >= 0) {
         row.actorName = String(marker, "B21Name");
         row.actorLevel = static_cast<int>(Number(marker, "B21Level", -1));
@@ -135,21 +139,29 @@ void Markers(Value& holder, std::vector<Marker>& markers, std::uint64_t frame)
         std::uint64_t read{};
         std::uint64_t seen{};
     };
-    static std::unordered_map<std::string, Cached> cache;
+    // Keyed by an id stamped on each clip: clips are recycled with the "name" MarkerHooks gave them (B21:Ally,
+    // B21:QuestDoor...), so several shared one entry and swapped location icons.
+    static std::unordered_map<double, Cached> cache;
+    static double clips{};
     for (std::uint32_t i = 0, count = Children(holder); i < count; ++i) {
         Value marker;
         if (!ChildAt(holder, i, marker) || !Boolean(marker, "visible") || Number(marker, "alpha", 1) <= 0) continue;
         Marker row{String(marker, "currentLabel"), String(marker, "name"), Number(marker, "x")};
         row.distance = Number(marker, "B21Distance", -1);
-        auto* cached = row.name.empty() ? nullptr : &cache[row.name];
-        // A recycled clip changes label: its cached details belong to the marker it showed before.
-        if (!cached || !cached->read || cached->row.label != row.label || frame - cached->read >= kDetailFrames) {
+        auto id = Number(marker, "B21Clip", 0);
+        if (id == 0 && !marker.SetMember("B21Clip", Value{id = ++clips})) id = 0;
+        auto* cached = id == 0 ? nullptr : &cache[id];
+        // A recycled clip changes label or symbol: its cached details belong to the marker it showed before.
+        if (!cached || !cached->read || cached->row.label != row.label || frame - cached->read >= kDetailFrames ||
+            String(marker, "B21MapSymbol") != cached->row.mapSymbol) {
             Details(marker, row);
             if (cached) *cached = {row, frame};
         } else {
             const auto position = row.x;
             const auto distance = row.distance;
+            auto name = std::move(row.name);
             row = cached->row;
+            row.name = std::move(name);
             row.x = position;
             row.distance = distance;
         }
@@ -219,6 +231,11 @@ std::optional<QuickLoot> ReadQuickLoot(Value& center)
     Value brackets;
     QuickLoot loot{String(field, "text"), {}, Hints(bar),
                    !Member(header, "BracketPairHolder_mc", brackets) || Boolean(brackets, "visible")};
+    if (auto rows = quickloot::Rows()) {
+        loot.rows = std::move(*rows);
+        return loot;
+    }
+    // Without the quick-loot hooks: the game's five rows and its own row data.
     for (int i = 0; i < 5; ++i) {
         Value row, data;
         const auto rowName = "ItemText" + std::to_string(i);
@@ -229,19 +246,9 @@ std::optional<QuickLoot> ReadQuickLoot(Value& center)
         // UpdateList sets data and selected at once but visible only on the next redraw, so a wheel step read before
         // that redraw would drop or shift the selected row; a row with data is shown.
         if (!row.GetMember("data", &data) || !data.IsObject()) continue;
-        loot.rows.push_back({String(data, "text"), String(data, "B21Components"), static_cast<int>(Number(data, "count", 1)),
-                             Boolean(row, "selected"), Boolean(data, "favorite"), Boolean(data, "isLegendary"),
-                             Boolean(data, "taggedForSearch"), Boolean(data, "isBetterThanEquippedItem"), Boolean(data, "isQuestItem"),
-                             Boolean(data, "isSetItem"),
-                             // FO4's quick-loot rows carry no health; a provider writes the condition it decoded as B21Condition.
-                             Number(data, "B21Condition", -1) >= 0
-                                 ? hudrules::LootCondition(Number(data, "B21Condition", -1), 1)
-                                 : hudrules::LootCondition(Number(data, "currentHealth", -1), Number(data, "maximumHealth", 0)),
-                             Boolean(data, "B21Icons") ? String(data, "B21IconKey") : std::string{},
-                             Boolean(data, "B21Columns") ? Number(data, "B21Weight", -1) : -1,
-                             Boolean(data, "B21Columns") ? Number(data, "B21Value", -1) : -1,
-                             Boolean(data, "B21Icons") ? static_cast<int>(Number(data, "B21IconType", -1)) : -1,
-                             Boolean(data, "B21Locked")});
+        loot.rows.push_back({.text = String(data, "text"), .count = static_cast<int>(Number(data, "count", 1)), .selected = Boolean(row, "selected"),
+                             .favorite = Boolean(data, "favorite"), .legendary = Boolean(data, "isLegendary"),
+                             .tagged = Boolean(data, "taggedForSearch"), .better = Boolean(data, "isBetterThanEquippedItem")});
     }
     return loot;
 }
@@ -268,12 +275,30 @@ bool StockParts(Value& clip, int levels, std::vector<Value>& out)
         });
 }
 
+bool CrosshairArt(Value& crosshair, std::vector<Value>& out)
+{
+    Value base, clips, ticks;
+    std::vector<Value> holders;
+    if (!Member(crosshair, "CrosshairBase_mc", base) || !Member(base, "CrosshairClips_mc", clips) || !Member(base, "CrosshairTicks_mc", ticks))
+        return false;
+    holders.push_back(clips);
+    for (const char* name : {"Up", "Down", "Left", "Right"})
+        if (Value tick; Member(ticks, name, tick)) holders.push_back(tick);
+        else return false;
+    for (auto& holder : holders)
+        for (std::uint32_t i = 0, count = Children(holder); i < count; ++i)
+            if (Value child; ChildAt(holder, i, child)) out.push_back(child);
+    return true;
+}
+
 namespace {
 // The bar's own width: a HUDFramework widget container in it would widen it by the widgets' bounds.
-double StockWidth(Value& bar, Value& parent)
+double StockWidth(Value& bar, Value& parent, std::vector<Value>& parts)
 {
-    std::vector<Value> parts;
-    if (StockParts(bar, 1, parts)) return Number(bar, "width");
+    const bool whole = StockParts(bar, 1, parts);
+    static std::optional<bool> logged;
+    if (std::exchange(logged, whole) != whole) spdlog::info("status HUD: compass bar {}", whole ? "leased whole" : "holds foreign clips; only its own parts are leased");
+    if (whole) return Number(bar, "width");
     double left = std::numeric_limits<double>::max(), right = std::numeric_limits<double>::lowest();
     for (auto& part : parts) {
         Value bounds;
@@ -285,7 +310,7 @@ double StockWidth(Value& bar, Value& parent)
 }
 }
 
-std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold)
+std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold, Found& found)
 {
     Value left, right, top, bottom, center, effects, compass, rads, ammo, enemy, stealth, crit, internal, stars, holder;
     if (!Member(root, "LeftMeters_mc", left) || !Member(root, "RightMeters_mc", right) || !Member(root, "TopCenterGroup_mc", top) ||
@@ -301,6 +326,8 @@ std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold)
         return MeterFlashOpacity(Number(bar, "currentFrame", 1));
     };
     capture.hpFlashOpacity = flashing(left, "HPMeter_mc");
+    if (Value hpMeter, radsBar; Member(left, "HPMeter_mc", hpMeter) && Member(hpMeter, "RadsBar_mc", radsBar))
+        capture.radsFlashOpacity = MeterFlashOpacity(Number(radsBar, "currentFrame", 1));
     capture.apFlashOpacity = flashing(right, "ActionPointMeter_mc");
     capture.critFlashOpacity = flashing(bottom, "CritMeter_mc");
     // The widget and its group; the root's alpha is the frame's. Suppress leases only their children, so these stay FO4's.
@@ -317,8 +344,11 @@ std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold)
             capture.effectFrames.push_back(static_cast<int>(Number(entry, "IconFrame")));
     }
     Value& markers = powerArmorCompass ? *powerArmorCompass : compass;
-    if (Value compassBar; Member(markers, "CompassBar_mc", compassBar))
-        capture.compassRadius = std::max(0.0, (StockWidth(compassBar, markers) - 2) / 2);
+    if (Value compassBar; Member(markers, "CompassBar_mc", compassBar)) {
+        std::vector<Value> parts;
+        capture.compassRadius = std::max(0.0, (StockWidth(compassBar, markers, parts) - 2) / 2);
+        if (!powerArmorCompass) found.compassBar = std::move(parts);
+    }
     static std::uint64_t frame{};
     ++frame;
     for (const char* name : {"OtherMarkerHolder_mc", "QuestMarkerHolder_mc"}) {
@@ -330,8 +360,10 @@ std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold)
     capture.enemyShown = Shown(enemy) && Member(enemy, "MeterBar_mc", bar);
     if (capture.enemyShown) {
         Value background;
-        capture.enemyPercent = hudrules::EnemyHealth(static_cast<float>(Number(bar, "Percent")),
-                                                     Member(enemy, "Optional_mc", background) ? static_cast<float>(Number(background, "Percent")) : 0.0F);
+        const auto meter = hudrules::EnemyHealth(static_cast<float>(Number(bar, "Percent")),
+                                                 Member(enemy, "Optional_mc", background) ? static_cast<float>(Number(background, "Percent")) : 0.0F);
+        capture.enemyPercent = meter.health;
+        capture.enemyPreview = meter.preview;
         capture.enemyName = Text(enemy, "DisplayText_tf");
         Value icon;
         capture.enemySkull = Member(enemy, "SkullIcon_mc", icon) && Boolean(icon, "visible");
@@ -371,7 +403,7 @@ std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold)
     return capture;
 }
 
-Extras ReadExtras(Value& root)
+Extras ReadExtras(Value& root, Found& found)
 {
     Extras extras;
     Value center;
@@ -401,15 +433,27 @@ Extras ReadExtras(Value& root)
     Value base;
     if (Named(root, "FloatingQuestMarkerBase", base)) {
         std::vector<FloatingMarker> rows;
+        found.floating.clear();
+        found.floatingShown = found.floatingLeased = 0;
+        found.floatingUnleased.clear();
         for (std::uint32_t i = 0, count = Children(base); i < count; ++i) {
             Value marker;
-            if (!ChildAt(base, i, marker) || !String(marker, "name").starts_with("B21:") || !marker.HasMember("B21WorldX") ||
-                !Boolean(marker, "visible")) continue;
-            const auto alpha = static_cast<float>(Number(marker, "alpha", 1));
-            if (alpha <= 0) continue;
-            rows.push_back({String(marker, "name"), String(marker, "B21ObjectiveText"), static_cast<float>(Number(marker, "B21WorldX")),
-                            static_cast<float>(Number(marker, "B21WorldY")), static_cast<float>(Number(marker, "B21WorldZ")), alpha,
-                            Number(marker, "B21Distance", -1), Boolean(marker, "B21Actor"), Boolean(marker, "B21Hostile")});
+            if (!ChildAt(base, i, marker)) continue;
+            auto name = String(marker, "name");
+            const bool ours = name.starts_with("B21:") && marker.HasMember("B21WorldX");
+            const auto alpha = Boolean(marker, "visible") ? Number(marker, "alpha", 1) : 0.0;
+            found.floatingShown += alpha > 0;
+            if (ours) {
+                found.floating.push_back(marker);
+                found.floatingLeased += alpha > 0;
+            } else if (alpha > 0) {
+                found.floatingUnleased += std::format(" '{}'", name.empty() ? "?" : name);
+            }
+            if (!ours || static_cast<float>(alpha) <= 0) continue;
+            rows.push_back({std::move(name), String(marker, "B21ObjectiveText"), static_cast<float>(Number(marker, "B21WorldX")),
+                            static_cast<float>(Number(marker, "B21WorldY")), static_cast<float>(Number(marker, "B21WorldZ")),
+                            static_cast<float>(alpha), Number(marker, "B21Distance", -1), Boolean(marker, "B21Actor"),
+                            Boolean(marker, "B21Hostile")});
         }
         extras.floating = std::move(rows);
     } else Missing("floating marker");

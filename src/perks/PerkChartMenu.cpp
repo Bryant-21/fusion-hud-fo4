@@ -11,6 +11,7 @@
 #include "hud/Settings.h"
 #include "hud/Style.h"
 #include "hud/UiText.h"
+#include "messagebox/core/MessageBox.h"
 
 #include <atomic>
 #include <chrono>
@@ -76,25 +77,29 @@ namespace fusionhud::perks {
             return std::ranges::any_of(kTalesMenus, [](std::string_view name) { return menurefs::IsOpen(RE::BSFixedString{name}); });
         }
 
+        // GetMember on a value that is not an object calls through a null interface (lockterm/Stock.h).
         double Number(const Value& object, const char* name, double fallback = 0) {
             Value value;
-            if (!object.GetMember(name, &value)) return fallback;
+            if (!object.IsObject() || !object.GetMember(name, &value)) return fallback;
             return value.IsNumber() ? value.GetNumber() : value.IsInt() ? value.GetInt() : value.IsUInt() ? value.GetUInt() : fallback;
         }
         int Int(const Value& object, const char* name) { return static_cast<int>(Number(object, name)); }
         bool Flag(const Value& object, const char* name) {
             Value value;
-            return object.GetMember(name, &value) && value.IsBoolean() && value.GetBoolean();
+            return object.IsObject() && object.GetMember(name, &value) && value.IsBoolean() && value.GetBoolean();
         }
         std::string String(const Value& object, const char* name) {
             Value value;
-            return object.GetMember(name, &value) && value.IsString() ? value.GetString() : std::string{};
+            return object.IsObject() && object.GetMember(name, &value) && value.IsString() ? value.GetString() : std::string{};
         }
+
+        // The engine writes unmet requirements as <font color='#888888'>Level 12</font>; the chart draws plain text.
+        std::string Plain(std::string text) { return text.find("</") == std::string::npos ? text : messagebox::TextFromHtml(text); }
 
         Chart ReadChart(const Value& menuObj) {
             Chart chart;
             Value grid, rows;
-            if (!menuObj.GetMember("GridView_mc", &grid) || !grid.GetMember("gridEntries", &rows) || !rows.IsArray()) return chart;
+            if (!menuObj.GetMember("GridView_mc", &grid) || !grid.IsObject() || !grid.GetMember("gridEntries", &rows) || !rows.IsArray()) return chart;
             chart.rows.resize(rows.GetArraySize());
             for (std::uint32_t r = 0; r < rows.GetArraySize(); ++r) {
                 Value row;
@@ -105,7 +110,7 @@ namespace fusionhud::perks {
                     auto& entry = chart.rows[r][c];
                     entry.id = static_cast<std::uint32_t>(Number(item, "clipName"));
                     entry.name = String(item, "text");
-                    entry.description = String(item, "description");
+                    entry.description = Plain(String(item, "description"));
                     entry.rank = Int(item, "rank");
                     entry.maxRank = Int(item, "maxRank");
                     entry.displayRank = Int(item, "displayRank");
@@ -201,7 +206,7 @@ namespace fusionhud::perks {
                 code.Invoke("GetPerkInfoByRank", &info, args);
                 g_view.infoId = request.id;
                 g_view.infoRank = request.rank;
-                g_view.info = info.IsString() ? info.GetString() : std::string{};
+                g_view.info = info.IsString() ? Plain(info.GetString()) : std::string{};
                 std::lock_guard lock(g_mutex);
                 g_shared.view.infoId = g_view.infoId;
                 g_shared.view.infoRank = g_view.infoRank;
@@ -263,7 +268,8 @@ namespace fusionhud::perks {
         void LoadPoster(RE::IMenu& menu) {
             if (g_back.halves[0].IsDisplayObject()) return;
             Value grid, background;
-            if (!menu.menuObj.GetMember("GridView_mc", &grid) || !grid.GetMember("Background_mc", &background) || Int(background, "numChildren") < 2)
+            if (!menu.menuObj.GetMember("GridView_mc", &grid) || !grid.IsObject() || !grid.GetMember("Background_mc", &background) ||
+                Int(background, "numChildren") < 2)
                 return;
             const auto load = [&](Poster& poster, const std::array<const char*, 2>& urls) {
                 for (std::size_t i = 0; i < 2; ++i) {
@@ -284,7 +290,10 @@ namespace fusionhud::perks {
         void SizePoster(Poster& poster) {
             for (std::size_t i = 0; i < 2; ++i) {
                 Value info;
-                if (poster.sized[i] || !poster.halves[i].GetMember("contentLoaderInfo", &info) || !info.IsObject()) continue;
+                // A half LoadPoster has not made yet (no stock grid, or its textures not in) is undefined.
+                if (poster.sized[i] || !poster.halves[i].IsDisplayObject() || !poster.halves[i].GetMember("contentLoaderInfo", &info) ||
+                    !info.IsObject())
+                    continue;
                 const double width = Number(info, "width");
                 if (Number(info, "bytesTotal") <= 0 || Number(info, "bytesLoaded") < Number(info, "bytesTotal") || width <= 0) continue;
                 const Value scale{poster::kWidth / width};

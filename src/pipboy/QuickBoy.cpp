@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "GameIDs.h"
+#include "core/PathText.h"
 #include "fusionui/fo4/MenuRefs.h"
+#include "fusionui/UiColors.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
 #include "hud/Style.h"
@@ -17,6 +19,7 @@
 #include <RE/P/PowerArmorGeometry.h>
 #include <Scaleform/G/GFx_Viewport.h>
 #include <MinHook.h>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <optional>
@@ -40,10 +43,16 @@ bool installed{}, movieReady{}, warnedMissing{}, presented{};
 // for it, unsaved, and starts the tape once the arm is up; the saved view returns when the game's menu closes.
 RE::BGSNote* pendingTape{};
 bool armForTape{};
+// The view switched to while FusionHUD.toml could not be written: it holds over the file's for the session.
+std::optional<bool> unsavedView;
 Clock::time_point settingsRead{}, raisingStarted{};
 RE::NiPointer<RE::NiNode> screen;
 RE::BSGeometry* screenSurface{};
 RE::NiTransform surfaceBase;
+RE::NiAVObject* screenBackdrop{};
+RE::NiTransform backdropBase;
+RE::NiAVObject* screenShade{};
+RE::NiTransform shadeBase;
 
 using ManagerFn = void (*)(Manager*);
 ManagerFn originalShader{}, originalInit{}, originalRefresh{}, originalRaise{}, originalOpenEvent{}, originalCloseEvent{};
@@ -57,6 +66,10 @@ void (*originalAdd)(Manager*, RE::IMenu&, const RE::NiRect<float>&, const RE::Ni
 Renderer* (*originalRenderer)(const RE::BSFixedString&){};
 void (*originalDrawModel)(Renderer*, RE::NiAVObject*, RE::ShadowSceneNode*, RE::NiCamera*, std::uint32_t, bool, bool, bool){};
 void (*originalWorldPoint)(Renderer*, RE::NiPoint3&, RE::NiPoint2&, float, bool){};
+void (*originalPostFX)(Renderer*){};
+// The flat view's CRT pass; render thread. The pass makes the picture grey and multiplies it by one color.
+bool drawingCrt{};
+std::atomic<std::uint32_t> crtColor{0xFFFFFF};
 void (*originalStartCamera)(RE::PlayerCamera*, bool){};
 void (*originalStopCamera)(RE::PlayerCamera*){};
 bool (*originalAction)(RE::PlayerControls*, RE::DEFAULT_OBJECT, RE::ActionInput::ACTIONPRIORITY){};
@@ -104,17 +117,17 @@ void ReadSettings()
 {
     if (Clock::now() < settingsRead) return;
     options = Settings::FromConfig(*settings::Effective());
+    if (unsavedView) options.preferred = *unsavedView;
     settingsRead = Clock::now() + std::chrono::seconds(1);
 }
 
-bool Persist(bool quick)
+// A view switch stops for nothing: a half-done one leaves the Pip-Boy between the arm and the flat view.
+void Persist(bool quick)
 {
-    if (!settings::Update([quick](fusionframework::config::Document& doc) { doc.Set("QuickBoy", "bOpenInQuickBoy", quick); })) {
-        spdlog::error("Quick-Boy: could not persist view in {}", settings::Path().string());
-        return false;
-    }
+    const bool saved = settings::Update([quick](fusionframework::config::Document& doc) { doc.Set("QuickBoy", "bOpenInQuickBoy", quick); });
+    if (!saved) spdlog::error("Quick-Boy: could not persist view in {}; it holds for this session", pathtext::Utf8(settings::Path()));
+    unsavedView = saved ? std::nullopt : std::optional{quick};
     options.preferred = quick;
-    return true;
 }
 
 void Queue(const char* menu, RE::UI_MESSAGE_TYPE type)
@@ -182,15 +195,46 @@ void WorldPoint(Renderer* renderer, RE::NiPoint3& world, RE::NiPoint2& point, fl
 void PlaceScreen()
 {
     auto* graphics = RE::BSGraphics::State::GetSingleton();
-    const auto placement = ScreenPlacement(graphics && graphics->backBufferHeight ?
-        static_cast<float>(graphics->backBufferWidth) / graphics->backBufferHeight : 16.0F / 9.0F, options.scale);
+    const auto aspect = graphics && graphics->backBufferHeight ?
+        static_cast<float>(graphics->backBufferWidth) / graphics->backBufferHeight : 16.0F / 9.0F;
+    const auto center = screenSurface->modelBound.center;
+    // The engine applies NiMatrix3 entries transposed; CommonLib's products don't.
+    const auto pivot = surfaceBase.rotate.Transpose() * center * surfaceBase.scale + surfaceBase.translate;
+    const bool fullscreen = options.style == Style::Fullscreen;
+    // The flat renderer, and its camera, appear only after the first placement; the next frame places again.
+    const auto* renderer = fullscreen ? FlatRenderer() : nullptr;
+    const auto* camera = renderer ? renderer->nativeAspect.get() : nullptr;
+    // shortcut: a provider's own screen mesh gets Fusion HUD's panel yaw and size; measure its panel if one ever differs.
+    const auto placement = fullscreen ?
+        FullscreenPlacement({pivot.x, pivot.y, pivot.z}, camera ? camera->viewFrustum.right : kUiHalfTan * aspect,
+                            camera ? camera->viewFrustum.top : kUiHalfTan) :
+        ScreenPlacement(aspect, options.scale);
     screen->local.translate = {placement.x, placement.y, placement.z};
     screen->local.scale = 1.0F;
+    RE::NiMatrix3 yaw;
+    const float cosYaw = std::cos(placement.yaw), sinYaw = std::sin(placement.yaw);
+    yaw.entry[0] = {cosYaw, sinYaw, 0.0F, 0.0F};
+    yaw.entry[1] = {-sinYaw, cosYaw, 0.0F, 0.0F};
+    yaw.entry[2] = {0.0F, 0.0F, 1.0F, 0.0F};
     screenSurface->local = surfaceBase;
+    screenSurface->local.rotate = surfaceBase.rotate * yaw;
     screenSurface->local.scale *= placement.scale;
-    // Keep the display's center fixed in its parent; the sibling world gradient stays at source size.
-    screenSurface->local.translate += (surfaceBase.rotate * screenSurface->modelBound.center) *
-        (surfaceBase.scale * (1.0F - placement.scale));
+    screenSurface->local.translate = pivot - screenSurface->local.rotate.Transpose() * center * screenSurface->local.scale;
+    // The sibling world gradient stays at source size in Offset; Fullscreen grows it about the display's center with the
+    // display, so the display keeps the same dark surround.
+    if (screenBackdrop) {
+        screenBackdrop->local = backdropBase;
+        if (fullscreen) {
+            screenBackdrop->local.scale *= placement.scale;
+            screenBackdrop->local.translate = pivot + (backdropBase.translate - pivot) * placement.scale;
+        }
+    }
+    if (screenShade) {
+        screenShade->SetAppCulled(!fullscreen || !options.blackBackground);
+        screenShade->local = shadeBase;
+        screenShade->local.scale *= placement.scale;
+        screenShade->local.translate = pivot + (shadeBase.translate - pivot) * placement.scale;
+    }
     RE::NiUpdateData update;
     screen->Update(update);
 }
@@ -215,8 +259,32 @@ void PlaceMovie(RE::IMenu& menu, const RE::NiRect<float>& panel)
 
 RE::NiRect<float> MovieViewport()
 {
-    // Project76 PipboyManager::AddMenuToPipboy selects this rectangle in Quick-Boy.
-    return {0.0735F, 1.0735F, 0.15F, 0.85F};
+    // Offset shifts the movie right to balance the panel's place at the left; Fullscreen centres it on the panel.
+    const float left = options.style == Style::Fullscreen ? 0.0F : 0.0735F;
+    return {left, left + 1.0F, 0.15F, 0.85F};
+}
+
+// FO4's own Pip-Boy screen pass on the flat view. At full frame the pass would read and write target 63; 62 is its twin
+// (same size and format), and no other renderer keeps anything there past its own draw.
+void ApplyCrt()
+{
+    auto* renderer = FlatRenderer();
+    if (!renderer) return;
+    renderer->customSwapTarget = options.crt ? 62 : -1;
+    renderer->Offscreen_SetPostEffect(options.crt ? RE::Interface3D::PostEffect::kPipboy : RE::Interface3D::PostEffect::kNone);
+}
+
+// bPipboyDisableFX swaps the pass for a plain copy; that setting is the arm Pip-Boy's.
+void PostFX(Renderer* renderer)
+{
+    if (renderer->name != kRenderer) { originalPostFX(renderer); return; }
+    auto* disable = RE::GetINISetting("bPipboyDisableFX:Pipboy");
+    const bool disabled = disable && disable->GetBinary();
+    if (disabled) disable->SetBinary(false);
+    drawingCrt = true;
+    originalPostFX(renderer);
+    drawingCrt = false;
+    if (disabled) disable->SetBinary(true);
 }
 
 bool PrepareRenderer()
@@ -250,6 +318,11 @@ bool PrepareRenderer()
         screenSurface = surface ? surface->IsGeometry() : nullptr;
         if (!screenSurface) { screen.reset(); return false; }
         surfaceBase = screenSurface->local;
+        screenBackdrop = screen->GetObjectByName("Backdrop:0");
+        if (screenBackdrop) backdropBase = screenBackdrop->local;
+        // Only Fusion HUD's own mesh has it: a provider's screen gets no Black Background.
+        screenShade = screen->GetObjectByName("Shade:0");
+        if (screenShade) shadeBase = screenShade->local;
     }
     PlaceScreen();
     auto* renderer = Renderer::Create(kRenderer, RE::UI_DEPTH_PRIORITY::kPipboy, 0.0F, true);
@@ -259,8 +332,6 @@ bool PrepareRenderer()
     // The source backdrop extends beyond the menu surface and needs the whole viewport.
     renderer->MainScreen_RegisterGeometryRequiringFullViewport(screen.get());
     renderer->MainScreen_SetPostAA(true);
-    if (const auto* opacity = RE::GetINISetting("fHUDOpacity:Interface"))
-        renderer->MainScreen_SetOpacityAlpha(opacity->GetFloat());
     // FO4 ANDs these selectors; Screen:0 has no material name.
     renderer->Offscreen_SetDisplayMode(RE::Interface3D::ScreenMode::kScreenAttached, "Screen:0", nullptr);
     // kPipboy + kNone aliases the model's gamma input/output (target 60); full frame uses 52 -> 63.
@@ -336,12 +407,14 @@ bool PrepareMovie()
 // temporary PipboyMenu reference can outlive the UI's own.
 std::atomic<bool> focusedOnUi{false};
 
-bool Focus()
+// A popup inside the Pip-Boy (Assign Favorite, a quantity or confirm box) sets showingModalMessage; the mouse still
+// belongs to the Pip-Boy then, so `insidePopup` lets it through.
+bool Focus(bool insidePopup = false)
 {
     auto* ui = RE::UI::GetSingleton();
     const auto menu = ui ? menurefs::Get<RE::PipboyMenu>() : nullptr;
     auto* manager = Manager::GetSingleton();
-    if (!menu || !menu->OnStack() || menu->disableInputCounter || menu->showingModalMessage ||
+    if (!menu || !menu->OnStack() || menu->disableInputCounter || (menu->showingModalMessage && !insidePopup) ||
         menu->pipboyHiddenByAnotherMenu || !menu->IsMenuDisplayEnabled() || !manager ||
         manager->pipboyOpening || manager->pipboyClosing || manager->loweringReason != Manager::LOWER_REASON::kNone)
         return false;
@@ -369,6 +442,7 @@ std::uint32_t DisplayColor()
     if (options.colorMode == ColorMode::Own) return options.color;
     // The arm Pip-Boy draws in the Pip-Boy color, the power armor one in the HUD color.
     RE::NiColor color{1.0F, 1.0F, 1.0F};
+    const ImU32 main = fusionui::uicolors::Picked(fusionui::uicolors::Role::Main);
     if (const auto scheme = SchemeColor()) {
         color = *scheme;
     } else if (options.colorMode == ColorMode::Pipboy && !RE::PowerArmor::PlayerInPowerArmor()) {
@@ -378,6 +452,8 @@ std::uint32_t DisplayColor()
         };
         color = {channel("fPipboyEffectColorR:Pipboy"), channel("fPipboyEffectColorG:Pipboy"),
                  channel("fPipboyEffectColorB:Pipboy")};
+    } else if (main) {
+        return (main >> IM_COL32_R_SHIFT & 0xFF) << 16 | (main >> IM_COL32_G_SHIFT & 0xFF) << 8 | (main >> IM_COL32_B_SHIFT & 0xFF);
     } else {
         color = RE::HUDMenuUtils::GetGameplayHUDColor();
     }
@@ -393,10 +469,18 @@ void Tint(RE::GameMenuBase& menu)
         menu.filterHolder = std::make_unique<RE::BSGFxShaderFXTarget>(*menu.uiMovie, "root1");
         menu.shaderFXObjects.push_back(menu.filterHolder.get());
     }
-    const auto color = DisplayColor();
+    auto color = DisplayColor();
+    auto brightness = menu.menuName == kBackground ? 1.0F : TintBrightness(color, options.brightness);
+    if (options.crt) {
+        const float lit = TintBrightness(color, options.brightness);
+        const auto channel = [&](int shift) { return static_cast<std::uint32_t>(static_cast<float>(color >> shift & 0xFF) * lit) << shift; };
+        crtColor = channel(16) | channel(8) | channel(0);
+        color = 0xFFFFFF;
+        brightness = 1.0F;
+    }
     menu.filterHolder->CreateAndSetFiltersToColor(static_cast<std::uint8_t>(color >> 16),
         static_cast<std::uint8_t>(color >> 8), static_cast<std::uint8_t>(color),
-        menu.menuName == kBackground ? 1.0F : TintBrightness(color, options.brightness));
+        brightness);
 }
 
 void TintArm(RE::PipboyMenu& menu)
@@ -420,7 +504,13 @@ void TintArm(RE::PipboyMenu& menu)
 bool ScreenParams(RE::ImageSpaceEffectPipboyScreen* effect, RE::ImageSpaceEffectParam* param)
 {
     const bool result = originalScreenParams(effect, param);
-    if (const auto color = SchemeColor()) {
+    auto color = SchemeColor();
+    if (drawingCrt) {
+        const auto rgb = crtColor.load();
+        const auto channel = [rgb](int shift) { return static_cast<float>(rgb >> shift & 0xFF) / 255.0F; };
+        color = RE::NiColor{channel(16), channel(8), channel(0)};
+    }
+    if (color) {
         static REL::Relocation<void (*)(RE::ImageSpaceEffectParam*, std::int32_t, float, float, float, float)> setConstant{
             RE::ID::ImageSpaceShaderParam::SetPixelConstant};
         setConstant(effect->effectParamList[0], 3, color->r, color->g, color->b, 0.0F);
@@ -460,6 +550,9 @@ void ApplyView(RE::PipboyMenu& menu)
         saved.applied = true;
     }
     Present(true);
+    ApplyCrt();
+    // Its own setting: the HUD Opacity slider (often lowered for HUD mods) would fade the whole Pip-Boy.
+    if (auto* renderer = FlatRenderer()) renderer->MainScreen_SetOpacityAlpha(options.opacity);
     PlaceScreen();
     PlaceMovie(menu, MovieViewport());
     Tint(menu);
@@ -546,7 +639,7 @@ void FinishArm()
 
 void EnterQuick()
 {
-    if (!Persist(true)) return;
+    Persist(true);
     pendingTape = nullptr;
     armForTape = false;
     auto* manager = Manager::GetSingleton();
@@ -572,7 +665,7 @@ bool RequestToggle(bool persist = true)
 {
     ReadSettings();
     if (!state.Request(Focus(), options.enabled && !OtherProvider() && PrepareRenderer() && PrepareMovie())) return false;
-    const auto epoch = state.generation;
+    const auto epoch = state.generation.load();
     // Pip-Boy view, camera and arm state, as PipboyMenu's own handlers change them: on the UI thread.
     F4SE::GetTaskInterface()->AddUITask([epoch, persist] {
         if (!state.Dispatch(epoch, Focus()) || !saved.menu) return;
@@ -580,7 +673,8 @@ bool RequestToggle(bool persist = true)
         auto* manager = Manager::GetSingleton();
         auto* camera = RE::PlayerCamera::GetSingleton();
         auto* queue = RE::TaskQueueInterface::GetSingleton();
-        if (!camera || !queue || (persist && !Persist(false))) return;
+        if (!camera || !queue) return;
+        if (persist) Persist(false);
         // Keep the flat view usable until the arm's animation actually reports ready.
         state.raising = true;
         raisingStarted = Clock::now();
@@ -596,12 +690,30 @@ bool RequestToggle(bool persist = true)
     return true;
 }
 
+// The other covering menu still open as one of them closes.
+bool Covered(const RE::BSFixedString& closing)
+{
+    for (const char* name : {"PauseMenu", "LoadingMenu"})
+        if (closing != name && menurefs::IsOpen(name)) return true;
+    return false;
+}
+
 class Watch : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
 public:
     RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event,
         RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
     {
         if (event.menuName == "PipboyHolotapeMenu" && !event.opening) armForTape = false;
+        // The flat renderer draws above the pause and loading menus (FO4 opens the pause menu on alt-tab too), so
+        // Quick-Boy steps aside while either covers it, like a lowered Pip-Boy.
+        if (state.quick && !state.raising && (event.menuName == "PauseMenu" || event.menuName == "LoadingMenu")) {
+            const bool covered = event.opening || Covered(event.menuName);
+            auto* manager = Manager::GetSingleton();
+            if (covered || (manager && manager->loweringReason == Manager::LOWER_REASON::kNone)) {
+                Present(!covered);
+                if (auto* renderer = FlatRenderer()) covered ? renderer->Disable() : renderer->Enable();
+            }
+        }
         if (event.menuName != RE::PipboyMenu::MENU_NAME) return RE::BSEventNotifyControl::kContinue;
         if (event.opening) {
             if (state.quick) Queue(kBackground, RE::UI_MESSAGE_TYPE::kShow);
@@ -782,7 +894,7 @@ RE::UI_MESSAGE_RESULTS RouteMouse(RE::IMenu* menu, RE::UIMessage& message, Messa
     std::uint32_t type;
     std::memcpy(&type, data->scaleformEvent, sizeof(type));
     if (type < 1 || type > 4) return original(menu, message);
-    if (menu == saved.menu && !Focus()) return RE::UI_MESSAGE_RESULTS::kPassOn;
+    if (menu == saved.menu && !Focus(true)) return RE::UI_MESSAGE_RESULTS::kPassOn;
     MouseEvent event;
     std::memcpy(&event, data->scaleformEvent, sizeof(event));
     if (!ProjectMouse(*menu, event.x, event.y)) {
@@ -879,7 +991,7 @@ void UpdateEquipment()
     auto* tasks = F4SE::GetTaskInterface();
     if (!tasks) return;
     state.equipmentQueued = true;
-    const auto epoch = state.generation;
+    const auto epoch = state.generation.load();
     tasks->AddTask([epoch] {
         if (epoch != state.generation) return;
         state.equipmentQueued = false;
@@ -936,7 +1048,11 @@ RE::BSEventNotifyControl Graph(Manager* manager, const RE::BSAnimationGraphEvent
     RE::BSTEventSource<RE::BSAnimationGraphEvent>* source)
 {
     if (state.raising) {
-        if (event.tag == "pipboyOpened" || event.tag == "pipboyLightOff") FinishArm();
+        // The graph's thread is not the UI thread, which advances the Pip-Boy movie RestoreView changes.
+        if (event.tag == "pipboyOpened" || event.tag == "pipboyLightOff")
+            F4SE::GetTaskInterface()->AddUITask([epoch = state.generation.load()] {
+                if (state.raising && state.generation == epoch) FinishArm();
+            });
         return RE::BSEventNotifyControl::kContinue;
     }
     if (state.quick) return RE::BSEventNotifyControl::kContinue;
@@ -966,10 +1082,10 @@ ViewHint UpdateViewHint(bool allowed)
     if (!installed) return {};
     ReadSettings();
     // The hint never touches the cursor constraint: the mouse is never constrained, and re-applying the controller's
-    // Pip-Boy constraint each time the hint hid (tab-switch and screen FX animations) clamped the cursor to a corner.
+    // Pip-Boy constraint each time the hint hides (tab-switch and screen FX animations) clamps the cursor to a corner.
     const bool visible = allowed && Focus() && movieReady && options.enabled && !state.raising;
     if (!visible) return {};
-    return {true, state.quick ? fusionhud::i18n::Text("$PIPBOY", "PIP-BOY") : fusionhud::i18n::Text("$FusionHUD_QuickBoyTitle", "QUICK-BOY"), KeyName(options.key), options.controller ? "Xenon_Select" : "", DisplayColor()};
+    return {true, state.quick ? fusionhud::i18n::Text("$FusionHUD_PipBoyTitle", "PIP-BOY") : fusionhud::i18n::Text("$FusionHUD_QuickBoyTitle", "QUICK-BOY"), KeyName(options.key), options.controller ? "Xenon_Select" : "", DisplayColor()};
 }
 
 bool ToggleView()
@@ -1001,6 +1117,7 @@ void Install()
     const bool created =
         Hook(RE::ID::Interface3D::GetByName, GetRenderer, originalRenderer) &&
         Hook(ids::QuickBoy::DrawModel, DrawModel, originalDrawModel) &&
+        Hook(ids::QuickBoy::DrawPostFX, PostFX, originalPostFX) &&
         Hook(ids::QuickBoy::GetWorldPointFromScreenPoint, WorldPoint, originalWorldPoint) &&
         Hook(RE::ID::PipboyManager::PlayPipboyOpenAnim, Open, originalOpen) &&
         Hook(RE::ID::PipboyManager::PlayPipboyCloseAnim, Close, originalClose) &&

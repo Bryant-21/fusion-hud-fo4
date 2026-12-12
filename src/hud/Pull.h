@@ -209,6 +209,7 @@ namespace fusionhud::pull {
         int musicFadeMs{-1};
         std::vector<MenuArt> art;
         std::string background, logo;  // a conversion's title images (.dds under Data), drawn over the stock video
+        bool shadeRows{};  // a dark side behind the rows, for a background too bright to read them on
     };
     MenuMedia MainMenuMedia();
 

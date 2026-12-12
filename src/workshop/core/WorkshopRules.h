@@ -1,4 +1,5 @@
 #pragma once
+#include "fusionui/IconKeys.h"
 #include "fusionui/screens/CampBuild.h"
 #include "hud/UiText.h"
 
@@ -18,8 +19,16 @@
 #include <utility>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 namespace fusionhud::workshop {
     namespace camp = fusionui::screens::camp;
+
+    // How many of FO4's own steps one notch moves a held object: one within FO4's reach, more beyond it, so a far reach
+    // needs no more notches.
+    constexpr float HoldStepScale(float distance, float stockReach, float reach) {
+        return distance < stockReach || stockReach <= 0.0F || reach <= stockReach ? 1.0F : reach / stockReach;
+    }
 
     // A menu that takes input (pauses, its own context or the cursor) over the workshop makes the menu step aside.
     // ButtonBarMenu never does: it carries WorkshopMenu's own redirected hints, and ButtonBarMenu::SetButtonHintData
@@ -75,7 +84,7 @@ namespace fusionhud::workshop {
 
     inline std::string MaterialName(std::string_view text) { return std::string(WithoutFont(text)); }
 
-    // The object's property-sheet values the stock UpdateRequirements (155 BF3D70) puts on its card.
+    // The object's property-sheet values the stock UpdateRequirements puts on its card.
     struct Ratings {
         float powerRequired{}, powerGenerated{}, food{}, water{}, safety{}, happiness{};
     };
@@ -191,6 +200,36 @@ namespace fusionhud::workshop {
         return std::string(found != std::end(kIcons) ? found->second : "camp.category.misc");
     }
 
+    // A mod's root category: one of the category icons, picked from its keyword's EditorID (or FormKey) so the same
+    // category keeps its icon across loads and load orders. Misc ("...") is left out: it read as a missing icon.
+    inline std::string ModdedCategoryIcon(std::string_view seed) {
+        static constexpr std::string_view kPool[]{
+            "camp.category.structures", "camp.category.floors",   "camp.category.walls",     "camp.category.doors",
+            "camp.category.roofs",      "camp.category.stairs",   "camp.category.furniture", "camp.category.decor",
+            "camp.category.lights",     "camp.category.power",    "camp.category.resources", "camp.category.defense",
+            "camp.category.crafting",   "camp.category.containers", "camp.category.camp",    "camp.category.walldecor",
+            "camp.category.wallpapers", "camp.category.quest",    "camp.category.dwellers"};
+        std::uint32_t hash = 2166136261U;
+        for (const unsigned char c : seed) hash = (hash ^ static_cast<unsigned char>(std::tolower(c))) * 16777619U;
+        return std::string(kPool[hash % std::size(kPool)]);
+    }
+
+    // A WorkshopIcons key this FusionFramework has no glyph for (a newer key on an older framework) would draw "?".
+    inline bool KnownIconKey(std::string_view key) {
+        return std::ranges::any_of(fusionui::icons::kFallbacks, [&](const auto& entry) { return entry.key == key; });
+    }
+
+    // WorkshopIcons/*.json: {"<keyword EditorID or ObjectID:Plugin>": "<fusionui icon key>"}, keys case-blind.
+    inline void ReadCategoryIcons(const nlohmann::json& file, std::unordered_map<std::string, std::string>& icons) {
+        if (!file.is_object()) return;
+        for (const auto& [key, icon] : file.items()) {
+            if (!icon.is_string() || icon.get_ref<const std::string&>().empty()) continue;
+            std::string lower(key);
+            for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            icons[lower] = icon.get<std::string>();
+        }
+    }
+
     // The button that answered a message box over the workshop (pad A, Enter, E, a click) closes it on its press; the
     // rest of that press (a press handled after the close, its held repeats, its release) would build or select.
     struct CloseGuard {
@@ -275,6 +314,17 @@ namespace fusionhud::workshop {
         return {"E", "TAB", "M", "R", "SPACE", "Arrows", "Z/C", "Q", "X", "ESC"};
     }
 
+    // The hint for "Navigate": the arrows, and the movement keys (forward, left, back, right) held with the modifier.
+    // Keys whose names don't read as one word leave the arrows alone.
+    inline std::string NavigateKeys(const std::string& modifier, const std::array<std::string, 4>& movement) {
+        std::string word;
+        for (const auto& key : movement) {
+            if (key.size() != 1) return "Arrows";
+            word += key;
+        }
+        return modifier.empty() ? "Arrows" : "Arrows / " + modifier + "+" + word;
+    }
+
     // WorkshopMenu's buttons (Workshop.as): A, B, X, Y, RB and Exit, each relabelled by SetButtonText.
     enum class Slot { A, B, X, Y, RB, Exit };
     inline std::optional<Slot> StockSlot(std::string_view label) {
@@ -350,6 +400,7 @@ namespace fusionhud::workshop {
         std::string message;
         bool canBuild{};
         bool target{}, holding{}, wire{}, canWire{}, canRepair{};
+        bool cyclesPlacement{};  // R / X switch the placement mode of the held object, not Scrap
         std::string targetName;
         Filter filter{Filter::All};
         bool passInput{}, cameraDot{}, hostHints{true};
@@ -373,6 +424,15 @@ namespace fusionhud::workshop {
     };
 
     enum class Key { Up, Down, Left, Right, Accept, Cancel, Mode, PreviousCategory, NextCategory, X, Y, Options, Tag, Close };
+
+    // The movement keys' direction in the menu while FO4's AlternateControlsKey is held, by their bound user event.
+    inline std::optional<Key> MovementDirection(std::string_view event) {
+        if (event == "Forward") return Key::Up;
+        if (event == "Back") return Key::Down;
+        if (event == "StrafeLeft") return Key::Left;
+        if (event == "StrafeRight") return Key::Right;
+        return std::nullopt;
+    }
 
     struct Request {
         enum class Act {
@@ -784,7 +844,7 @@ namespace fusionhud::workshop {
                 hint(k.accept, data.canRepair ? data.Label("$REPAIR", "Repair") : data.wire ? data.Label("$ATTACH WIRE", "Attach Wire")
                              : data.holding ? data.Label("$PLACE", "Place") : data.Label("$MOVE", "Move"),
                      data.target);
-            if (!stock(Slot::X)) hint(k.x, data.CanStore() ? fusionhud::i18n::Text("$FusionHUD_StoreScrap", "Store/Scrap") : data.Label("$SCRAP", "Scrap"), data.target && !data.wire);
+            if (!stock(Slot::X) && !(data.holding && data.cyclesPlacement)) hint(k.x, data.CanStore() ? fusionhud::i18n::Text("$FusionHUD_StoreScrap", "Store/Scrap") : data.Label("$SCRAP", "Scrap"), data.target && !data.wire);
             if (!stock(Slot::Y) && data.canWire) hint(k.y, data.Label("$ATTACH WIRE", "Attach Wire"));
             stock(Slot::RB);
             hint(k.cancel, data.holding || data.target ? data.Label("$CANCEL", "Cancel") : data.Label("$EXIT", "Exit"), data.holding || !data.target);

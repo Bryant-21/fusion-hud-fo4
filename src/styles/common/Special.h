@@ -2,6 +2,7 @@
 #include "special/core/SpecialRules.h"
 
 #include <array>
+#include <optional>
 #include <string>
 
 namespace fusionhud::special {
@@ -22,6 +23,9 @@ namespace fusionhud::special {
         float time{};
     };
 
-    // Draws only: the stock movie keeps every input and its own Vault Boy, which sits in the right column.
+    // Draws only: the stock movie keeps its own input and Vault Boy, which sits in the right column.
     void Draw(const View& view);
+    // While the name is typed the stock list ignores the mouse, so a press on the form outside the name is taken here: the
+    // row pressed, or 0 for none.
+    std::optional<int> PressOffName(const View& view);
 }

@@ -138,4 +138,6 @@ bool Install(bool classify)
 }
 
 bool Armed() { return g_armed; }
+
+core::ItemFacts FactsOf(const RE::TESBoundObject* object) { return object ? Facts(object) : core::ItemFacts{}; }
 }

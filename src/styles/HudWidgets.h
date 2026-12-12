@@ -4,6 +4,7 @@
 #include "styles/HudDraw.h"
 #include "fusionhud/Hud.h"
 #include "core/HudStyles.h"
+#include "core/StyleMarkers.h"
 #include "core/OverlayStyles.h"
 #include "core/FrameBacking.h"
 #include "core/IconRuns.h"
@@ -31,7 +32,7 @@ namespace fusionui::styles::hudDraw {
     inline void Key(float x, float top, float size, std::string_view text, std::uint32_t pad, ImU32 ink) {
         if (!core::hud::styles::PadShown(pad)) return Text(x, top, size, text, ink, Align::Left, false);
         const float cx = x + KeyWidth(size, text, pad) / 2, cy = top + size * 0.6F;
-        TextShadowed(ink, [&](float dx, float dy, ImU32 c) { common::PadGlyph(kit::Canvas(), At(cx + dx, cy + dy), Px(size * 0.6F), pad, c); });
+        TextShadowed(ink, [&](float dx, float dy, ImU32 c) { common::PadGlyphLayer(kit::Canvas(), At(cx + dx, cy + dy), Px(size * 0.6F), pad, c, dx || dy); });
     }
     // A key naming several buttons (hintbar::NamedPads: "Xenon_L1 / Xenon_R1"): their glyphs split by "/"; else `text`.
     inline float KeyWidth(float size, std::string_view text, std::span<const std::uint32_t> pads) {
@@ -117,11 +118,21 @@ namespace fusionui::styles::hudDraw {
     inline float NoticeTop(float preferred, NoticeGroup group = NoticeGroup::Notices) {
         return common::ContextSlot<core::hud::styles::NoticeReservations>().Top(ImGui::GetFrameCount(), preferred, group);
     }
-    inline void NoticeCard(float top, float right) {
-        common::ContextSlot<core::hud::styles::NoticeReservations>().Card(ImGui::GetFrameCount(), top, right);
+    // Kept in screen pixels: the card's part and the notice's part can sit under different transforms (4:3, a moved part).
+    inline void NoticeCard(float top, float right, float bottom) {
+        const auto pixel = At(right, top);
+        common::ContextSlot<core::hud::styles::NoticeReservations>().Card(ImGui::GetFrameCount(), pixel.y, pixel.x, At(right, bottom).y);
     }
-    inline std::optional<std::array<float, 2>> NoticeCardNow() {
-        return common::ContextSlot<core::hud::styles::NoticeReservations>().CardNow(ImGui::GetFrameCount());
+    inline std::optional<std::array<float, 3>> NoticeCardNow() {
+        const auto card = common::ContextSlot<core::hud::styles::NoticeReservations>().CardNow(ImGui::GetFrameCount());
+        if (!card) return std::nullopt;
+        const auto stage = kit::hud::ScreenToStage({(*card)[1], (*card)[0]});
+        const auto bottom = kit::hud::ScreenToStage({(*card)[1], (*card)[2]});
+        return std::array{stage.y / Scale(), stage.x / Scale(), bottom.y / Scale()};
+    }
+    // The art plays centred in its card, so a notice beside it centres its own block on the card (never above its top).
+    inline float BesideNoticeCard(const std::array<float, 3>& card, float blockHeight) {
+        return std::max(card[0], (card[0] + card[2] - blockHeight) / 2);
     }
     // Leaves this screen box (pixels) to the game's animated level-up Vault Boy.
     inline void MarkLevelUpMovie(ImVec2 min, ImVec2 max) {
@@ -149,7 +160,7 @@ namespace fusionui::styles::hudDraw {
     // FO4's BSUIComponent bUseShadedBackground (core::framebacking::Fo4Shade); it goes on the background list so the
     // glass shadow does not outline it.
     inline void Fo4Shaded(float x0, float y0, float x1, float y1, ImU32 ink, float strength = 1.0F) {
-        auto shade = core::framebacking::Fo4Shade(ink);
+        auto shade = modern::theme::SchemeFill(core::framebacking::Fo4Shade(ink));
         const auto alpha = static_cast<ImU32>(static_cast<float>(shade >> IM_COL32_A_SHIFT) * strength + 0.5F);
         shade = (shade & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
         ImGui::GetBackgroundDrawList()->AddRectFilled(At(x0, y0), At(x1, y1), shade);
@@ -167,11 +178,24 @@ namespace fusionui::styles::hudDraw {
             x += step;
         }
     }
-    // Quest tracker extras of the 720-stage styles (bQuestDetails). Each game keeps its own quest art: main quests the main
-    // marker, side quests and events the plain one, miscellaneous quests the plain one smaller and fainter.
-    inline std::string_view QuestIconKey(const Quest& quest) { return quest.main ? "hud.quest.main" : "hud.quest"; }
+    // Each game keeps its own quest art; miscellaneous quests draw it smaller and fainter.
     inline float QuestIconScale(const Quest& quest) { return quest.main || quest.side || quest.event ? 1.0F : 0.7F; }
     inline ImU32 QuestIconInk(const Quest& quest, ImU32 ink) { return quest.main || quest.side || quest.event ? ink : Fade(ink, 0.6F); }
+    inline void QuestMark(const Quest& quest, float x, float y, float size, ImU32 ink, float angle = 0) {
+        const auto family = modern::theme::CurrentAppearance().family;
+        icons::Draw(kit::Canvas(), quest_markers::ListKey(family, quest.main), At(x, y), Px(size * QuestIconScale(quest)), QuestIconInk(quest, ink), 1.0F,
+                    false, angle);
+    }
+    // The player's own map marker in the looks that draw it from art (Fallout 4 and 76 draw theirs as shapes).
+    inline std::string_view PinArt(modern::theme::Family family) {
+        using F = modern::theme::Family;
+        return family == F::Skyrim ? "skyrim.tales.pin" : family == F::Starfield ? "starfield.map.marker.plot"
+             : family == F::Fallout3 ? "fo3.marker.x" : family == F::NewVegas ? "fnv.marker.x" : "";
+    }
+    inline std::string_view CompassMarkKey(const CompassMarker& marker) {
+        if (marker.frame == "PlayerSet") return PinArt(modern::theme::CurrentAppearance().family);
+        return quest_markers::Key(modern::theme::CurrentAppearance().family, fusionhud::core::stylemarkers::Compass(marker));
+    }
     // A finished row reads as such: done rows dimmed, failed ones in the warning ink.
     inline ImU32 ObjectiveInk(const Objective& objective, ImU32 ink, ImU32 warning) {
         return objective.state == ObjectiveState::Failed ? Fade(warning, static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255) :

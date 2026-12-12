@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "workshop/Pieces.h"
 #include "workshop/WorkshopPull.h"
+#include "lists/ItemSorter.h"
 
 #include <unordered_map>
 
@@ -26,6 +27,7 @@ namespace fusionhud::workshop::modify {
             if (entry.node) {
                 keyed.keyword = Identity(entry.node->filterKeyword);
                 if (entry.node->sourceFormListRecipe) keyed.variantGroup = Identity(entry.node->sourceFormListRecipe);
+                keyed.group = reinterpret_cast<std::uintptr_t>(entry.node->sourceFormListRecipe);
             }
             return keyed;
         }
@@ -48,6 +50,7 @@ namespace fusionhud::workshop::modify {
         Catalog catalog{engine::ReadTree(), {}};
         catalog.entries.reserve(catalog.tree.recipes.size());
         for (const auto& entry : catalog.tree.recipes) catalog.entries.push_back(EntryOf(entry));
+        catalog.byObject = IndexByObject(catalog.entries);
         return catalog;
     }
 
@@ -64,25 +67,27 @@ namespace fusionhud::workshop::modify {
 
     std::vector<std::uint32_t> Replacements(Catalog& catalog, const FormKey& object) {
         auto& entries = catalog.entries;
-        for (const auto& old : entries) {
-            if (old.object != object) continue;
-            for (std::uint32_t i = 0; i < entries.size(); ++i) {
+        for (const auto at : Positions(catalog.byObject, object)) {
+            const auto& old = entries[at];
+            if (old.path.empty()) continue;
+            const auto [first, last] = PrefixSpan(entries, std::span(old.path).first(old.path.size() - 1), &CatalogEntry::path);
+            for (auto i = static_cast<std::uint32_t>(first); i < last; ++i) {
                 auto& candidate = entries[i];
                 if (!SameFolder(old, candidate)) continue;
                 const auto& source = catalog.tree.recipes[i];
                 const auto extra = provided::RecipeOf(source.node, source.recipe, source.object);
-                if (extra.variantGroup) candidate.variantGroup = Identity(static_cast<const RE::TESForm*>(extra.variantGroup));
+                if (extra.variantGroup) candidate.group = reinterpret_cast<std::uintptr_t>(extra.variantGroup);
                 candidate.learned = extra.learned.value_or(true);
             }
         }
-        return ReplaceCandidates(entries, object);
+        return ReplaceCandidates(entries, catalog.byObject, object);
     }
 
     std::vector<std::pair<std::string, std::uint32_t>> RecipeCosts(const RE::BGSConstructibleObject* recipe) {
         std::vector<std::pair<std::string, std::uint32_t>> costs;
         if (!recipe || !recipe->requiredItems) return costs;
         for (const auto& item : *recipe->requiredItems)
-            if (item.first) costs.emplace_back(RE::TESFullName::GetFullName(*item.first), item.second.i);
+            if (item.first) costs.emplace_back(itemsorter::Stripped(RE::TESFullName::GetFullName(*item.first)), item.second.i);
         return costs;
     }
 }

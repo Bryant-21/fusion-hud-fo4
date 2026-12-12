@@ -2,9 +2,12 @@
 // The stock BookMenu movie breaks pages at "[pagebreak]" lines and when a page fills;
 // a note turns one page at a time and a book two (BookMenu::AnimatePageFlip passes 1 or 2 to TurnPage).
 #include <algorithm>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "core/LineBreak.h"
 
 namespace fusionhud::book {
     inline constexpr std::string_view kPageBreak = "[pagebreak]";
@@ -31,6 +34,44 @@ namespace fusionhud::book {
         }
         while (chunks.size() > 1 && Trim(chunks.back()).empty()) chunks.pop_back();
         return chunks;
+    }
+
+    // A paragraph too long for one page is cut at its wrapped lines, so text with no spaces (Chinese, Japanese) splits
+    // too. `measure(a, b)` is the drawn width of the bytes [a, b).
+    template <class Measure>
+    std::vector<std::string> Paginate(std::string_view text, float width, int linesPerPage, Measure&& measure) {
+        const auto fits = [&](std::string_view page) {
+            return static_cast<int>(fusionui::core::linebreak::Lines(page, width, measure).size()) <= linesPerPage;
+        };
+        std::vector<std::string> pages;
+        for (const auto& chunk : SplitChunks(text)) {
+            std::string page;
+            std::istringstream paragraphs(chunk);
+            for (std::string paragraph; std::getline(paragraphs, paragraph);) {
+                if (const auto joined = page.empty() ? paragraph : page + "\n" + paragraph; fits(joined)) {
+                    page = joined;
+                    continue;
+                }
+                if (!page.empty()) {
+                    pages.push_back(std::move(page));
+                    page.clear();
+                    if (fits(paragraph)) {
+                        page = paragraph;
+                        continue;
+                    }
+                }
+                for (const auto line : fusionui::core::linebreak::Lines(paragraph, width, measure)) {
+                    auto joined = page.empty() ? std::string(line) : page + "\n" + std::string(line);
+                    if (page.empty() || fits(joined)) page = std::move(joined);
+                    else {
+                        pages.push_back(std::move(page));
+                        page = line;
+                    }
+                }
+            }
+            if (!page.empty() || pages.empty()) pages.push_back(std::move(page));
+        }
+        return pages;
     }
 
     inline int PageStep(bool note) { return note ? 1 : 2; }

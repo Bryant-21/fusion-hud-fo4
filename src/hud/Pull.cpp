@@ -3,7 +3,14 @@
 #include "hud/Providers.h"
 #include "menus/ConversionMedia.h"
 #include "menus/core/MenuRules.h"
+#include "core/ItemCondition.h"
+#include "hud/Settings.h"
 #include "fusionframework/Items.h"
+
+#include <RE/E/ExtraHealth.h>
+#include <RE/E/ExtraInstanceData.h>
+#include <RE/P/PowerArmor.h>
+#include <RE/T/TESHealthForm.h>
 
 #include <algorithm>
 #include <cmath>
@@ -21,13 +28,12 @@ namespace fusionhud::pull {
 
     void PipboyRow(const FUSIONHUD_PipboyRow& row) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.pipboyRow) entry.provider.pipboyRow(entry.provider.user, &row);
+            providers::Call<&P::pipboyRow>(entry, "pipboyRow", &row);
     }
 
     std::string Style() {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.style)
-                if (const char* style = entry.provider.style(entry.provider.user); style && *style) return style;
+            if (const char* style = providers::Call<&P::style>(entry, "style").value_or(nullptr); style && *style) return style;
         return {};
     }
 
@@ -63,7 +69,7 @@ namespace fusionhud::pull {
                                              static_cast<std::vector<Encounter>*>(host)->push_back({row->id, Copy(row->name), row->health});
                                      }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.encounters) entry.provider.encounters(entry.provider.user, &sink);
+            providers::Call<&P::encounters>(entry, "encounters", &sink);
         return rows;
     }
 
@@ -95,10 +101,9 @@ namespace fusionhud::pull {
         // Strings are copied per provider, before that provider's next call can reuse them.
         Effect merged;
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.effect) continue;
             FUSIONHUD_Effect one{};
             one.size = sizeof(one);
-            entry.provider.effect(entry.provider.user, effect, &one);
+            if (!providers::Call<&P::effect>(entry, "effect", effect, &one)) continue;
             const auto fresh = one.set & ~merged.set;
             if (fresh & FUSIONHUD_EFFECT_ICON) merged.icon = Copy(one.icon);
             if (fresh & FUSIONHUD_EFFECT_NEGATIVE) merged.negative = one.negative != 0;
@@ -117,17 +122,16 @@ namespace fusionhud::pull {
                                               {Copy(card->icon), card->negative != 0, card->remaining, card->stacks});
                                   }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.effectCards) entry.provider.effectCards(entry.provider.user, &sink);
+            providers::Call<&P::effectCards>(entry, "effectCards", &sink);
         return cards;
     }
 
     Weapon EquippedWeapon() {
         Weapon merged;
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.weapon) continue;
             FUSIONHUD_Weapon one{};
             one.size = sizeof(one);
-            entry.provider.weapon(entry.provider.user, &one);
+            if (!providers::Call<&P::weapon>(entry, "weapon", &one)) continue;
             const auto fresh = one.set & ~merged.set;
             if (fresh & FUSIONHUD_WEAPON_CONDITION) merged.condition = one.condition;
             if (fresh & FUSIONHUD_WEAPON_ICON) merged.iconKey = Copy(one.iconKey);
@@ -141,10 +145,9 @@ namespace fusionhud::pull {
         if (key.empty()) return std::nullopt;
         if (auto own = itemicons::Find(key); own.known) return Icon{fusionframework::icons::kListIconSize, std::move(own.runs), own.pending};
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.icon) continue;
             FUSIONHUD_Icon one{};
             one.size = sizeof(one);
-            entry.provider.icon(entry.provider.user, key.c_str(), &one);
+            if (!providers::Call<&P::icon>(entry, "icon", key.c_str(), &one)) continue;
             if (one.set & FUSIONHUD_ICON_RUNS) {
                 Icon icon{static_cast<int>(one.grid), {}, false};
                 for (std::uint32_t i = 0; one.runs && i < one.count; ++i)
@@ -160,10 +163,9 @@ namespace fusionhud::pull {
         ItemLabel merged{0, text};
         std::uint32_t claimed{};
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.itemLabel) continue;
             FUSIONHUD_ItemLabel one{};
             one.size = sizeof(one);
-            entry.provider.itemLabel(entry.provider.user, text.c_str(), &one);
+            if (!providers::Call<&P::itemLabel>(entry, "itemLabel", text.c_str(), &one)) continue;
             const auto fresh = one.set & ~claimed;
             if (fresh & FUSIONHUD_LABEL_STARS) merged.stars = one.stars;
             if (fresh & FUSIONHUD_LABEL_TEXT) merged.text = Copy(one.text);
@@ -193,11 +195,10 @@ namespace fusionhud::pull {
         Overlays merged;
         std::uint32_t claimed{};
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.advance) continue;
             FUSIONHUD_Overlays one{};
             one.size = sizeof(one);
             one.holdProgress = -1;
-            entry.provider.advance(entry.provider.user, &tick, &one);
+            if (!providers::Call<&P::advance>(entry, "advance", &tick, &one)) continue;
             const auto fresh = one.set & ~claimed;
             claimed |= fresh;
             if (fresh & FUSIONHUD_OVERLAY_REWARD) {
@@ -227,18 +228,18 @@ namespace fusionhud::pull {
                                            static_cast<std::vector<std::pair<hud::Quest, bool>>*>(host)->push_back(std::move(*copy));
                                    }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.tracker) entry.provider.tracker(entry.provider.user, &sink);
+            providers::Call<&P::tracker>(entry, "tracker", &sink);
         return rows;
     }
 
     void Drawing(bool frame, bool extras) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.drawing) entry.provider.drawing(entry.provider.user, frame, extras);
+            providers::Call<&P::drawing>(entry, "drawing", frame, extras);
     }
 
     void PreDisplay() {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.preDisplay) entry.provider.preDisplay(entry.provider.user);
+            providers::Call<&P::preDisplay>(entry, "preDisplay");
     }
 
     std::optional<int> PipboyQuestCategory(const void* quest) {
@@ -278,7 +279,7 @@ namespace fusionhud::pull {
                                                static_cast<std::vector<EffectTimer>*>(host)->push_back({Copy(row->name), Copy(row->remaining)});
                                        }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.effectTimers) entry.provider.effectTimers(entry.provider.user, &sink);
+            providers::Call<&P::effectTimers>(entry, "effectTimers", &sink);
         return rows;
     }
 
@@ -291,7 +292,7 @@ namespace fusionhud::pull {
                                                                                                 area->hostile != 0});
                                    }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.mapAreas) entry.provider.mapAreas(entry.provider.user, &sink);
+            providers::Call<&P::mapAreas>(entry, "mapAreas", &sink);
         return areas;
     }
 
@@ -304,7 +305,7 @@ namespace fusionhud::pull {
                                                      FUSIONHUD_HAS(FUSIONHUD_CompassPoint, point, label) ? Copy(point->label) : std::string{}});
                                         }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.compassMarkers) entry.provider.compassMarkers(entry.provider.user, &sink);
+            providers::Call<&P::compassMarkers>(entry, "compassMarkers", &sink);
         return points;
     }
 
@@ -322,20 +323,19 @@ namespace fusionhud::pull {
         for (const auto& entry : providers::Snapshot()) {
             if (!entry.provider.pipboyHotkeys) continue;
             host.provider = &entry.name;
-            entry.provider.pipboyHotkeys(entry.provider.user, &sink);
+            providers::Call<&P::pipboyHotkeys>(entry, "pipboyHotkeys", &sink);
         }
         return host.rows;
     }
 
     void PressHotkey(const std::string& provider, const std::string& id) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.name == provider && entry.provider.pipboyHotkey) entry.provider.pipboyHotkey(entry.provider.user, id.c_str());
+            if (entry.name == provider) providers::Call<&P::pipboyHotkey>(entry, "pipboyHotkey", id.c_str());
     }
 
     std::string QuickBoyScreen() {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.quickBoyScreen)
-                if (const char* path = entry.provider.quickBoyScreen(entry.provider.user); path && *path) return path;
+            if (const char* path = providers::Call<&P::quickBoyScreen>(entry, "quickBoyScreen").value_or(nullptr); path && *path) return path;
         return {};
     }
 
@@ -384,10 +384,9 @@ namespace fusionhud::pull {
         ItemRow merged;
         std::uint32_t claimed{};
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.itemRow) continue;
             FUSIONHUD_ItemRow one{};
             one.size = sizeof(one);
-            entry.provider.itemRow(entry.provider.user, &subject, &one);
+            if (!providers::Call<&P::itemRow>(entry, "itemRow", &subject, &one)) continue;
             const auto fresh = one.set & ~claimed;
             if (fresh & FUSIONHUD_ITEM_LEVEL_LOCKED) merged.levelLocked = one.levelLocked != 0;
             if ((fresh & FUSIONHUD_ITEM_FRESHNESS) && one.freshness >= 0) merged.freshness = std::min(one.freshness, 1.0F);
@@ -400,6 +399,20 @@ namespace fusionhud::pull {
             if (fresh & FUSIONHUD_ITEM_UNIQUE) merged.unique = one.unique != 0;
             claimed |= fresh;
         }
+        const auto* object = static_cast<const RE::TESBoundObject*>(subject.object);
+        const auto* extra = static_cast<const RE::ExtraDataList*>(subject.extra);
+        const auto* health = extra ? extra->GetByType<RE::ExtraHealth>() : nullptr;
+        const bool hudSurface = subject.list == FUSIONHUD_LIST_WORLD || subject.list == FUSIONHUD_LIST_QUICK_LOOT;
+        const auto* armor = object ? object->As<RE::TESObjectARMO>() : nullptr;
+        const auto* instance = extra ? extra->GetByType<RE::ExtraInstanceData>() : nullptr;
+        const bool powerArmor = hudSurface && armor && !(claimed & FUSIONHUD_ITEM_CONDITION) &&
+                                settings::Effective()->GetBool("ItemHover", "bPowerArmorCondition", true) &&
+                                armor->HasKeyword(RE::PowerArmor::GetArmorKeyword());
+        merged.condition = itemcondition::Of(
+            (claimed & FUSIONHUD_ITEM_CONDITION) != 0, merged.condition,
+            itemcondition::Native(health ? std::optional{health->health} : std::nullopt, powerArmor,
+                                  powerArmor ? RE::TESHealthForm::GetFormHealth(armor, instance ? instance->data.get() : nullptr) : 0),
+            object && object->Is(RE::ENUM_FORM_ID::kWEAP, RE::ENUM_FORM_ID::kARMO), hudSurface);
         if (!(claimed & FUSIONHUD_ITEM_STARS))
             merged.stars = std::clamp(fusionframework::items::ReadLegendary(static_cast<const RE::TESBoundObject*>(subject.object),
                                                                            static_cast<const RE::ExtraDataList*>(subject.extra)),
@@ -409,23 +422,23 @@ namespace fusionhud::pull {
 
     void QuickLootUpdate(void* model, const void* target, int phase) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.quickLootUpdate) entry.provider.quickLootUpdate(entry.provider.user, model, target, phase);
+            providers::Call<&P::quickLootUpdate>(entry, "quickLootUpdate", model, target, phase);
     }
 
     bool QuickLootTake(void* model, bool activate) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.quickLootTake && entry.provider.quickLootTake(entry.provider.user, model, activate ? 1 : 0)) return true;
+            if (providers::Call<&P::quickLootTake>(entry, "quickLootTake", model, activate ? 1 : 0).value_or(0)) return true;
         return false;
     }
 
     void LootContainer(const void* container, const void* corpse, bool opened) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.lootContainer) entry.provider.lootContainer(entry.provider.user, container, corpse, opened ? 1 : 0);
+            providers::Call<&P::lootContainer>(entry, "lootContainer", container, corpse, opened ? 1 : 0);
     }
 
     bool HealBlocked(int key) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.healBlocked && entry.provider.healBlocked(entry.provider.user, key)) return true;
+            if (providers::Call<&P::healBlocked>(entry, "healBlocked", key).value_or(0)) return true;
         return false;
     }
 
@@ -443,16 +456,15 @@ namespace fusionhud::pull {
                                                  std::isfinite(hint->progress) ? std::min(hint->progress, 1.0F) : -1.0F});
                                         }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.rolloverHints) entry.provider.rolloverHints(entry.provider.user, reference, &sink);
+            providers::Call<&P::rolloverHints>(entry, "rolloverHints", reference, &sink);
         return hints;
     }
 
     std::optional<death::ProviderFrame> DeathFrame() {
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.deathFrame) continue;
             FUSIONHUD_DeathFrame one{};
             one.size = sizeof(one);
-            entry.provider.deathFrame(entry.provider.user, &one);
+            if (!providers::Call<&P::deathFrame>(entry, "deathFrame", &one)) continue;
             if (one.sequence) return death::ProviderFrame{entry.name, Copy(one.title), Copy(one.hint), one.sequence, one.seconds};
         }
         return std::nullopt;
@@ -460,7 +472,7 @@ namespace fusionhud::pull {
 
     void DeathAction(const std::string& provider, std::uint32_t sequence) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.name == provider && entry.provider.deathAction) entry.provider.deathAction(entry.provider.user, sequence);
+            if (entry.name == provider) providers::Call<&P::deathAction>(entry, "deathAction", sequence);
     }
 
     InspectFrame InspectFrameOf(const FUSIONHUD_InspectSubject& subject) {
@@ -486,7 +498,7 @@ namespace fusionhud::pull {
 
     void PressInspectHint(const std::string& provider, const std::string& id) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.name == provider && entry.provider.inspectHint) entry.provider.inspectHint(entry.provider.user, id.c_str());
+            if (entry.name == provider) providers::Call<&P::inspectHint>(entry, "inspectHint", id.c_str());
     }
 
     std::optional<TeamLook> TeamRows(void (*row)(void* context, const TeamRow& row), void* context) {
@@ -517,7 +529,7 @@ namespace fusionhud::pull {
                                                          look->compact != 0};
                                 }};
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.team) entry.provider.team(entry.provider.user, &sink);
+            providers::Call<&P::team>(entry, "team", &sink);
         return host.look;
     }
 
@@ -528,7 +540,7 @@ namespace fusionhud::pull {
             FUSIONHUD_LoadScreen one{};
             one.size = sizeof(one);
             one.location = location;
-            entry.provider.loadScreen(entry.provider.user, &one);
+            if (!providers::Guarded(entry, "loadScreen", [&] { entry.provider.loadScreen(entry.provider.user, &one); })) continue;
             if (!one.rgba || one.width == 0 || one.height == 0 || one.width > kMaxSide || one.height > kMaxSide) continue;
             LoadBackdrop backdrop{one.width, one.height, {}, one.hideModel != 0};
             backdrop.rgba.assign(one.rgba, one.rgba + std::size_t{one.width} * one.height * 4);
@@ -560,7 +572,7 @@ namespace fusionhud::pull {
             if (!entry.provider.menuMedia) continue;
             FUSIONHUD_MenuMedia one{};
             one.size = sizeof(one);
-            entry.provider.menuMedia(entry.provider.user, &one, &sink);
+            if (!providers::Guarded(entry, "menuMedia", [&] { entry.provider.menuMedia(entry.provider.user, &one, &sink); })) continue;
             auto fresh = one.set & ~claimed;
             if ((fresh & FUSIONHUD_MENU_MUSIC) && one.music && menus::ValidDataPath(one.music, ".xwm") && std::isfinite(one.musicVolume)) {
                 merged.music = one.music;
@@ -576,6 +588,7 @@ namespace fusionhud::pull {
             merged.music = std::move(theme.music);
             merged.background = std::move(theme.background);
             merged.logo = std::move(theme.logo);
+            merged.shadeRows = theme.id == "fo3";
         }
         return merged;
     }
@@ -584,10 +597,9 @@ namespace fusionhud::pull {
         FavoritesSlot merged;
         std::uint32_t claimed{};
         for (const auto& entry : providers::Snapshot()) {
-            if (!entry.provider.favoritesSlot) continue;
             FUSIONHUD_FavoritesSlot one{};
             one.size = sizeof(one);
-            entry.provider.favoritesSlot(entry.provider.user, &subject, &one);
+            if (!providers::Call<&P::favoritesSlot>(entry, "favoritesSlot", &subject, &one)) continue;
             const auto fresh = one.set & ~claimed;
             if ((fresh & FUSIONHUD_FAVORITES_CONDITION) && one.condition >= 0) merged.condition = std::min(one.condition, 2.0F);
             if (fresh & FUSIONHUD_FAVORITES_ART) merged.art = Copy(one.art);
@@ -599,19 +611,19 @@ namespace fusionhud::pull {
 
     void FavoritesAction(const FUSIONHUD_FavoritesSubject& subject, const char* action) {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.favoritesAction) entry.provider.favoritesAction(entry.provider.user, &subject, action);
+            providers::Call<&P::favoritesAction>(entry, "favoritesAction", &subject, action);
     }
 
     bool FavoritesTent() {
         return std::ranges::any_of(providers::Snapshot(), [](const auto& entry) {
-            return entry.provider.favoritesTent && entry.provider.favoritesTent(entry.provider.user, 0);
+            return providers::Call<&P::favoritesTent>(entry, "favoritesTent", 0).value_or(0) != 0;
         });
     }
 
     void PlaceFavoritesTent() {
         for (const auto& entry : providers::Snapshot())
-            if (entry.provider.favoritesTent && entry.provider.favoritesTent(entry.provider.user, 0)) {
-                entry.provider.favoritesTent(entry.provider.user, 1);
+            if (providers::Call<&P::favoritesTent>(entry, "favoritesTent", 0).value_or(0)) {
+                providers::Call<&P::favoritesTent>(entry, "favoritesTent", 1);
                 return;
             }
     }

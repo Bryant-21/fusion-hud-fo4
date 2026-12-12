@@ -1,16 +1,19 @@
 #include "pch.h"
 #include "hud/CompassRelations.h"
 #include "GameIDs.h"
+#include "hud/Nameplates.h"
 #include "hud/Pull.h"
 #include "hud/StatusHud.h"
 #include "lists/Corpses.h"
 
 #include <MinHook.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>
 #include <unordered_map>
-#include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace fusionhud::compass {
 namespace {
@@ -19,12 +22,19 @@ using CalculateAngle = void (*)(void*, const RE::ObjectRefHandle&, RE::MarkerIco
 UpdateEnemies originalUpdate{};
 std::atomic<Options> currentOptions{Options{}};
 std::mutex lock;
-std::unordered_map<std::uint32_t, Relation> relations;
-std::unordered_set<std::uint32_t> providerTeam;  // SampleTeam's, read under `lock`
+// Flat lists: the marker job rebuilds them every frame, and a vector keeps its storage.
+using Marked = std::vector<std::pair<std::uint32_t, Relation>>;
+Marked relations;
+std::vector<std::uint32_t> pets;          // the marked teammates that are pets, read under `lock`
+std::vector<std::uint32_t> providerTeam;  // SampleTeam's, read under `lock`
 // What the engine's relation calls said about an actor, kept briefly: the marker job runs every frame and each call walks factions.
-struct Facts { bool hostile, notable; int reaction; std::chrono::steady_clock::time_point until; };
+struct Facts { bool hostile, notable, petKind; int reaction; std::chrono::steady_clock::time_point until; };
 std::unordered_map<std::uint32_t, Facts> facts;  // the marker job only
-constexpr auto kFactsFor = std::chrono::milliseconds(500);
+
+auto Find(const Marked& marked, std::uint32_t handle)
+{
+    return std::ranges::find(marked, handle, &Marked::value_type::first);
+}
 
 std::uint32_t Bits(const RE::ObjectRefHandle& handle)
 {
@@ -65,7 +75,10 @@ void UpdateEnemyMarkers(void* functor)
 {
     originalUpdate(functor);
     const auto options = currentOptions.load();
-    std::unordered_map<std::uint32_t, Relation> next;
+    static Marked next;  // the marker job only
+    static std::vector<std::uint32_t> nextPets;  // the marker job only
+    next.clear();
+    nextPets.clear();
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* processes = RE::ProcessLists::GetSingleton();
     static REL::Relocation<CalculateAngle> calculate{ids::Compass::CalculateCompassAngle};
@@ -76,7 +89,7 @@ void UpdateEnemyMarkers(void* functor)
         const auto origin = player->GetPosition();
         const auto now = std::chrono::steady_clock::now();
         std::erase_if(facts, [&](const auto& kept) { return kept.second.until <= now; });
-        std::unordered_set<std::uint32_t> team;
+        static std::vector<std::uint32_t> team;  // the marker job only
         {
             std::scoped_lock guard{lock};
             team = providerTeam;
@@ -93,14 +106,16 @@ void UpdateEnemyMarkers(void* functor)
             const auto bits = Bits(target);
             auto known = facts.find(bits);
             if (known == facts.end())
-                known = facts.emplace(bits, Facts{actor->GetHostileToActor(player) != 0, Notable(*actor), FightReaction(*actor, *player), now + kFactsFor}).first;
+                known = facts.emplace(bits, Facts{actor->GetHostileToActor(player) != 0, Notable(*actor), nameplates::Pet(*actor, true),
+                                                  FightReaction(*actor, *player), now + FactsLife(bits, now.time_since_epoch().count())}).first;
             candidate.hostile = known->second.hostile;
-            candidate.teammate = PlayerTeammate(*actor) || team.contains(bits);
+            candidate.teammate = PlayerTeammate(*actor) || std::ranges::find(team, bits) != team.end();
             candidate.notable = options.notableOnly && known->second.notable;
             candidate.reaction = known->second.reaction;
             const auto relation = Classify(candidate, distance * distance, options);
             if (relation == Relation::kNone) continue;
-            next.emplace(Bits(target), relation);
+            next.emplace_back(bits, relation);
+            if (candidate.teammate && known->second.petKind) nextPets.push_back(bits);
             calculate(functor, target, RE::MarkerIconTypes::kEnemy, false, false);
         }
     }
@@ -108,11 +123,13 @@ void UpdateEnemyMarkers(void* functor)
         for (const auto bits : corpses::Markers()) {
             RE::ObjectRefHandle target;
             std::memcpy(&target, &bits, sizeof(bits));
-            if (!target.get() || !next.emplace(bits, Relation::kCorpse).second) continue;
+            if (!target.get() || Find(next, bits) != next.end()) continue;
+            next.emplace_back(bits, Relation::kCorpse);
             calculate(functor, target, RE::MarkerIconTypes::kEnemy, false, false);
         }
     std::scoped_lock guard{lock};
-    relations = std::move(next);
+    relations.swap(next);
+    pets.swap(nextPets);
 }
 }
 
@@ -123,12 +140,12 @@ void Configure(Options options)
 
 void SampleTeam()
 {
-    std::unordered_set<std::uint32_t> next;
+    std::vector<std::uint32_t> next;
     auto* processes = RE::ProcessLists::GetSingleton();
     if (processes && currentOptions.load().team && pull::AnyProvider())
         for (const auto& handle : processes->highActorHandles) {
             const auto actor = handle.get();
-            if (actor && pull::Actor(actor.get()).teammate) next.insert(Bits(actor->GetHandle()));
+            if (actor && pull::Actor(actor.get()).teammate) next.push_back(Bits(actor->GetHandle()));
         }
     std::scoped_lock guard{lock};
     providerTeam = std::move(next);
@@ -151,10 +168,16 @@ void Install()
     }
 }
 
+bool Pet(std::uint32_t handle)
+{
+    std::scoped_lock guard{lock};
+    return std::ranges::find(pets, handle) != pets.end();
+}
+
 const char* MarkerLook(std::uint32_t handle)
 {
     std::scoped_lock guard{lock};
-    const auto found = relations.find(handle);
+    const auto found = Find(relations, handle);
     return Look(found == relations.end() ? Relation::kNone : found->second);
 }
 }

@@ -20,6 +20,8 @@ namespace fusionhud::inspect::workbenches {
 
     inline bool IsExamineMenu(const RE::ExamineMenu& menu) { return std::string_view{menu.menuName.c_str()} == RE::ExamineMenu::MENU_NAME; }
 
+    inline bool IsRecipeBench(const RE::ExamineMenu& menu) { return std::string_view{menu.menuName.c_str()} == "CookingMenu"; }
+
     template <void (*Refresh)(RE::ExamineMenu&), std::size_t Index>
     struct Hook {
         using Advance = void (*)(RE::IMenu*, float, std::uint64_t);

@@ -84,16 +84,34 @@ namespace fusionhud::lockterm {
 
     // The hacking board as DisplayText_tf holds it: 16 rows of two "0xF4F0 " + 12-character halves side by side.
     struct Board {
-        std::vector<std::string> lines;
+        std::vector<std::string> lines;  // one byte per character, 'Z' for any beyond ASCII, so columns are characters
+        std::vector<std::string> text;   // the same lines as UTF-8, to draw
         std::vector<int> starts;  // the text index of each line's first character
     };
 
-    inline Board ParseBoard(std::string_view text) {
-        Board board;
+    inline bool Continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+    // The bytes `from` and `count` characters cover, as a substring.
+    inline std::string_view Characters(std::string_view text, std::size_t from, std::size_t count) {
+        const auto skip = [](std::string_view rest, std::size_t characters) {
+            std::size_t at = 0;
+            for (; characters > 0 && at < rest.size(); --characters)
+                for (++at; at < rest.size() && Continuation(rest[at]); ++at) {}
+            return at;
+        };
+        text.remove_prefix(skip(text, from));
+        return text.substr(0, skip(text, count));
+    }
+
+    inline Board ParseBoard(std::string_view utf8) {
+        Board board{.text = SplitLines(utf8)};
+        std::string text;
+        for (const char c : utf8)
+            if (!Continuation(c)) text += static_cast<unsigned char>(c) < 0x80 ? c : 'Z';
         std::size_t start = 0;
         for (std::size_t i = 0; i <= text.size(); ++i) {
             if (i < text.size() && text[i] != '\r' && text[i] != '\n') continue;
-            board.lines.emplace_back(text.substr(start, i - start));
+            board.lines.push_back(text.substr(start, i - start));
             board.starts.push_back(static_cast<int>(start));
             if (i + 1 < text.size() && text[i] == '\r' && text[i + 1] == '\n') ++i;
             start = i + 1;

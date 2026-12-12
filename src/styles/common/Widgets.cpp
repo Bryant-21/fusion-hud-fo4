@@ -31,7 +31,7 @@ namespace fusionui::styles::overlays {
     void FatigueGain(const FatigueWarning& fatigue, const Palette& palette, float alpha) {
         Shadowed([&] {
             Anchor(Edge::Right);
-            const auto warning = Fade(palette.hostile, alpha * fatigue.alpha);
+            const auto warning = Fade(WarningInk(palette), alpha * fatigue.alpha);
             const auto art = Art("fo4.pipboy.rest", "skyrim.tales.sleep", "starfield.tales.sleep", "fo3.tales.sleep", "fo3.tales.sleep");
             const auto label = fusionhud::i18n::Text("$FusionHUD_FatigueGain", "+FATIGUE");
             switch (FamilyNow()) {
@@ -49,8 +49,8 @@ namespace fusionui::styles::overlays {
                 PackIcon(art, 1236 - TextWidth(11, label, true, 0.2F) - 10, 563, 14, warning);
                 break;
             default:
-                // Atop the hardcore column (HEAT 559, FERAL 576, FOOD / H2O 590).
-                Text(956, 541, 15, label, warning);
+                // Atop the hardcore column (HEAT 539, FERAL 556, FOOD / H2O 570).
+                Text(956, 521, 15, label, warning);
                 break;
             }
         });
@@ -69,7 +69,7 @@ namespace fusionui::styles::overlays {
                 break;
             case Family::Skyrim: PackIcon(art, 1181, 537, 20, ink); break;
             case Family::Starfield: PackIcon(art, 1228, 532, 16, ink); break;
-            default: PackIcon(art, 1230, 548, 18, ink); break;
+            default: PackIcon(art, 1230, 528, 18, ink); break;
             }
         });
     }
@@ -79,14 +79,14 @@ namespace fusionui::styles::overlays {
         Shadowed([&] {
             Anchor(Edge::Right);
             const auto ink = Fade(palette.hud, alpha);
-            const auto warning = Fade(palette.hostile, alpha);
+            const auto warning = Fade(WarningInk(palette), alpha);
             const bool empty = fc::Empty(core.charge);
-            const auto [right, top] = [&]() -> std::pair<float, float> {
+            const auto [right, top, icon] = [&]() -> std::tuple<float, float, float> {
                 switch (FamilyNow()) {
-                case Family::Fallout4: return {1216, 584};
-                case Family::Skyrim: return {1150, 566};
-                case Family::Starfield: return {1236, 520};
-                default: return {1236, 514};
+                case Family::Fallout4: return {1216, 584, 20};
+                case Family::Skyrim: return {1150, 566, 20};
+                case Family::Starfield: return {1236, 520, 18};
+                default: return {1236, 494, 18};
                 }
             }();
             constexpr float kSize = 14, kMeter = 96;
@@ -97,7 +97,7 @@ namespace fusionui::styles::overlays {
             Text(x, top, kSize, percent, empty ? warning : ink, Align::Right, true);
             x -= TextWidth(kSize, "100%", true) + 8;
             Meter(x - kMeter, top + 6, kMeter, 6, core.charge, ink);
-            Text(x - kMeter - 8, top, kSize, fusionhud::i18n::Text("$FusionHUD_FusionCore", "CORE"), ink, Align::Right, true);
+            Icon(fc::kIcon, x - kMeter - 8 - icon / 2, top + 9, icon, ink);
             if (empty) Text(right, top - 18, 13, fusionhud::i18n::Text("$FusionHUD_FusionCoreEmpty", "FUSION CORE EMPTY"), warning, Align::Right, true);
         });
     }
@@ -115,7 +115,7 @@ namespace fusionui::styles::overlays {
         const float rows = std::max(1.0F, std::round(WrappedHeight(kSize, kWidth, text, true) / (kSize + 5)));
         const float height = 50 / 1.5F + (rows - 1) * kPitch;
         Box(kLeft, kTop, kTile, height, Fade(sf::Ink(sf::kGrey, palette.hud), a));
-        Box(kLeft + kTile + 1, kTop, kTotal - kTile - 1, height, Fade(IM_COL32_BLACK, a * 0.5F));
+        Box(kLeft + kTile + 1, kTop, kTotal - kTile - 1, height, Fade(fusionui::modern::theme::SchemeFill(IM_COL32_BLACK), a * 0.5F));
         const auto mark = Fade(sf::kInkOnLight, a);
         const ImVec2 centre = At(kLeft + kTile / 2, kTop + 50 / 3.0F);
         kit::Canvas()->AddCircle(centre, Px(10.5F), mark, 32, Px(1));

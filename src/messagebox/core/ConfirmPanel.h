@@ -46,6 +46,19 @@ namespace fusionhud::messagebox {
         return press >= 0 && press < 4 ? kNames[press] : std::string_view{};
     }
 
+    // How many of those the confirm answers: kNames from the front, as far as `has` finds them.
+    template <class F>
+    std::size_t Answers(F&& has) {
+        int count = 0;
+        while (!PressFunction(count).empty() && has(PressFunction(count))) ++count;
+        return static_cast<std::size_t>(count);
+    }
+    // The confirm's own labels, or `fallback` (confirm, cancel) when there are none or more than it answers: those are
+    // another bar's, and a press on one would close nothing and leave the box dead.
+    inline std::vector<std::string> ConfirmLabels(std::vector<std::string> labels, std::size_t answers, std::vector<std::string> fallback) {
+        return labels.empty() || labels.size() > answers ? fallback : labels;
+    }
+
     struct Panel {
         Question question;
         std::vector<fusionui::screens::ConfirmSource> sources;

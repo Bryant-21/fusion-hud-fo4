@@ -13,9 +13,11 @@ namespace fusionhud::workshop::modify {
         return key.plugin.empty() ? nullptr : fusionframework::forms::LookupForm<T>(key.object, key.plugin);
     }
 
+    // Read once per workshop session (engine::TreeGeneration); entries parallel tree.recipes, in depth-first order.
     struct Catalog {
         engine::Tree tree;
         std::vector<CatalogEntry> entries;
+        ObjectIndex byObject;
     };
     Catalog ReadCatalog();
 

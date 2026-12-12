@@ -35,8 +35,6 @@ namespace fusionui::core::hud {
         return pose;
     }
 
-    float DamageNumberLife(bool crit) { return ((crit ? kCrit : kBase).end - 2.0F) / kFps; }
-
     HitPose HitMarkerPose(float age) {
         struct Key {
             float radius, thick, length, alpha, blur, strength;
@@ -152,7 +150,7 @@ namespace fusionui::core::hud {
     StarfieldHitPose StarfieldHit(float age, bool highDamage) {
         // hudmenu.swf sprite 244 frames 1-13 (Hit_HighDmg's 14-26 repeat them without the echo dashes).
         // The 80-unit ring "criticalHit" is placed with visible = false and no script shows it; the quartered "crit" disc
-        // blends additively, which never reaches the screen in Starfield (both confirmed in play), so neither draws.
+        // blends additively, which never reaches the screen in Starfield, so neither draws.
         static constexpr float kDashRadius[] = {3.0F, 7.9F, 7.9F, 8.0F, 8.2F, 9.2F, 12.4F, 17.8F, 18.4F, 18.7F, 19.2F};
         static constexpr float kDashScale[] = {0.25F, 0.25F, 0.667F, 0.917F, 1.0F, 0.917F, 0.667F, 0.25F};
         static constexpr float kDashAlpha[] = {0, 1, 1, 1, 1, 1, 1, 1, 0.668F, 0.332F, 0};
@@ -248,8 +246,6 @@ namespace fusionui::core::hud {
         const float t = std::fmod(age * kFps, 60.0F) / 60.0F;
         return {0.444F + (1.108F - 0.444F) * t, 1.0F - t};
     }
-
-    float CurrencyLife() { return 67.0F / kFps; }
 
     CurrencyPose CurrencyFlyoutPose(float age) {
         const float f = age * kFps + 2.0F;  // "rollOn" is frame 2, "rollOut" 59, the end 69

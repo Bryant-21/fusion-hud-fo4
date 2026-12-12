@@ -2,10 +2,12 @@
 #include "hud/SettingsMenu.h"
 #include "hud/EngineSettings.h"
 #include "hud/HudLayoutMenu.h"
+#include "hud/ItemIcons.h"
 #include "hud/ItemTint.h"
 #include "hud/Settings.h"
 #include "hud/SettingsView.h"
 #include "hud/Style.h"
+#include "lists/IconLibraries.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Settings.h"
 #include "fusionui/fo4/MenuRefs.h"
@@ -15,19 +17,21 @@ namespace fusionhud::settingsmenu {
     namespace {
         const settingsview::Host& GameHost() {
             static const settingsview::Host host{
-                .load = [] { return settings::Load(); },
+                .load = [] { return settings::Loaded(); },
                 .update = [](const std::function<void(fusionframework::config::Document&)>& edit) { settings::Update(edit); },
                 .colorSets = [] { return itemtint::ColorSetNames(); },
+                .iconLibraries = [] { return iconlibraries::Names(); },
                 // The editor would open hidden under the pause menu (MOD SETTINGS stays over it after an alt-tab).
                 .layoutBlocked = [] { return fusionui::fo4::menurefs::IsOpen<RE::MainMenu>() || fusionui::fo4::menurefs::IsOpen<RE::PauseMenu>(); },
                 .openLayout = [] { hudlayoutmenu::Open(); },
+                .rebuildIcons = [] { itemicons::Rebuild(); },
                 .engineRow = [](std::string_view label) { return enginesettings::RowFor(label); },
                 // The render thread draws this page; engine settings belong to the game thread.
-                .engineApply = [](const enginesettings::Choice& choice) {
-                    F4SE::GetTaskInterface()->AddTask([choice] { enginesettings::Apply(choice); });
+                .engineApply = [](const enginesettings::Choice& choice, bool save) {
+                    F4SE::GetTaskInterface()->AddTask([choice, save] { enginesettings::Apply(choice, save); });
                 },
                 .engineColor = [](const enginesettings::ColorTarget& target) { return enginesettings::Color(target); },
-                .hudColorIgnored = [] { return style::Starfield() || style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76; },
+                .hudColorIgnored = [] { return style::Starfield() || fusionui::uicolors::Picked(fusionui::uicolors::Role::Main) || style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76; },
             };
             return host;
         }
@@ -45,6 +49,9 @@ namespace fusionhud::settingsmenu {
                 }
                 view_.Draw(GameHost());
             }
+            void OnFocusChanged(bool focused) override {
+                if (!focused) view_.Release();
+            }
 
         private:
             settingsview::View view_;
@@ -54,7 +61,7 @@ namespace fusionhud::settingsmenu {
     }
 
     void Register() {
-        fusionui::Register(page, {.name = "FusionHUDSettings", .settings = true, .settingsLabel = "HUD",
+        fusionui::Register(page, {.name = "FusionHUDSettings", .settings = true, .settingsLabel = "Fusion HUD",
                                   .settingsIcon = fusionui::modern::icon::Hud, .settingsCategory = "Fusion",
                                   .settingsReset = [] { settings::Reset(); }});
         const auto index = settingsview::SettingsIndex();

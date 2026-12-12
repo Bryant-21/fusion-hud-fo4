@@ -9,7 +9,7 @@ inline constexpr std::uint8_t kSpelFormType = 0x19;  // RE::ENUM_FORM_ID::kSPEL
 
 inline constexpr std::size_t kGetItemIconIDSignatureLength = 0x27;
 
-// Wildcarded everywhere except the offsets verified against the 155/221/240 dumps; keeps the MinHook entry detour from
+// Wildcarded everywhere except the offsets verified against the OG and AE 1.11.221/240 bytes; keeps the MinHook entry detour from
 // patching an unverified runtime blind.
 inline bool MatchesGetItemIconIDEntry(std::span<const std::uint8_t> a_bytes)
 {

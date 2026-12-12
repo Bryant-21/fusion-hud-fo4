@@ -156,6 +156,7 @@ std::string_view SessionFailure()
     if (!Same(anchorPosition, Convert(ref->GetPosition())) || !Same(anchorAngle, Convert(ref->data.angle)))
         return "workshop anchor changed";
     if (!ui || !menurefs::IsOpen<RE::WorkshopMenu>()) return "workshop menu closed";
+    if (!Active()) return "FO4's workshop menu is up";
     return {};
 }
 bool ValidSession() { return SessionFailure().empty(); }
@@ -303,8 +304,8 @@ bool ReadInput(const RE::InputEvent& event)
             }
             return true;
         }
-        // R3 has no workshop binding, so it maps to gameplay's Sneak, which this camera's movement lock disables, and it
-        // stopped switching Build / Modify there; the switch is taken here.
+        // R3 has no workshop binding, so it maps to gameplay's Sneak, which this camera's movement lock disables; the
+        // Build / Modify switch is taken here instead.
         if (active && Active() && event.device == RE::INPUT_DEVICE::kGamepad && code == 0x10080) {
             if (button->QReleased()) SwitchMode();
             return true;
@@ -338,7 +339,11 @@ bool ReadInput(const RE::InputEvent& event)
             case 0x10002: held = &input.down; break;
             }
         }
-        if (held) { *held = button->QPressed(); return true; }
+        if (held) {
+            *held = button->QPressed();
+            // Shift pressed in the menu and let go in the camera: the workshop menu must see it come up.
+            return held != &input.fast || event.device != RE::INPUT_DEVICE::kKeyboard || button->QPressed();
+        }
     } else if (active && !menuControls && !PanelOpen()) {
         const std::lock_guard lock(inputMutex);
         if (const auto* mouse = event.As<RE::MouseMoveEvent>()) {
@@ -361,7 +366,8 @@ bool ReadInput(const RE::InputEvent& event)
 void HandleMenuInput(RE::MenuControls* receiver, const RE::InputEvent* head)
 {
     for (auto* event = head; event; event = event->next) {
-        if (!enabled || workshopID == 0) {
+        // With FO4's own menu up, View is the pad's only way out of the workshop.
+        if (!enabled || workshopID == 0 || !Active()) {
             const auto* button = event->As<RE::ButtonEvent>();
             if (button && button->QJustPressed() && Active() && event->device == RE::INPUT_DEVICE::kKeyboard && static_cast<std::uint32_t>(std::to_underlying(button->GetBSButtonCode())) == 'V')
                 spdlog::info("workshop camera: V ignored; enabled={} workshop={:08X}", enabled.load(), workshopID.load());
@@ -398,11 +404,11 @@ public:
         RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
     {
         // Only the workshop-mode end resets the session: a quick exit and re-entry delivers the old menu's close after
-        // the new session's start, which left the camera disabled for the whole visit.
+        // the new session's start, which would leave the camera disabled for the whole visit.
         if (!event.opening && event.menuName == RE::WorkshopMenu::MENU_NAME) Stop("menu closed");
         else if (active && event.opening && event.menuName != RE::WorkshopMenu::MENU_NAME) {
-            // Stopping for the scrap confirm put the eye back on the player while it asked, so the workshop's pick (what
-            // its accept scraps) moved off the object the camera aimed at.
+            // Stopping for the scrap confirm would put the eye back on the player while it asks, moving the workshop's
+            // pick (what its accept scraps) off the object the camera aimed at.
             if (OnlyCoversWorkshop(event.menuName.c_str())) {
                 ClearInput();
                 return RE::BSEventNotifyControl::kContinue;

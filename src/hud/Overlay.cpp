@@ -18,6 +18,7 @@
 #include "fusionui/modern/Theme.h"
 #include "styles/fo4/Hud.h"
 #include "styles/fo76/ChallengeTimeline.h"
+#include "workshop/Workshop.h"
 
 #include <atomic>
 #include <map>
@@ -51,12 +52,13 @@ std::optional<ImVec2> Stage(const WorldPoint& point, float margin = 0.0F)
 // 238 86 55 unless the player's INI changes it.
 ImU32 WarningColor()
 {
-    const auto channel = [](const char* name, int fallback) {
-        const auto* setting = RE::GetINISetting(name);
+    // Asked every frame; the settings are found once, as the engine never drops one.
+    static const std::array<RE::Setting*, 3> settings{RE::GetINISetting("iHUDColorWarningR:Interface"), RE::GetINISetting("iHUDColorWarningG:Interface"),
+                                                      RE::GetINISetting("iHUDColorWarningB:Interface")};
+    const auto channel = [](const RE::Setting* setting, int fallback) {
         return static_cast<ImU32>(std::clamp(setting ? static_cast<int>(setting->GetInt()) : fallback, 0, 255));
     };
-    return IM_COL32(channel("iHUDColorWarningR:Interface", 238), channel("iHUDColorWarningG:Interface", 86),
-                    channel("iHUDColorWarningB:Interface", 55), 255);
+    return IM_COL32(channel(settings[0], 238), channel(settings[1], 86), channel(settings[2], 55), 255);
 }
 
 bool Recent(const std::atomic<std::uint32_t>& stamp) { return hudrules::RecentlyDrawn(stamp.load(), published.load()); }
@@ -134,14 +136,21 @@ public:
         // FusionUI's HUD gate counts VATSMenu as hiding the HUD, but FO4 keeps HUDMenu up in VATS (Paint builds a frame only
         // in its VATS HUD mode); without this the leases lapsed and FO4's own meters drew there in every style.
         const auto* ui = RE::UI::GetSingleton();
-        const bool vats = ui && ui->GetRuntimeData().menuSystemVisible && fusionui::fo4::menurefs::IsOpen("VATSMenu");
-        if ((!frame && !extras) || !(menuMessages || vats || fo4hud::Visible()) || hudlayoutmenu::Editing()) return;
+        const bool menus = ui && ui->GetRuntimeData().menuSystemVisible;
+        const bool vats = menus && fusionui::fo4::menurefs::IsOpen("VATSMenu");
+        // Looking away from a conversation brings the HUD back with DialogueMenu still open.
+        const bool lookingAway = menus && extras && !extras->messagesOnly && fusionui::fo4::menurefs::IsOpen("DialogueMenu") &&
+                                 statushud::NoticesOverMenu() && !fusionui::fo4::menurefs::IsOpen("LoadingMenu");
+        if ((!frame && !extras) || !(menuMessages || vats || lookingAway || fo4hud::Visible()) || hudlayoutmenu::Editing()) return;
         fusionui::icons::Load(context.d3d);
         hud::Palette palette;
         palette.hud = fusionui::fo76::theme::Hud(fusionui::fo76::theme::Ink);  // HUD-colour elements in the scheme's cream
         if (style::Fo4()) palette.hostile = WarningColor();
         palette = hud::Recolored(palette, fusionui::colorblind::Current());
-        stockInk = (palette.hud & ~IM_COL32_A_MASK) == (fusionui::common::HudColor() & ~IM_COL32_A_MASK) ? 0 : palette.hud | IM_COL32_A_MASK;
+        const bool gameColor = !fusionui::uicolors::Picked(fusionui::uicolors::Role::Main) &&
+                               (palette.hud & ~IM_COL32_A_MASK) == (fusionui::common::HudColor() & ~IM_COL32_A_MASK);
+        stockInk = gameColor ? 0 : palette.hud | IM_COL32_A_MASK;
+        fusionui::DrawsHud();
         fo4hud::Begin("##fusion-hud", fusionui::fo4::kFo76Stage);
         {
             const fusionui::styles::fo4::GlassShadow glass(statushud::ShadowOpacity());
@@ -175,7 +184,7 @@ private:
         // ScreenToStage reads the current anchor; the world pieces draw left-anchored.
         fo4hud::Anchor(fo4hud::Edge::Left);
         std::vector<hud::DamageNumber> numbers;
-        const ImU32 red = statushud::RedDamageNumbers() ? fusionui::colorblind::Recolor(fusionui::colorblind::Role::Hostile, WarningColor()) : 0;
+        const ImU32 red = statushud::RedDamageNumbers() ? fusionui::uicolors::Color(fusionui::uicolors::Role::Enemy, fusionui::colorblind::Recolor(fusionui::colorblind::Role::Hostile, WarningColor())) : 0;
         for (const auto& number : damage::Numbers())
             if (const auto at = Stage({number.world.x, number.world.y, number.world.z}))
                 numbers.push_back({*at, number.value, number.bonus, number.resisted, number.age, red});
@@ -245,7 +254,12 @@ private:
         }
         // FO4 shows a tutorial in the messages' box; here it stacks above them.
         if (extras.tutorial && !tutorialOnLevelUp) hud::TutorialPopup(*extras.tutorial, palette, alpha);
-        if (extras.messages) hud::MessageList(*extras.messages, palette, alpha);
+        if (extras.messages) {
+            auto list = *extras.messages;
+            // Fusion HUD's build menu draws after this overlay, over the messages' slot; it shows them in its own box.
+            if (workshop::MenuShown()) list.messages.clear();
+            if (!list.messages.empty() || !list.objectives.empty()) hud::MessageList(list, palette, alpha);
+        }
         if (extras.location) hud::LocationText(*extras.location, palette, alpha);
         if (extras.subtitle) hud::SubtitleText(*extras.subtitle, palette, alpha);
         if (extras.reward) hud::RewardBanner(*extras.reward, palette, alpha);
@@ -342,6 +356,12 @@ void Publish(std::optional<hud::Frame> frame, std::optional<Extras> extras, std:
         latestExtras = std::move(nextExtras);
     }
     if (shown && !fusionui::IsOpen(overlay)) fusionui::Open(overlay);
+}
+
+std::vector<hud::HudMessage> Messages()
+{
+    std::scoped_lock lock(frameMutex);
+    return latestExtras && latestExtras->messages ? latestExtras->messages->messages : std::vector<hud::HudMessage>{};
 }
 
 bool Drawing() { return Recent(lastDrawn); }

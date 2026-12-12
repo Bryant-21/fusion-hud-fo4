@@ -22,10 +22,6 @@ namespace fusionhud::pipboy::core::readmarks {
         return state;
     }
 
-    // The Pip-Boy list puts pinned rows above all others and keeps its own order inside each band. Read and unread rows
-    // stay mixed, so reading a note never moves it. < 0 when a goes first; FusionInventoryList.as Compare mirrors it.
-    constexpr int ComparePinned(State a, State b) { return (b == State::Marked) - (a == State::Marked); }
-
     class Marks {
     public:
         State Get(std::uint32_t formID) const

@@ -6,6 +6,7 @@
 #include "messagebox/MessageBoxMenu.h"
 #include "inspect/core/Card.h"
 #include "core/ItemMark.h"
+#include "core/StockNotices.h"
 #include "GameIDs.h"
 #include "fusionframework/Translations.h"
 #include "fusionui/FusionUI.h"
@@ -16,6 +17,7 @@
 #include "hud/Pull.h"
 #include "hud/Settings.h"
 #include "hud/Style.h"
+#include "lists/ItemSorter.h"
 #include "lists/Lists.h"
 #include "lists/Parts.h"
 
@@ -36,7 +38,6 @@ namespace fusionhud::inspect {
         // and ends at 292 of 1280, clear of the stock list that starts near 308; bottom 611 of 720 like FO4's.
         constexpr float kWorkbenchCardX = 150.0F * 1.5F;
         constexpr float kWorkbenchCardBottom = 611.0F * 1.5F;
-
 
         // Reading the stock rows and the providers is only worth it for a while after a cheap key changes, while the
         // stock movie settles.
@@ -63,6 +64,8 @@ namespace fusionhud::inspect {
         std::vector<HintText> g_hints;
         bool g_workbench{};
         bool g_renaming{};
+        // Where the style framed the featured Vault Boy, in display pixels, and the display it was laid out on.
+        std::optional<std::array<float, 6>> g_vaultBoyBox;
 
         std::string Translate(std::string_view key) { return fusionframework::translations::Translate(key); }
 
@@ -186,14 +189,45 @@ namespace fusionhud::inspect {
             return object.GetBaseInstanceData();
         }
 
-        WeaponStats StatsOf(const RE::TESObjectWEAP::InstanceData& stats) {
+        // Damage over time from an enchantment; FO4's own damage rows leave out effects hidden from the UI and every duration.
+        void AddOverTime(const RE::EnchantmentItem* enchantment, std::vector<DamageOverTime>& out) {
+            const auto* values = RE::ActorValue::GetSingleton();
+            if (!enchantment || !values) return;
+            const std::pair<const RE::ActorValueInfo*, int> types[]{{values->damageResistance, 1}, {values->poisonResistance, 2}, {values->fireResistance, 3},
+                                                                    {values->energyResistance, 4}, {values->frostResistance, 5}, {values->radExposureResistance, 6}};
+            for (const auto* effect : enchantment->listOfEffects) {
+                const auto* setting = effect ? effect->effectSetting : nullptr;
+                if (!setting || effect->data.duration < 1 || effect->data.magnitude <= 0 ||
+                    !setting->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kDetrimental) ||
+                    (setting->data.primaryAV != values->health && setting->data.archetype.get() != RE::EffectArchetypes::ArchetypeID::kDamage))
+                    continue;
+                const auto* resisted = setting->data.resistVariable;
+                const auto type = std::ranges::find(types, resisted, &std::pair<const RE::ActorValueInfo*, int>::first);
+                out.push_back({.damageType = resisted && type != std::end(types) ? type->second : kBleedDamageType, .perSecond = effect->data.magnitude,
+                               .seconds = effect->data.duration});
+            }
+        }
+
+        std::vector<DamageOverTime> OverTime(const RE::TESObjectWEAP& weapon, const RE::TESObjectWEAP::InstanceData& stats) {
+            std::vector<DamageOverTime> out;
+            AddOverTime(weapon.formEnchanting, out);
+            if (stats.enchantments)
+                for (const auto* enchantment : *stats.enchantments) AddOverTime(enchantment, out);
+            const auto* projectile = stats.rangedData ? stats.rangedData->overrideProjectile : nullptr;
+            if (const auto* explosion = projectile ? projectile->data.explosionType : nullptr) AddOverTime(explosion->formEnchanting, out);
+            return out;
+        }
+
+        WeaponStats StatsOf(const RE::TESObjectWEAP& weapon, const RE::TESObjectWEAP::InstanceData& stats) {
             return {.apCost = stats.attackActionPointCost,
                     .capacity = stats.ammoCapacity,
                     .automatic = stats.flags.all(RE::WEAPON_FLAGS::kAutomatic),
                     .usesAmmo = stats.ammo != nullptr,
                     .holdToCharge = stats.flags.all(RE::WEAPON_FLAGS::kHoldInputToPower),
                     .fullPowerSeconds = stats.fullPowerSeconds,
-                    .chargeBonus = stats.minPowerPerShot};
+                    .chargeBonus = stats.minPowerPerShot,
+                    .projectiles = stats.rangedData && stats.ammo ? std::max<int>(stats.rangedData->numProjectiles, 1) : 1,
+                    .overTime = OverTime(weapon, stats)};
         }
 
         // ExamineMenu::UpdateItemCard builds both sides of its comparison this way.
@@ -201,7 +235,88 @@ namespace fusionhud::inspect {
             RE::BSTSmartPointer<RE::TBO_InstanceData> data;
             if (mods) mods->CreateBaseInstanceData(weapon, data);
             if (!data) return std::nullopt;
-            return StatsOf(*static_cast<const RE::TESObjectWEAP::InstanceData*>(data.get()));
+            return StatsOf(weapon, *static_cast<const RE::TESObjectWEAP::InstanceData*>(data.get()));
+        }
+
+        // A perk does the work of some effects ("+2% XP gain for 2 hours."), whose own number is zero: their text says it better.
+        void DescribeZeroEffects(const RE::AlchemyItem& aid, std::vector<SourceRow>& rows) {
+            if (std::erase_if(rows, [](const SourceRow& row) { return row.duration > 0 && row.number == 0.0; }) == 0) return;
+            for (const auto* effect : aid.listOfEffects) {
+                const auto* setting = effect ? effect->effectSetting : nullptr;
+                if (!setting || effect->data.magnitude != 0 || setting->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kHideInUI)) continue;
+                const std::string text{setting->magicItemDescription.c_str()};
+                if (text.empty() || text.find_first_of("$%<") == 0 || std::ranges::contains(rows, text, &SourceRow::text)) continue;
+                rows.push_back({.text = text, .description = true});
+            }
+        }
+
+        std::string Describe(RE::TESDescription& about, const RE::TESForm* form) {
+            RE::BSString text;
+            about.GetDescription(text, form);
+            std::string out{text.c_str() ? text.c_str() : ""};
+            std::erase(out, '\t');
+            const auto first = out.find_first_not_of(" \r\n"), last = out.find_last_not_of(" \r\n");
+            return first == std::string::npos ? std::string{} : out.substr(first, last - first + 1);
+        }
+
+        // ExamineMenu's FeaturedItemVaultboy_mc (a VaultBoyImageLoader) while it plays: its brackets give way to the
+        // style's frame, which the card draws at kInspectVaultBoyBox, and the movie moves into it.
+        bool FeaturedVaultBoy(RE::ExamineMenu& menu) {
+            Value clip, image, parent, transform, matrix, alignment;
+            if (!menu.inspectMode || !menu.menuObj.GetMember("FeaturedItemVaultboy_mc", &clip) || !clip.IsDisplayObject() ||
+                !Flag(clip, "visible", false) || Member(clip, "alpha", 0.0) <= 0 || !clip.GetMember("VaultBoyImageInternal_mc", &image) ||
+                Member(image, "numChildren", 0.0) <= 0)
+                return false;
+            if (Flag(clip, "bShowBrackets", false)) clip.SetMember("bShowBrackets", Value{false});
+            std::optional<std::array<float, 6>> box;
+            {
+                std::lock_guard lock(g_mutex);
+                box = g_vaultBoyBox;
+            }
+            if (!box || !menu.uiMovie || !clip.GetMember("parent", &parent) || !parent.GetMember("transform", &transform) ||
+                !transform.GetMember("concatenatedMatrix", &matrix) || !matrix.IsObject())
+                return true;
+            const auto visible = menu.uiMovie->GetVisibleFrameRect();
+            const bool centered = clip.GetMember("ClipAlignment", &alignment) && alignment.IsString() && std::string_view{alignment.GetString()} == "Center";
+            // A little inside the frame.
+            const float inset = ((*box)[2] - (*box)[0]) * 0.06F;
+            const auto place = notices::PlaceVaultBoy({(*box)[0] + inset, (*box)[1] + inset, (*box)[2] - inset, (*box)[3] - inset},
+                                                      {visible.x1, visible.y1, visible.x2, visible.y2}, (*box)[4], (*box)[5],
+                                                      {Member(matrix, "a", 0.0), Member(matrix, "d", 0.0), Member(matrix, "tx", 0.0), Member(matrix, "ty", 0.0)},
+                                                      Member(clip, "maxClipHeight", 0.0),
+                                                      Member(clip, "questAnimStageWidth", 550.0) / Member(clip, "questAnimStageHeight", 400.0), centered);
+            if (!place) return true;
+            clip.SetMember("x", Value{place->x});
+            clip.SetMember("y", Value{place->y});
+            clip.SetMember("scaleX", Value{place->scaleX});
+            clip.SetMember("scaleY", Value{place->scaleY});
+            return true;
+        }
+
+        // Survival's food and water come from a script, so FO4's card has no rows for them.
+        void AddSustenance(const RE::AlchemyItem& aid, std::vector<SourceRow>& rows) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player || player->GetDifficultyLevel() < RE::DifficultyLevel::kSurvival) return;
+            const auto any = [&](std::initializer_list<RE::TESFormID> ids) {
+                return std::ranges::any_of(ids, [&](RE::TESFormID id) {
+                    const auto* keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(id);
+                    return keyword && aid.HasKeyword(keyword);
+                });
+            };
+            const auto stage = [&](RE::TESFormID id) {
+                const auto* value = RE::TESForm::GetFormByID<RE::ActorValueInfo>(id);
+                return value ? static_cast<int>(player->GetActorValue(*value)) : 0;
+            };
+            const auto change = SustenanceOf({.price = static_cast<int>(std::max(lists::FormStats(aid, nullptr).value, 0.0)),
+                                              .food = any({0x055ECC}),
+                                              .hungers = any({0x249F7A}),
+                                              .quenches = any({0x055ECB, 0x000884}),
+                                              .parches = any({0x10C416, 0x0F4AE7, 0x0F4AEB, 0x000883}),
+                                              .cola = any({0x249F30}),
+                                              .hungerStage = stage(0x000855),
+                                              .thirstStage = stage(0x000868)});
+            for (const auto& [label, amount] : {std::pair{kFood, change.food}, std::pair{kWater, change.water}})
+                if (amount) rows.push_back({.text = std::string(label), .value = std::format("{:+}", amount)});
         }
 
         void ReadFacts(RE::TESBoundObject& object, const RE::ExtraDataList* list, CardInput& input) {
@@ -210,13 +325,16 @@ namespace fusionhud::inspect {
             if (auto* weapon = object.As<RE::TESObjectWEAP>()) {
                 const auto* stats = data ? static_cast<const RE::TESObjectWEAP::InstanceData*>(data) : &weapon->weaponData;
                 input.kind = ItemKind::kWeapon;
-                input.weapon = StatsOf(*stats);
+                input.weapon = StatsOf(*weapon, *stats);
                 input.keywords = KeywordNames(stats->keywords);
             } else if (auto* armor = object.As<RE::TESObjectARMO>()) {
                 const auto* stats = data ? static_cast<const RE::TESObjectARMO::InstanceData*>(data) : &armor->armorData;
                 input.keywords = KeywordNames(stats->keywords);
                 const bool power = std::ranges::find(input.keywords, "ArmorTypePower") != input.keywords.end();
                 input.kind = power ? ItemKind::kPowerArmor : ItemKind::kArmor;
+            } else if (const auto* aid = object.As<RE::AlchemyItem>()) {
+                DescribeZeroEffects(*aid, input.rows);
+                AddSustenance(*aid, input.rows);
             }
         }
 
@@ -225,7 +343,7 @@ namespace fusionhud::inspect {
             ReadFacts(object, menu.GetItemExtraDataList(), input);
             auto* weapon = object.As<RE::TESObjectWEAP>();
             // GetItemExtraDataList is the inventory stack, not the preview the engine's rows describe.
-            if (!weapon || menu.inspectMode) return;
+            if (!weapon || menu.inspectMode || workbenches::IsRecipeBench(menu)) return;
             if (auto preview = ModdedStats(*weapon, menu.GetObjectInstanceExtra())) input.weapon = preview;
             input.compareWeapon = ModdedStats(*weapon, menu.GetInitialObjectInstanceExtra());
         }
@@ -237,8 +355,55 @@ namespace fusionhud::inspect {
             player->GetEquippedItem(&equipped, RE::BGSEquipIndex{0});
             auto* weapon = equipped.object ? equipped.object->As<RE::TESObjectWEAP>() : nullptr;
             if (!weapon) return std::nullopt;
-            return StatsOf(equipped.instanceData ? *static_cast<const RE::TESObjectWEAP::InstanceData*>(equipped.instanceData.get())
+            return StatsOf(*weapon, equipped.instanceData ? *static_cast<const RE::TESObjectWEAP::InstanceData*>(equipped.instanceData.get())
                                                  : weapon->weaponData);
+        }
+
+        std::vector<std::pair<int, double>> DamageByType(const RE::BGSInventoryItem& item, const RE::BGSInventoryItem::Stack* stack) {
+            RE::BSScrapArray<RE::BSTTuple<std::uint32_t, float>> source;
+            RE::PipboyInventoryUtils::FillDamageTypeInfo(item, stack, source);
+            std::vector<std::pair<int, double>> damage;
+            for (const auto& type : source) damage.emplace_back(static_cast<int>(type.first), type.second);
+            return damage;
+        }
+
+        // The damage of the item as it was, by damage type: what ExamineMenu::UpdateItemCard compares the preview with.
+        std::vector<std::pair<int, double>> OriginalDamage(RE::ExamineMenu& menu) {
+            const auto index = menu.GetSelectedIndex();
+            const auto* inventory = RE::BGSInventoryInterface::GetSingleton();
+            if (menu.inspectMode || !inventory || menu.invInterface.entriesInvalid || index >= menu.invInterface.stackedEntries.size()) return {};
+            const auto& entry = menu.invInterface.stackedEntries[index];
+            const auto* item = inventory->RequestInventoryItem(entry.invHandle.id);
+            if (!item || !item->object || !item->object->Is(RE::ENUM_FORM_ID::kWEAP) || entry.stackIndex.empty()) return {};
+            const auto* stack = item->stackData.get();
+            for (auto i = reinterpret_cast<const RE::BSTSmallArray<std::uint16_t, 4>&>(entry.stackIndex)[0]; stack && i; --i) stack = stack->nextStack.get();
+            if (!stack) return {};
+            return DamageByType(*item, stack);
+        }
+
+        // The damage by type FO4's transfer and barter cards compare a weapon with: a thrown weapon's against the equipped
+        // thrown one, any other's against the equipped weapon. All zero with none equipped.
+        std::vector<std::pair<int, double>> EquippedDamage(const RE::TESObjectWEAP& weapon) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player || !player->inventoryList) return {};
+            const auto thrown = [](const RE::TESObjectWEAP& of) {
+                const auto type = of.weaponData.type.get();
+                return type == RE::WEAPON_TYPE::kGrenade || type == RE::WEAPON_TYPE::kMine;
+            };
+            RE::BGSInventoryItem equipped{};
+            {
+                RE::BSAutoReadLock lock{player->inventoryList->rwLock};
+                for (const auto& item : player->inventoryList->data) {
+                    const auto* other = item.object ? item.object->As<RE::TESObjectWEAP>() : nullptr;
+                    if (!other || thrown(*other) != thrown(weapon)) continue;
+                    for (auto stack = item.stackData; stack; stack = stack->nextStack)
+                        if (stack->IsEquipped()) {
+                            equipped.object = item.object;
+                            equipped.stackData = stack;
+                        }
+                }
+            }
+            return equipped.object ? DamageByType(equipped, equipped.stackData.get()) : std::vector<std::pair<int, double>>{{0, 0.0}};
         }
 
         // Changes whenever the workbench previews another mod set; the engine's rows need not change with it.
@@ -257,10 +422,13 @@ namespace fusionhud::inspect {
         // AP cost and charge rows compare through the engine's own thresholds; AP cost and charge time reverse the
         // arguments because lower is better.
         void RateDerivedRows(Card& card) {
+            using Compare = int (*)(float, float);
+            static REL::Relocation<Compare> compare{ids::PipboyInventoryUtils::GetComparisonDiff};
             for (auto& row : card.rows) {
+                for (auto& part : row.parts)
+                    if (row.label == "$dmg" && part.number && part.originalValue)
+                        part.diffRating = compare(static_cast<float>(*part.number), static_cast<float>(*part.originalValue));
                 if (!row.originalValue || (row.label != kApCost && row.label != kChargeTime && row.label != kChargeBonus)) continue;
-                using Compare = int (*)(float, float);
-                static REL::Relocation<Compare> compare{ids::PipboyInventoryUtils::GetComparisonDiff};
                 const float original = static_cast<float>(*row.originalValue);
                 const float current = static_cast<float>(*row.originalValue + row.difference);
                 row.diffRating = row.label == kChargeBonus ? compare(current, original) : compare(original, current);
@@ -278,8 +446,8 @@ namespace fusionhud::inspect {
         template <class F>
         void ForEachChild(Value& clip, F&& visit) {
             Value count;
-            if (!clip.IsDisplayObject() || !clip.GetMember("numChildren", &count) || !count.IsNumber()) return;
-            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(count.GetNumber()); ++i) {
+            if (!clip.IsDisplayObject() || !clip.GetMember("numChildren", &count)) return;
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(Number(count, 0)); ++i) {
                 Value child;
                 const Value index{i};
                 if (clip.Invoke("getChildAt", &child, &index, 1) && child.IsDisplayObject()) visit(child);
@@ -329,7 +497,7 @@ namespace fusionhud::inspect {
             }
             g_benchLock = true;
             const auto label = itemlocks::Locked(stack->object, stack->extra) ? lists::Text("$FusionHUD_Unlock", "Unlock") : lists::Text("$FusionHUD_Lock", "Lock");
-            buttonbar::SetExtraHints({{"L", label, FUSIONUI_PAD_RS, true, 0}},
+            buttonbar::SetExtraHints({{itemlocks::LockKeyName(), label, FUSIONUI_PAD_RS, true, 0}},
                                      [](int) { F4SE::GetTaskInterface()->AddUITask([] { ToggleLock(); }); });
         }
 
@@ -350,6 +518,13 @@ namespace fusionhud::inspect {
         }
 
         void PressStockHint(const std::string& label) {
+            // Exit's stock button does not leave Inspect when clicked from here; this is what Tab sends the menu.
+            if (label == "$EXIT") {
+                auto menu = menurefs::Get<RE::ExamineMenu>();
+                if (!menu || menu->textEntry || !menu->menuObj.IsObject()) return;
+                menu->menuObj.Invoke("ProcessUserEvent", nullptr, std::array{Value{"Cancel"}, Value{false}});
+                return;
+            }
             ForEachStockHint([&](Value& hint, const std::string& text) {
                 if (text != label) return;
                 const Value event;
@@ -364,6 +539,20 @@ namespace fusionhud::inspect {
             g_view.item = g_item;
             g_view.hints = g_hints;
             ++g_view.revision;
+        }
+
+        // The card's Vault Boy frame in display pixels; kInspectVaultBoyBox is in 720-line units on this 1080-line stage.
+        void PublishVaultBoyBox(bool shown) {
+            std::optional<std::array<float, 6>> box;
+            if (shown) {
+                const auto* frame = fusionui::screens::kInspectVaultBoyBox;
+                const auto min = fusionui::fo4::Stage(frame[0] * 1.5F, frame[1] * 1.5F);
+                const auto max = fusionui::fo4::Stage((frame[0] + frame[2]) * 1.5F, (frame[1] + frame[3]) * 1.5F);
+                const auto display = ImGui::GetIO().DisplaySize;
+                box = std::array{min.x, min.y, max.x, max.y, display.x, display.y};
+            }
+            std::lock_guard lock(g_mutex);
+            g_vaultBoyBox = box;
         }
 
         class Overlay final : public Client {
@@ -384,8 +573,9 @@ namespace fusionhud::inspect {
                 hints.reserve(local_.hints.size());
                 for (const auto& hint : local_.hints) hints.push_back({hint.pad, hint.key.c_str(), hint.label.c_str(), hint.enabled});
                 fusionui::fo4::BeginMenu("##fusionhud-inspect-card", 0.0F, fusionui::fo4::kFo76Stage);
+                PublishVaultBoyBox(local_.item.iconKey == fusionui::screens::kInspectVaultBoy);
                 int clicked = -1;
-                // The Fallout 76 style's bench (WorkbenchList.cpp) has its own ITEM STATS place.
+                // The fo76 style's bench (WorkbenchList.cpp) has its own ITEM STATS place.
                 if (local_.workbench && style::Family() == fusionui::modern::theme::Family::Fallout76)
                     fusionui::screens::ItemCard(local_.item, 457.2F, 929.8F, fusionui::screens::CardLook::Inspect);
                 else if (local_.workbench) fusionui::screens::ItemCard(local_.item, kWorkbenchCardX, kWorkbenchCardBottom);
@@ -450,8 +640,22 @@ namespace fusionhud::inspect {
             return object->GetFormType() == RE::ENUM_FORM_ID::kWEAP || object->GetFormType() == RE::ENUM_FORM_ID::kARMO;
         }
 
+        void AddCardExtras(fusionui::screens::Item& item, const RE::TESBoundObject* object) {
+            const auto options = lists::Settings();
+            if (!options.enabled) return;
+            lists::Stats stats;
+            stats.weight = item.weight >= 0 ? item.weight : -1;
+            stats.value = item.value >= 0 ? item.value : -1;
+            const bool hasDps = std::ranges::any_of(item.stats, [](const fusionui::screens::StatRow& stat) { return stat.label == "DPS"; });
+            for (auto& row : lists::CardExtras(options, stats, object, hasDps))
+                item.stats.push_back({.label = std::move(row.label), .value = std::move(row.value)});
+        }
+
+        std::atomic_bool g_originalBench{};  // [Workbench] bUseOriginalMenus, read with Enabled()
+
         void Refresh(RE::ExamineMenu& menu) {
-            if (!RE::UI::GetSingleton() || !Enabled() || !menu.menuObj.IsObject() || !menu.itemList.IsObject()) {
+            if (!RE::UI::GetSingleton() || !Enabled() || (!menu.inspectMode && g_originalBench) || !menu.menuObj.IsObject() ||
+                !menu.itemList.IsObject()) {
                 Hide(&menu);
                 return;
             }
@@ -493,7 +697,10 @@ namespace fusionhud::inspect {
                 for (const auto& effect : extra.effects) signature += std::format("\n{}\t{}\t{}", effect.stars, effect.name, effect.text);
                 if (signature != g_signature) {
                     g_signature = std::move(signature);
-                    const auto label = pull::LabelOf(title);
+                    if (!menu.inspectMode && workbenches::IsRecipeBench(menu)) ClearComparison(rows);
+                    else CompareDamage(rows, OriginalDamage(menu));
+                    auto label = pull::LabelOf(title);
+                    label.text = itemsorter::Of(nullptr, label.text).name;
                     CardInput input{.title = label.text, .rows = std::move(rows), .modNames = std::move(mods)};
                     ReadFacts(menu, *object, input);
                     input.stars = itemmark::Merge(label.stars, false, extra.stars, false).stars;
@@ -509,14 +716,25 @@ namespace fusionhud::inspect {
                     item.name = label.text;
                     item.unique = label.unique || extra.unique;
                     ApplyCard(item, card, Translate, deltas);
+                    if (item.mods.empty())
+                        if (auto [header, text] = Grant(*object); !text.empty()) {
+                            item.typeLine = std::move(header);
+                            item.description = std::move(text);
+                        }
+                    AddCardExtras(item, object);
                     g_item = std::move(item);
                     changed = true;
                 }
             }
             if (std::exchange(g_renaming, menu.textEntry) != menu.textEntry) changed = true;
+            const char* vaultBoy = FeaturedVaultBoy(menu) ? fusionui::screens::kInspectVaultBoy : "";
+            if (g_item.iconKey != vaultBoy) {
+                g_item.iconKey = vaultBoy;
+                changed = true;
+            }
             auto extraHints = frame.hints;
             if (const auto stack = menu.inspectMode && itemlocks::Installed() ? itemlocks::ExamineStack(menu) : std::nullopt)
-                extraHints.push_back({.provider = "FusionHUD", .id = "lock", .key = "L", .gamepad = "Xenon_R3",
+                extraHints.push_back({.provider = "FusionHUD", .id = "lock", .key = itemlocks::LockKeyName(), .gamepad = "Xenon_R3",
                                       .label = itemlocks::Locked(stack->object, stack->extra) ? lists::Text("$FusionHUD_Unlock", "Unlock")
                                                                                               : lists::Text("$FusionHUD_Lock", "Lock"),
                                       .enabled = true});
@@ -576,6 +794,7 @@ namespace fusionhud::inspect {
         CardInput input{.title = label.text, .rows = ReadRows(cardInfo), .count = std::max(count, 1)};
         if (object) ReadFacts(*object, static_cast<const RE::ExtraDataList*>(subject.extra), input);
         if (input.weapon) input.compareWeapon = EquippedWeapon();
+        if (const auto* weapon = object ? object->As<RE::TESObjectWEAP>() : nullptr) CompareDamage(input.rows, EquippedDamage(*weapon));
         input.stars = itemmark::Merge(label.stars, false, extra.stars, false).stars;
         for (const auto& effect : extra.effects) input.effects.push_back({effect.name, effect.text, effect.stars});
         if (extra.condition) input.condition = *extra.condition;
@@ -592,12 +811,29 @@ namespace fusionhud::inspect {
         return item;
     }
 
+    // The perk, spell or skill the book teaches, else the featured-item message its pickup shows (a bobblehead's).
+    std::pair<std::string, std::string> Grant(RE::TESBoundObject& object) {
+        constexpr std::int8_t kTeaches = 0x01 | 0x04 | 0x10;  // OBJ_BOOK flags: advance actor value, add spell, add perk
+        std::string title, text;
+        if (const auto* book = object.As<RE::TESObjectBOOK>(); book && (book->data.flags & kTeaches) && book->data.teaches.perk) {
+            auto* taught = reinterpret_cast<RE::TESForm*>(book->data.teaches.perk);
+            title = RE::TESFullName::GetFullName(*taught);
+            if (auto* about = taught->As<RE::TESDescription>()) text = Describe(*about, taught);
+        }
+        if (text.empty())
+            if (auto* featured = object.As<RE::BGSFeaturedItemMessage>(); featured && featured->featuredItemMessage)
+                text = Describe(*featured->featuredItemMessage, featured->featuredItemMessage);
+        return {std::move(title), std::move(text)};
+    }
+
     bool Enabled() {
         static std::atomic_bool value{true};
         static std::atomic<std::int64_t> next{};
         const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
         if (now >= next) {
-            value = settings::Effective()->GetBool("InspectCard", "bEnabled", true);
+            const auto config = settings::Effective();
+            value = config->GetBool("InspectCard", "bEnabled", true);
+            g_originalBench = config->GetBool("Workbench", "bUseOriginalMenus", false);
             next = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(1)).count();
         }
         return value;

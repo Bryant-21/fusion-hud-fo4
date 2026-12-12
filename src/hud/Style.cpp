@@ -24,18 +24,19 @@ namespace fusionhud::style {
             const auto now = Clock::now().time_since_epoch().count();
             if (now < nextRead.load()) return;
             nextRead = (Clock::now() + std::chrono::seconds(1)).time_since_epoch().count();
-            const auto setting = settings::Load().GetString("General", "sStyle", "auto");
-            const bool followsPipboy = setting == "auto" && settings::Load().GetBool("General", "bStyleFollowsPipboy", true);
+            const auto doc = settings::Load();
+            const auto setting = doc.GetString("General", "sStyle", "auto");
+            const bool followsPipboy = setting == "auto" && doc.GetBool("General", "bStyleFollowsPipboy", true);
             const std::string pipboyStyle = followsPipboy ? fusionframework::pipboy::FittedModel().style : std::string{};
             const auto worldStyle = setting == "auto" ? fusionframework::world::Style() : std::string_view{};
             const std::string name{ResolveStyleName(setting, followsPipboy, pipboyStyle, pull::Style(), worldStyle)};
             minimal = name == "fo76minimal";
             london = name == "london";
             family =fusionui::screens::GameFamily(minimal ? "fo76" : name);
-            const auto colorScheme = settings::Load().GetString("General", "sColorScheme", "hud");
+            const auto colorScheme = doc.GetString("General", "sColorScheme", "hud");
             scheme = ParseColorScheme(colorScheme);
             starfield = StarfieldScheme(colorScheme);
-            highlight = ParseHighlight(settings::Load().GetString("General", "sHighlightColor", "auto"));
+            highlight = ParseHighlight(doc.GetString("General", "sHighlightColor", "auto"));
         }
     }
 

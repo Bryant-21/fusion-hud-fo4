@@ -20,19 +20,19 @@ namespace fusionhud::rewards {
         std::string message;
     };
 
-    // Only an item with stars is labelled legendary. A plain item (Alien Blaster, bobblehead, magazine) gets the
-    // non-legendary reward banner, or the game's own pickup message. Traditional drops a quest's grant list: the game
-    // reports its own AddItem grants.
-    inline Shown Present(hud::Reward facts, Presentation how) {
+    // Only an item with stars is labelled legendary. A `featured` pickup (FO4's Inspect popup: a unique, a bobblehead, a
+    // magazine, a mod's featured item) takes the same flyout and model without stars, with what it grants as its
+    // description; a provider's plain item gets the non-legendary reward banner. Traditional posts the game's own pickup
+    // message and drops a quest's grant list: the game reports its own AddItem grants.
+    inline Shown Present(hud::Reward facts, Presentation how, bool featured = false) {
         using Kind = hud::RewardKind;
         const bool banner = how == Presentation::Banner;
         if (facts.kind == Kind::Item || facts.kind == Kind::Legendary) {
             auto line = facts.title;
             if (facts.count > 1) line += " (" + std::to_string(facts.count) + ")";
             if (!banner) return {std::nullopt, false, std::move(line)};
-            if (facts.stars <= 0) {
-                return {hud::Reward{.kind = Kind::Rewards, .header = "$ITEMREWARD", .lines = {std::move(line)}, .age = facts.age,
-                                    .id = facts.id}};
+            if (facts.stars <= 0 && !featured) {
+                return {hud::Reward{.kind = Kind::Rewards, .header = "$ITEMREWARD", .lines = {std::move(line)}, .age = facts.age, .id = facts.id}};
             }
             facts.kind = Kind::Legendary;
             const bool model = facts.form != nullptr;

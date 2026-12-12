@@ -43,6 +43,8 @@ namespace fusionhud::favorites {
         std::atomic_bool nativeChosen{};    // [Favorites] bEnabled, read when FavoritesMenu is created
         std::atomic_bool wheelChosen{};     // [Favorites] sLayout "wheel", read with nativeChosen
         std::atomic_bool wheelOpen{};
+        std::atomic_bool mouseCursor{};     // [Favorites] bMouseCursor, read with nativeChosen
+        std::atomic_bool cursorShown{};     // the free cursor is up: mouseCursor, and the mouse was used last
         RE::UI::Create_t* createMenu{};
         RE::BSTSmartPointer<RE::BSInputEnableLayer> lookLock;
 
@@ -54,6 +56,9 @@ namespace fusionhud::favorites {
         float artRetry{};
         cw::Pointer pointer;
         ListSteering listSteering;
+        screens::wheel::Hit pointed;  // under the free cursor
+        ImVec2 cursorAt;
+        bool cursorMoves{};  // cursorAt is this opening's
         auto drawnFamily = Family::Fallout76;
         std::atomic_int wheelCount{1};  // [Favorites] sWheels, read with nativeChosen
         std::vector<cw::Row> allRows;   // every favoritable row; model.rows is the quick inventory's filtered view
@@ -83,20 +88,57 @@ namespace fusionhud::favorites {
             if (shown != model.state.selected) cw::Select(model.state, shown);
         }
 
+        // Selects what the free cursor points at; false over nothing. Callers hold modelMutex.
+        bool PickPointed() {
+            auto& state = model.state;
+            if (state.listOpen) {
+                if (pointed.row < 0 || pointed.row >= static_cast<int>(model.rows.size())) return false;
+                state.listIndex = pointed.row;
+                state.listId = model.rows[static_cast<std::size_t>(pointed.row)].id;
+                state.listMoved = true;
+                return true;
+            }
+            if (pointed.slot < 0) return false;
+            cw::Select(state, pointed.slot);
+            return true;
+        }
+
+        bool UsingGamepad() {
+            const auto* devices = RE::BSInputDeviceManager::GetSingleton();
+            return devices && devices->IsGamepadConnected();
+        }
+
+        // Main thread. The game's own cursor: it goes with FavoritesMenu, however that closes.
+        void ShowCursor(bool show) {
+            if (!mouseCursor || cursorShown == show) return;
+            const auto menu = menurefs::Get(kMenu);
+            auto* ui = RE::UI::GetSingleton();
+            if (!menu || !menu->OnStack() || !ui) return;
+            cursorShown = show;
+            menu->menuFlags.set(show, RE::UI_MENU_FLAGS::kUsesCursor);
+            ui->RefreshCursor();
+        }
+
         void CaptureLook(bool capture) {
+            auto* manager = RE::BSInputEnableManager::GetSingleton();
+            if (!manager) return;
+            const auto enable = [manager](bool on) {
+                for (const auto flag : {RE::UserEvents::USER_EVENT_FLAG::kLooking, RE::UserEvents::USER_EVENT_FLAG::kWheelZoom})
+                    manager->EnableUserEvent(lookLock->layerID, flag, on, RE::UserEvents::SENDER_ID::kMenu);
+            };
             if (!capture) {
+                // Freeing a layer reports its change with no sender. FavoritesMenu's own layer still bars sneaking here, and
+                // the game stands a crouched player up on any such change a menu did not send.
+                if (lookLock) enable(true);
                 lookLock.reset();
                 return;
             }
-            auto* manager = RE::BSInputEnableManager::GetSingleton();
-            if (!manager) return;
             if (!lookLock) manager->AllocateNewLayer(lookLock, "FusionHUD_Favorites");
             if (!lookLock) {
                 spdlog::warn("favorites: could not capture camera input");
                 return;
             }
-            manager->EnableUserEvent(lookLock->layerID, RE::UserEvents::USER_EVENT_FLAG::kLooking, false, RE::UserEvents::SENDER_ID::kMenu);
-            manager->EnableUserEvent(lookLock->layerID, RE::UserEvents::USER_EVENT_FLAG::kWheelZoom, false, RE::UserEvents::SENDER_ID::kMenu);
+            enable(false);
         }
 
         bool CanFavorite(RE::FavoritesManager& manager, RE::TESBoundObject* object) {
@@ -216,6 +258,49 @@ namespace fusionhud::favorites {
             Refresh(generation);
         }
 
+        // Game thread. Empties `slot`; the item stays in the inventory.
+        void RemoveSlot(std::uint64_t token, std::uint32_t slot) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* inventory = player ? player->inventoryList : nullptr;
+            auto* manager = RE::FavoritesManager::GetSingleton();
+            if (token != epoch || slot >= cw::kSlots || !inventory || !manager) return;
+            Handle handle{0xFFFFFFFF};
+            std::uint32_t stackID{};
+            {
+                RE::BSAutoReadLock lock{inventory->rwLock};
+                for (std::uint32_t index = 0; index < inventory->data.size() && handle.id == 0xFFFFFFFF; ++index) {
+                    std::uint32_t stackIndex{};
+                    for (auto* stack = inventory->data[index].stackData.get(); stack; stack = stack->nextStack.get(), ++stackIndex) {
+                        if (!stack->count || QuickkeyOf(*stack) != static_cast<std::int32_t>(slot)) continue;
+                        handle = MakeHandle(*player, index);
+                        stackID = stackIndex;
+                        break;
+                    }
+                }
+            }
+            if (handle.id == 0xFFFFFFFF) return;
+            SetQuickkey(*manager, handle, stackID, -1);
+            Release(handle);
+            spdlog::info("favorites: emptied slot {}", slot + 1);
+            Refresh(generation);
+        }
+
+        // Game thread. What holds `slot` now: a script can remove the stack the wheel last showed.
+        std::optional<FUSIONHUD_FavoritesSubject> SlotSubject(std::uint32_t slot) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* inventory = player ? player->inventoryList : nullptr;
+            if (!inventory) return std::nullopt;
+            RE::BSAutoReadLock lock{inventory->rwLock};
+            for (auto& item : inventory->data) {
+                std::uint32_t index{};
+                for (auto* stack = item.stackData.get(); stack; stack = stack->nextStack.get(), ++index)
+                    if (item.object && stack->count && QuickkeyOf(*stack) == static_cast<std::int32_t>(slot))
+                        return FUSIONHUD_FavoritesSubject{sizeof(FUSIONHUD_FavoritesSubject), item.object, stack->extra.get(), index,
+                                                          static_cast<std::int32_t>(slot)};
+            }
+            return std::nullopt;
+        }
+
         // Each wheel keeps its twelve slots as base forms; the shown one lives in the engine's quickkeys.
         struct WheelSet {
             std::string name;
@@ -225,13 +310,11 @@ namespace fusionhud::favorites {
         std::vector<WheelSet> sets;
         int shownSet{};
 
-        // Sizes the wheels to the setting; a shown wheel past the end hands its slots to the first. Callers hold setsMutex.
+        // Grows the wheels to the setting. Fewer never drops any: the hidden ones stay in the save for a larger count. Callers
+        // hold setsMutex.
         void FitSets(int count) {
             const auto old = static_cast<int>(sets.size());
-            if (count <= old) {
-                if (shownSet >= count) shownSet = 0;
-                return;
-            }
+            if (count <= old) return;
             sets.resize(static_cast<std::size_t>(count));
             for (int i = old; i < count; ++i) {
                 const int number = i + 1;
@@ -422,6 +505,7 @@ namespace fusionhud::favorites {
             {
                 RE::BSAutoReadLock lock{inventory->rwLock};
                 for (auto& item : inventory->data) {
+                    if (!item.object) continue;
                     std::uint32_t index{};
                     for (auto* stack = item.stackData.get(); stack; stack = stack->nextStack.get(), ++index) {
                         const auto q = QuickkeyOf(*stack);
@@ -433,7 +517,7 @@ namespace fusionhud::favorites {
                         slot.name = sorted.name;
                         if (slot.name.empty()) slot.name = "?";
                         slot.count = static_cast<int>(stack->count);
-                        slot.icon = itemsorter::IconKey(sorted);
+                        slot.icon = itemsorter::IconKey(item.object, sorted);
                         if (slot.icon.empty()) slot.icon = IconKeyOf(item.object, stack);
                         slot.tint = itemtint::Colored() ? itemtint::OfGlyph(itemsorter::GlyphOf(item.object, sorted)) : 0;
                         slot.equipped = stack->IsEquipped();
@@ -464,7 +548,7 @@ namespace fusionhud::favorites {
                                             static_cast<const RE::ExtraDataList*>(subjects[i].extra));
             }
             for (std::size_t i = 0; i < ammo.size(); ++i) {
-                if (ammo[i]) slots[i].ammo = RE::TESFullName::GetFullName(*ammo[i]);
+                if (ammo[i]) slots[i].ammo = itemsorter::Of(nullptr, RE::TESFullName::GetFullName(*ammo[i])).name;
                 slots[i].runs = ArtRuns(art[i]);
             }
             Publish(std::move(slots), std::move(art), pull::FavoritesTent(), subjects, token);
@@ -511,6 +595,13 @@ namespace fusionhud::favorites {
                 F4SE::GetTaskInterface()->AddTask([token, id, slot] { AssignListed(token, id, slot); });
                 break;
             }
+            case Remove: {
+                RE::UIUtils::PlayMenuSound("UIMenuCancel");
+                const auto token = epoch.load();
+                const auto slot = static_cast<std::uint32_t>(intent.slot);
+                F4SE::GetTaskInterface()->AddTask([token, slot] { RemoveSlot(token, slot); });
+                break;
+            }
             case Inspect:
                 if (intent.slot >= 0 && intent.slot < cw::kSlots) CloseFor(Deferred::kInspect, static_cast<std::uint32_t>(intent.slot));
                 break;
@@ -519,15 +610,15 @@ namespace fusionhud::favorites {
                 break;
             case LeftHand: {
                 if (intent.slot < 0 || intent.slot >= cw::kSlots) break;
-                FUSIONHUD_FavoritesSubject subject;
+                const void* shown;
                 {
                     std::scoped_lock lock(modelMutex);
-                    subject = slotSubjects[static_cast<std::size_t>(intent.slot)];
+                    shown = slotSubjects[static_cast<std::size_t>(intent.slot)].object;
                 }
-                if (!subject.object) break;
+                if (!shown) break;
                 RE::UIUtils::PlayMenuSound("UIMenuOK");
-                F4SE::GetTaskInterface()->AddTask([subject] {
-                    pull::FavoritesAction(subject, "leftHand");
+                F4SE::GetTaskInterface()->AddTask([slot = static_cast<std::uint32_t>(intent.slot), shown] {
+                    if (const auto subject = SlotSubject(slot); subject && subject->object == shown) pull::FavoritesAction(*subject, "leftHand");
                     QueueRefresh();
                 });
                 break;
@@ -640,6 +731,14 @@ namespace fusionhud::favorites {
             Execute(intent);
         }
 
+        void Click() {
+            if (cursorShown) {
+                std::scoped_lock lock(modelMutex);
+                if (!PickPointed()) return;
+            }
+            Input("Click");
+        }
+
         // Right stick, screen axes (y down).
         void PointAt(float x, float y) {
             std::scoped_lock lock(modelMutex);
@@ -660,7 +759,7 @@ namespace fusionhud::favorites {
 
         void MoveMouse(float dx, float dy) {
             std::scoped_lock lock(modelMutex);
-            if (!wheelOpen) return;
+            if (!wheelOpen || cursorShown) return;
             if (ListLayout()) {
                 int steps = listSteering.Mouse(dy);
                 const auto command = steps > 0 ? cw::Command::Next : cw::Command::Previous;
@@ -689,6 +788,8 @@ namespace fusionhud::favorites {
         // before the stock movie can act on its own selection.
         void Route(const RE::InputEvent& event) {
             const auto stop = [&] { const_cast<RE::InputEvent&>(event).handled = RE::InputEvent::HANDLED_RESULT::kStop; };
+            const auto* moved = event.As<RE::ThumbstickEvent>();
+            if (moved ? std::hypot(moved->xValue, moved->yValue) >= 0.25F : event.device == RE::INPUT_DEVICE::kGamepad) ShowCursor(false);
             if (const auto* typed = event.As<RE::CharacterEvent>()) {
                 if (Typed(typed->charCode)) stop();
                 return;
@@ -706,8 +807,9 @@ namespace fusionhud::favorites {
                                             ListOpen(), CrossNavigation());
                 if (!routed.consume) return;
                 stop();
-                if (routed.action) Input(routed.action);
+                if (routed.action) routed.action == std::string_view("Click") ? Click() : Input(routed.action);
             } else if (const auto* mouse = event.As<RE::MouseMoveEvent>()) {
+                if (!UsingGamepad()) ShowCursor(true);
                 MoveMouse(static_cast<float>(mouse->mouseInputX), static_cast<float>(mouse->mouseInputY));
                 stop();
             } else if (const auto* stick = event.As<RE::ThumbstickEvent>(); stick && stick->idCode == RE::ThumbstickEvent::kRight) {
@@ -739,18 +841,29 @@ namespace fusionhud::favorites {
         }
 
         // The stock menu stays the input and lifecycle host behind the native wheel: its movie is hidden, it takes no
-        // cursor, and movement keeps reaching the player.
+        // cursor unless [Favorites] bMouseCursor gives it one, and movement keeps reaching the player.
         RE::IMenu* CreateMenu(const RE::UIMessage& message) {
             const auto ini = settings::Effective();
             nativeChosen = ini->GetBool("Favorites", "bEnabled", true);
             wheelChosen = ini->GetString("Favorites", "sLayout", "wheel") == "wheel";
-            wheelCount = WheelCount(ini->GetString("Favorites", "sWheels", "1"));
+            wheelCount = WheelCount(ini->GetString("Favorites", "sWheels", "4"));
+            mouseCursor = nativeChosen && ini->GetBool("Favorites", "bMouseCursor", false);
+            cursorShown = mouseCursor && !UsingGamepad();
             auto* menu = createMenu(message);
             if (menu && nativeChosen) {
                 if (ini->GetBool("Favorites", "bPause", true)) menu->menuFlags.set(RE::UI_MENU_FLAGS::kPausesGame);
                 menu->menuFlags.set(RE::UI_MENU_FLAGS::kUsesMenuContext, RE::UI_MENU_FLAGS::kModal);
                 menu->menuFlags.reset(RE::UI_MENU_FLAGS::kUsesMovementToDirection);
-                menu->menuFlags.reset(RE::UI_MENU_FLAGS::kUsesCursor);
+                menu->menuFlags.set(cursorShown.load(), RE::UI_MENU_FLAGS::kUsesCursor);
+                if (mouseCursor) {
+                    // FavoritesMenu would hand the cursor to its own renderer, off the screen.
+                    menu->menuFlags.reset(RE::UI_MENU_FLAGS::kAssignCursorToRenderer);
+                    // The hidden stock cross takes no hover.
+                    if (menu->menuObj.IsObject()) {
+                        menu->menuObj.SetMember("mouseEnabled", Value(false));
+                        menu->menuObj.SetMember("mouseChildren", Value(false));
+                    }
+                }
                 if (menu->uiMovie) menu->uiMovie->SetVisible(false);
             }
             return menu;
@@ -784,7 +897,18 @@ namespace fusionhud::favorites {
                 if (Fo4Cross()) SelectOnCross(model.state.selected);  // slots refreshed since the last frame may hide it
                 cw::Advance(model.state, context.deltaSeconds);
                 fusionui::fo4::hud::Begin("##fusionhud-favorites", fusionui::fo4::kFo76Stage);
+                model.pointer = cursorShown;
                 screens::wheel::Draw(model);
+                if (cursorShown) {
+                    const ImVec2 at{context.cursorX, context.cursorY};
+                    pointed = screens::wheel::Pointed();
+                    // A resting cursor leaves the selection to the keys and the mouse wheel.
+                    if (cursorMoves && (at.x != cursorAt.x || at.y != cursorAt.y)) PickPointed();
+                    cursorAt = at;
+                    cursorMoves = true;
+                } else {
+                    cursorMoves = false;
+                }
                 fusionui::fo4::hud::End();
             }
         };
@@ -796,6 +920,7 @@ namespace fusionhud::favorites {
                 if (event.menuName != kMenu) return RE::BSEventNotifyControl::kContinue;
                 ++generation;
                 const bool open = event.opening && nativeChosen;
+                bool backToFirst = false;
                 {
                     std::scoped_lock lock(modelMutex);
                     wheelOpen = open;
@@ -820,15 +945,24 @@ namespace fusionhud::favorites {
                             std::scoped_lock setsLock(setsMutex);
                             FitSets(count);
                             for (int i = 0; i < count; ++i) model.wheels.push_back(sets[static_cast<std::size_t>(i)].name);
-                            model.wheel = shownSet;
+                            // A wheel the setting now hides gives way to the first, which brings its own slots back.
+                            backToFirst = shownSet >= count;
+                            model.wheel = backToFirst ? 0 : shownSet;
                         }
                         ResetPointer();
                         listSteering = {};
+                        pointed = {};
+                        cursorMoves = false;
                     }
                 }
                 CaptureLook(open);
                 if (open) {
+                    if (auto* cursor = RE::MenuCursor::GetSingleton(); cursor && cursorShown) cursor->CenterCursor();
                     ++epoch;
+                    if (backToFirst) {
+                        const auto token = epoch.load();
+                        F4SE::GetTaskInterface()->AddTask([token] { SwitchWheel(token, 0); });
+                    }
                     deferred = Deferred::kNone;
                     ShowHUD(false);
                     fusionui::Open(overlay);

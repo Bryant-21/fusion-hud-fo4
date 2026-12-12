@@ -21,9 +21,10 @@ namespace fusionhud::hintbar {
     };
     // "on": the stock bar is always hidden, and the mirror draws unless a FusionHUD screen draws its own hints.
     // "hints" / "off": ButtonBarMenu is the game's, except under a FusionHUD screen drawing its own hints (two bars showed).
-    constexpr Rule Decide(config::Elements mode, bool ownHintsOpen) {
-        const bool on = mode == config::Elements::On;
-        return {on || ownHintsOpen, on && !ownHintsOpen};
+    // Neither bar shows over a message box: ButtonBarMenu's depth is above it, so a tall box's buttons sat under the hints.
+    constexpr Rule Decide(config::Elements mode, bool ownHintsOpen, bool messageBox = false) {
+        const bool on = mode == config::Elements::On, covered = ownHintsOpen || messageBox;
+        return {on || covered, on && !covered};
     }
 
     // Shared/AS3/BSButtonHint.as getters.
@@ -34,13 +35,24 @@ namespace fusionhud::hintbar {
         bool visible{}, disabled{}, secondaryDisabled{}, flashing{};
     };
 
+    // Made the way the mouse clicks the stock BSButtonHint: its text for the key, its secondary icon for the secondary
+    // key.
+    struct StockPress {
+        int stock = -1;
+        bool secondary{};
+        [[nodiscard]] const char* Method() const { return secondary ? "onSecondaryButtonClick" : "onTextClick"; }
+        bool operator==(const StockPress&) const = default;
+    };
+
     struct Hint {
         std::string key, label;
         std::uint32_t pad = kNoPad;
         bool enabled = true, flashing{};
-        int stock = -1;  // the StockHint a click presses; -1 for a secondary key (the stock bar has no click for it)
+        int stock = -1;
         int extra = -1;
+        bool secondary{};
         bool operator==(const Hint&) const = default;
+        [[nodiscard]] StockPress Press() const { return {stock, secondary}; }
     };
 
     // ControllerButton on a pad is the $Controller_buttons font letter BSButtonHint.NameToTextMap gives the button
@@ -162,7 +174,8 @@ namespace fusionhud::hintbar {
             if (label.empty()) label = hint.text;
             out.push_back({BareKey(hint.pcKey), std::move(label), Pad(hint), !hint.disabled, hint.flashing, static_cast<int>(i)});
             if (!hint.secondaryController.empty())
-                out.push_back({BareKey(hint.secondaryPcKey), {}, GlyphPad(hint.secondaryController), !hint.secondaryDisabled, false, -1});
+                out.push_back({BareKey(hint.secondaryPcKey), {}, GlyphPad(hint.secondaryController), !hint.secondaryDisabled, false,
+                               static_cast<int>(i), -1, true});
         }
         return out;
     }

@@ -1,13 +1,9 @@
 #pragma once
-// In-game HUD layout editor. Draws every movable HUD component of the current style family with sample content,
-// a side panel (components by group, visibility, X / Y / scale, presets) and edits with the mouse: click selects,
-// Ctrl+click adds, drag moves (snapping to the grid, screen edges, centre and other components; Alt off, Shift one
-// axis), wheel scales, V hides, R resets, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S or Enter saves, Esc cancels.
-// H (or a row's eye) hides a piece while editing only, never saved, so the player can reach what it covers. The
-// panel moves by its grip and minimizes to its title row.
-// Saves to fusionui::fo4::hud::layout::File(). Draw it every frame from a modal client.
+// In-game HUD layout editor; saves to fusionui::fo4::hud::layout::File(). Draw it every frame from a modal client. V's
+// hide is saved; H (or a row's eye) hides a piece only while editing, to reach what it covers.
 #include "fusionhud/Hud.h"
 #include "core/HudLayout.h"
+#include "core/HudLayoutEditorRules.h"
 
 #include <array>
 #include <string>
@@ -25,7 +21,10 @@ namespace fusionui::screens::hudlayout {
         Result Draw(const hud::Palette& palette = {});
 
         // For previews and tests: select a component as a click would.
-        void Select(hl::Id id) { selected_ = {id}; }
+        void Select(hl::Id id) {
+            selected_ = {id};
+            reveal_ = id;
+        }
         void HideWhileEditing(hl::Id id) { editorHidden_[static_cast<std::size_t>(id)] = true; }
 
     private:
@@ -36,7 +35,10 @@ namespace fusionui::screens::hudlayout {
         void HandleCanvas(const std::array<hl::Rect, hl::kCount>& boxes, float base);
         void HandleKeys(Result& result);
         void DrawOverlay(const std::array<hl::Rect, hl::kCount>& boxes, float base) const;
-        void DrawPanel(Result& result, float base);
+        void DrawPanel(Result& result, float base, const std::array<hl::Rect, hl::kCount>& defaults);
+        void DrawList(const std::vector<fusionhud::layouteditor::Row>& rows);
+        void DrawSelection();
+        void Pick(hl::Id id, bool add);
         bool Selected(hl::Id id) const;
 
         hl::Family family_{};
@@ -44,7 +46,9 @@ namespace fusionui::screens::hudlayout {
         hl::History history_;
         std::vector<hl::Id> selected_;
         std::array<bool, hl::kCount> editorHidden_{};
-        bool grid_ = true, snap_ = true, dragging_ = false, opened_ = false, panelMinimized_ = false;
+        bool grid_ = true, snap_ = true, dragging_ = false, opened_ = false, panelMinimized_ = false, presetsOpen_ = false;
+        std::array<bool, fusionhud::layouteditor::kAreaCount> areaOpen_{};
+        hl::Id reveal_ = hl::Id::None, listHovered_ = hl::Id::None;
         ImVec2 dragStart_{}, panelSize_{};  // panelSize_: the full panel's size, put back on restore
         hl::Rect dragBox_{}, panel_{};
         float guideX_ = -1, guideY_ = -1;

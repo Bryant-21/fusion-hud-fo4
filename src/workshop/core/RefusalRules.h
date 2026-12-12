@@ -1,10 +1,12 @@
 #pragma once
 // A timed refusal holds, then fades out; an untimed message held back meanwhile shows after it.
+#include "fusionhud/HudExtras.h"
 #include "hud/UiText.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,9 +79,17 @@ namespace fusionhud::workshop {
         float alpha = 1.0F;
     };
 
-    inline ShownMessage MessageShown(const Refusal& refusal, std::int64_t elapsedMs, const std::string& untimed) {
+    // The build menu covers the HUD's own message slot, so they show here.
+    inline ShownMessage MessageShown(const Refusal& refusal, std::int64_t elapsedMs, const std::string& untimed,
+                                     std::span<const fusionui::screens::hud::HudMessage> hud = {}) {
         const float alpha = refusal.reason.empty() ? 0.0F : RefusalAlpha(elapsedMs);
         if (alpha > 0) return {refusal.title, refusal.reason, alpha};
-        return {{}, untimed, 1.0F};
+        ShownMessage shown{{}, untimed, untimed.empty() ? 0.0F : 1.0F};
+        for (const auto& row : hud) {
+            if (row.alpha <= 0 || row.text.empty()) continue;
+            shown.text += (shown.text.empty() ? "" : "\n") + row.text;
+            shown.alpha = std::max(shown.alpha, row.alpha);
+        }
+        return shown;
     }
 }

@@ -28,6 +28,7 @@ namespace fusionhud::inspect::quantity {
         constexpr auto kCooking = "CookingMenu";
 
         bool Enabled() { return settings::Effective()->GetBool("Workbench", "bCraftQuantity", false); }
+        bool QuickFree() { return settings::Effective()->GetBool("Workbench", "bQuickFree", true); }
 
         // Main thread: the run and what it repeats on.
         struct Run {
@@ -63,9 +64,9 @@ namespace fusionhud::inspect::quantity {
         }
 
         // RequirementListEntry's data: accountedFor / requiredCount, isPerk / hasPerk.
-        int Craftable(RE::ExamineMenu& menu) {
+        std::optional<std::vector<Requirement>> Requirements(RE::ExamineMenu& menu) {
             Value entries;
-            if (!menu.requirementsList.IsObject() || !menu.requirementsList.GetMember("entryList", &entries) || !entries.IsArray()) return 0;
+            if (!menu.requirementsList.IsObject() || !menu.requirementsList.GetMember("entryList", &entries) || !entries.IsArray()) return std::nullopt;
             std::vector<Requirement> rows;
             for (std::uint32_t i = 0; i < entries.GetArraySize(); ++i) {
                 Value entry, value;
@@ -74,7 +75,27 @@ namespace fusionhud::inspect::quantity {
                 const auto flag = [&](const char* name, bool fallback) { return entry.GetMember(name, &value) && value.IsBoolean() ? value.GetBoolean() : fallback; };
                 rows.push_back({number("accountedFor"), number("requiredCount"), flag("isPerk", false), flag("hasPerk", true)});
             }
-            return quantity::Craftable(rows);
+            return rows;
+        }
+
+        int Craftable(RE::ExamineMenu& menu) {
+            const auto rows = Requirements(menu);
+            return rows ? quantity::Craftable(*rows) : 0;
+        }
+
+        menurefs::Ref<RE::ExamineMenu> ActiveBench() {
+            for (const auto name : workbenches::kMenuNames)
+                if (auto menu = Bench(name)) return menu;
+            return nullptr;
+        }
+
+        // The fitted mod is the stock bench's to refuse.
+        bool FittedSelected(RE::ExamineMenu& menu) {
+            Value entry, state;
+            if (!menu.modChoiceList.IsObject() || !menu.modChoiceList.GetMember("selectedEntry", &entry) || !entry.IsObject() ||
+                !entry.GetMember("equipState", &state))
+                return false;
+            return (state.IsNumber() ? state.GetNumber() : state.IsInt() ? state.GetInt() : state.IsUInt() ? state.GetUInt() : 0) > 0;
         }
 
         const RE::BGSConstructibleObject* Recipe(RE::ExamineMenu& menu) {
@@ -145,13 +166,22 @@ namespace fusionhud::inspect::quantity {
             return true;
         }
 
-        // Stand in for the bench's BGSCodeObj.StartBuildConfirm / ScrapItem: ask first, else the engine's own.
+        // The engine's step still runs: only its confirm is answered.
         template <bool Scrap>
         class StepHandler : public Scaleform::GFx::FunctionHandler {
             void Call(const Params& params) override {
-                auto menu = Bench(Scrap ? RE::ExamineMenu::MENU_NAME : kCooking);
+                auto menu = Scrap ? Bench(RE::ExamineMenu::MENU_NAME) : ActiveBench();
                 if (!menu) return;
-                if (Ask(*menu, Scrap)) return;
+                // A free build the bench refused opened no confirm: the one this press opens is the player's to answer.
+                if (g_run.steps.quick) g_run = {};
+                if (const auto rows = Scrap ? std::nullopt : Requirements(*menu);
+                    rows && QuickFree() && !g_run.steps.Active() && !g_asking && !menu->inspectMode && Free(*rows) && !FittedSelected(*menu)) {
+                    g_run = {.bench = menu->menuName.c_str(), .recipe = Recipe(*menu)};
+                    g_run.steps.StartQuick(Runner::Clock::now());
+                    quantity::Call(*menu, kNativeBuild, &params);
+                    return;
+                }
+                if ((Scrap || std::string_view{menu->menuName.c_str()} == kCooking) && Ask(*menu, Scrap)) return;
                 quantity::Call(*menu, Scrap ? kNativeScrap : kNativeBuild, &params);
             }
         };
@@ -183,13 +213,11 @@ namespace fusionhud::inspect::quantity {
 
         void Refresh(RE::ExamineMenu& menu) {
             const std::string_view name{menu.menuName.c_str()};
-            if (Enabled()) {
-                if (name == kCooking) Wrap(menu, "StartBuildConfirm", kNativeBuild, g_build);
-                else if (name == RE::ExamineMenu::MENU_NAME) Wrap(menu, "ScrapItem", kNativeScrap, g_scrap);
-            }
+            if (QuickFree() || (Enabled() && name == kCooking)) Wrap(menu, "StartBuildConfirm", kNativeBuild, g_build);
+            if (Enabled() && name == RE::ExamineMenu::MENU_NAME) Wrap(menu, "ScrapItem", kNativeScrap, g_scrap);
             if (!g_run.steps.Active() || name != g_run.bench) return;
             const bool open = menurefs::IsOpen(RE::ExamineConfirmMenu::MENU_NAME);
-            if (g_run.steps.Frame(open, [] { return StillValid(g_run); })) Call(menu, g_run.scrap ? kNativeScrap : kNativeBuild);
+            if (g_run.steps.Frame(open, Runner::Clock::now(), [] { return StillValid(g_run); })) Call(menu, g_run.scrap ? kNativeScrap : kNativeBuild);
             if (!g_run.steps.Active()) spdlog::info("workbench quantity: run ended");
         }
 
@@ -288,7 +316,7 @@ namespace fusionhud::inspect::quantity {
         if (!g_run.steps.Active() || !g_run.steps.waiting) return false;
         // The bench may not advance under its confirm, so the confirm's own frames say the step opened one.
         g_run.steps.Seen();
-        if (g_run.steps.First()) {
+        if (g_run.steps.First() && !g_run.steps.quick) {
             Wrap(confirm, "onAcceptPress", kNativeAccept, g_accept);
             return false;
         }
@@ -297,10 +325,16 @@ namespace fusionhud::inspect::quantity {
         if (g_run.steps.AutoAnswer() && confirm.menuObj.GetMember("Confirm_mc", &panel) && panel.GetMember("ConfirmQuestion_tf", &question) &&
             question.GetMember("text", &text) && text.IsString() && *text.GetString()) {
             Value code;
-            if (confirm.menuObj.GetMember("BGSCodeObj", &code) && code.IsObject() && code.Invoke("onAcceptPress")) g_run.steps.Accepted();
+            if (confirm.menuObj.GetMember("BGSCodeObj", &code) && code.IsObject() && code.Invoke("onAcceptPress")) {
+                // A free build skips the confirm, so it makes the confirm's accept sound itself.
+                if (g_run.steps.quick) RE::UIUtils::PlayMenuSound("UIMenuOK");
+                g_run.steps.Accepted();
+            }
         }
         return true;
     }
+
+    bool Answering() { return g_run.steps.AutoAnswer(); }
 
     std::string Subtitle() {
         if (!g_run.steps.Active() || !g_run.steps.First()) return {};

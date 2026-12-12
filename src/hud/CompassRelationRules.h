@@ -1,7 +1,16 @@
 #pragma once
+#include <chrono>
+#include <cstdint>
 
 namespace fusionhud::compass {
 enum class Relation { kNone, kAlly, kNeutral, kTeam, kCorpse };
+
+// Varies per actor and read, so a crowd first seen on one frame is not read again on one frame.
+inline std::chrono::milliseconds FactsLife(std::uint32_t handle, std::uint64_t when)
+{
+    const auto seed = handle ^ static_cast<std::uint32_t>(when);
+    return std::chrono::milliseconds{400 + (seed * 2654435761u >> 16) % 201};
+}
 
 struct Options {
     bool allies{true}, neutrals{true}, team{}, notableOnly{};

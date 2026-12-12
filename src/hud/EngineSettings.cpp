@@ -1,7 +1,12 @@
 #include "pch.h"
 #include "hud/EngineSettings.h"
+#include "hud/Settings.h"
+#include "core/PathText.h"
+#include "fusionui/fo4/MenuRefs.h"
 
 #include <filesystem>
+#include <mutex>
+#include <unordered_map>
 
 namespace fusionhud::enginesettings {
     namespace {
@@ -11,16 +16,24 @@ namespace fusionhud::enginesettings {
         };
 
         Found Find(std::string_view name) {
+            // The engine names a [MAIN] setting without its section.
+            if (name.ends_with(":MAIN")) name.remove_suffix(5);
+            // Each settings row reads several settings a frame; the engine never drops one, so a found one is kept.
+            static std::mutex mutex;
+            static std::unordered_map<std::string, Found> found;
+            std::lock_guard lock(mutex);
+            if (const auto at = found.find(std::string(name)); at != found.end()) return at->second;
             RE::INISettingCollection* collections[]{RE::INIPrefSettingCollection::GetSingleton(), RE::INISettingCollection::GetSingleton()};
             for (auto* collection : collections) {
                 if (!collection) continue;
                 for (auto* setting : collection->settings)
-                    if (setting && detail::Same(setting->GetKey(), name)) return {setting, collection};
+                    if (setting && detail::Same(setting->GetKey(), name)) return found[std::string(name)] = {setting, collection};
             }
             return {};
         }
 
         std::optional<std::string> Read(std::string_view name) {
+            if (name == kNoPipboyEffects) return settings::Effective()->GetBool("QuickBoy", "bDisableScreenEffects", true) ? "1" : "0";
             const auto* setting = Find(name).setting;
             if (!setting) return std::nullopt;
             using Type = RE::Setting::SETTING_TYPE;
@@ -42,7 +55,12 @@ namespace fusionhud::enginesettings {
             return file.replace_filename("Fallout4Custom.ini");
         }
 
-        void Store(const Write& write) {
+        void Store(const Write& write, bool save) {
+            if (write.setting == kNoPipboyEffects) {
+                if (!settings::Update([&](fusionframework::config::Document& doc) { doc.Set("QuickBoy", "bDisableScreenEffects", write.value == "1"); }))
+                    spdlog::warn("engine settings: could not write {} to {}", write.setting, pathtext::Utf8(settings::Path()));
+                return ApplyPipboyEffects();
+            }
             const auto [setting, collection] = Find(write.setting);
             const auto name = SplitName(write.setting);
             if (!setting || !name) return;
@@ -57,6 +75,7 @@ namespace fusionhud::enginesettings {
             case Type::kString: break;
             default: return;
             }
+            if (!save) return;
             const auto file = SaveFile(*collection);
             // A relative path would make Windows write into its own directory.
             if (!file.is_absolute()) {
@@ -87,7 +106,7 @@ namespace fusionhud::enginesettings {
 
     namespace {
         std::optional<Row> Current(const Definition& definition) {
-            if (!std::ranges::all_of(definition.choices.front().writes, [](const Write& write) { return Find(write.setting).setting != nullptr; }))
+            if (!std::ranges::all_of(definition.choices.front().writes, [](const Write& write) { return Read(write.setting).has_value(); }))
                 return std::nullopt;
             auto shown = WithCurrent(definition, Read);
             const auto selected = Selected(shown, Read);
@@ -110,16 +129,21 @@ namespace fusionhud::enginesettings {
 
     std::optional<std::array<float, 3>> Color(const ColorTarget& target) { return ColorOf(target, Read); }
 
-    void Apply(const Choice& choice) {
+    void ApplyPipboyEffects() {
+        if (settings::Standby()) return;
+        if (auto* setting = Find("bPipboyDisableFX:Pipboy").setting) setting->SetBinary(Read(kNoPipboyEffects) == "1");
+    }
+
+    void Apply(const Choice& choice, bool save) {
         bool hudColor = false;
         for (const auto& write : choice.writes) {
-            Store(write);
+            Store(write, save);
             ApplyLive(write);
             hudColor |= write.setting.starts_with("iHUDColor") || write.setting.starts_with("fPAEffectColor");
         }
         // The HUD re-reads its colour settings only through SetHUDColor.
-        if (auto* ui = RE::UI::GetSingleton(); hudColor && ui)
-            if (const auto hud = ui->GetMenu<RE::HUDMenu>()) hud->SetHUDColor();
-        spdlog::info("engine settings: {}", choice.label);
+        if (hudColor)
+            if (const auto hud = fusionui::fo4::menurefs::Get<RE::HUDMenu>()) hud->SetHUDColor();
+        if (save) spdlog::info("engine settings: {}", choice.label);
     }
 }

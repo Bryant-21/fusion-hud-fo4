@@ -9,7 +9,16 @@
 #include <utility>
 #include <vector>
 
+#include "core/TagConfigRules.h"
+#include "transfer/core/IconClass.h"
+
 namespace fusionhud::itemsorter {
+    // Filled by lists/ItemSorter.cpp Load before any list reads it; empty without FIS.
+    inline tagconfig::Config& Installed() {
+        static tagconfig::Config config;
+        return config;
+    }
+
     // Keys go to Misc, as FIS's [MISC] rules expect.
     enum class Section : std::uint8_t { None, Weapon, Armor, Alchemy, Ammo, Book, Note, Misc, Junk, Mod };
 
@@ -24,21 +33,27 @@ namespace fusionhud::itemsorter {
     }
 
     inline std::string_view IconOf(std::string_view tag);
+    inline std::string_view KnownTag(std::string_view tag);
 
-    // Only FIS's own tags (kTagIcons) count, so another mod's "[Word]" names stay as they are.
+    // Only FIS's own tags (kTagIcons) and those the installed tag configurations add count, so another mod's "[Word]"
+    // names stay as they are. Other sorters' tag sets also write {Ammo}, (Food) and |Scrap|. Returns the name's own
+    // spelling; KnownTag gives FIS's.
     inline std::string_view NameTag(std::string_view name) {
         const auto start = name.find_first_not_of(' ');
-        if (start == std::string_view::npos || name[start] != '[') return {};
-        const auto end = name.find(']', start);
+        if (start == std::string_view::npos) return {};
+        constexpr std::string_view kOpen = "[{(|", kClose = "]})|";
+        const auto bracket = kOpen.find(name[start]);
+        if (bracket == std::string_view::npos) return {};
+        const auto end = name.find(kClose[bracket], start + 1);
         if (end == std::string_view::npos) return {};
         const auto tag = name.substr(start + 1, end - start - 1);
-        return IconOf(tag).empty() ? std::string_view{} : tag;
+        return KnownTag(tag).empty() ? std::string_view{} : tag;
     }
 
     // FIS's " | subtitle" parts stay; a name that would be left empty is kept.
     inline std::string Stripped(std::string_view name) {
         std::string out(name);
-        if (const auto tag = NameTag(out); !tag.empty()) out.erase(0, out.find(']') + 1);
+        if (const auto tag = NameTag(out); !tag.empty()) out.erase(0, name.find(tag) + tag.size() + 1);
         for (std::size_t open; (open = out.find("{{{")) != std::string::npos;) {
             const auto close = out.find("}}}", open + 3);
             if (close == std::string::npos) break;
@@ -51,61 +66,62 @@ namespace fusionhud::itemsorter {
         return out;
     }
 
-    // A tag no group of the family lists goes to the family's first group, as FIS files it.
+    // A tag no group of the family lists goes to the family's first group, as FIS files it. kGroups is FIS's container
+    // tabs with its MCM's defaults, for when its category file is not installed.
     enum class Family : std::uint8_t { Weapons, Apparel, Aid, Misc, Junk, Mods, Ammo };
     struct TagGroup {
         Family family;
-        std::string_view tags;
+        std::string_view tags, id;  // id: FIS's tag group, which category addons add tags to
     };
     inline constexpr TagGroup kGroups[]{
-        {Family::Weapons, "Grenade,GrenadeCryo,GrenadePlasma,GrenadePulse,Ammo,Molotov"},
-        {Family::Weapons, "Mine,MineCryo,MinePlasma,MinePulse,MineBottlecap,Trap"},
-        {Family::Weapons, "Melee,MeleeOneHand,MeleeTwoHand,Melee1H"},
-        {Family::Weapons, "Unarmed,BoxingGlove,Knuckles,Gauntlet,PowerFist"},
-        {Family::Weapons, "BaseballBat,Board,SuperSledge,TireIron,WalkingCane,PoolCue,RollingPin,LeadPipe,Baton,PipeWrench,PaddleBall"},
-        {Family::Weapons, "CombatKnife,Shish,RevDword,SwitchBlade,Sword,Machete,Ripper,Axe,PoleHook"},
-        {Family::Weapons, "Pistol,10mm,TheDeliverer,44P,InstitutePistol,PipeRevolver,LaserPistol,PlasmaPistol,AlienGun,FlareGun,Gamma,ThirstZapper,AcidSoaker"},
-        {Family::Weapons, "Shotgun,DoubleShotgun"},
-        {Family::Weapons, "Ranged,Cryo,Syringer,PipeRifle,Leveraction,Rifle,InstituteRifle,HuntingRifle,Railway,GaussRifle,LaserRifle,PlasmaRifle,SMB,CombatRifle,AssaultRifle,RadiumRifle,HarpoonGun,LaserMusket,HandmadeRifle"},
-        {Family::Weapons, "Minigun,Gatling,Flamethrower,JunkJet,Cannon,Rocketlauncher,Fatman"},
-        {Family::Weapons, "Unique"},
-        {Family::Apparel, "Clothes,Hat,Cap,Fedora,Bandana,Eyes,Mask,GasMask,FullGasMask,Neck,Ring,Gloves,Underwear,FullOutfit,Dress,ProtectionSuit,Pack"},
-        {Family::Apparel, "Armor,Helm,FullHelm,FullArmor,VaultSuit,Holster,ArmL,ArmR,LegL,LegR,Torso,SetRaider,SetLeather,SetMetal,SetMarine,SetCombat,SetSynth,SetDCGuard,SetCustom,SetRobot"},
-        {Family::Apparel, "PowerArmor,PA_Raider,T45,T51,T60,X01,PowerHelm,PowerTorso,PowerArmL,PowerArmR,PowerLegL,PowerLegR,Jetpack"},
-        {Family::Apparel, "NonHuman,Unknown"},
-        {Family::Apparel, "SuperMutant"},
-        {Family::Apparel, "Unique"},
-        {Family::Aid, "Stimpak,Aid,MedSyringe,MedSyringeGreen,MedSyringeOrange,MedPills,MedRobot,MedPackRed,RadAway,RadX,MedInhalor"},
-        {Family::Aid, "Chem,DrugSyringe,DrugSyringeRed,DrugSyringeOrange,DrugSyringePurple,DrugPills,DrugPillsBlue,DrugPillsPurple,DrugPillsOrange,DrugInhalor"},
-        {Family::Aid, "Settings"},
-        {Family::Aid, "Device"},
-        {Family::Aid, "Food,RadFood,Stew,Soup,Meat,Steak,FoodStick,Vegetables,Leaf,Shroom,Cake,Canned,Boxed"},
-        {Family::Aid, "Drink,Nuka"},
-        {Family::Aid, "Liquor,Beer"},
-        {Family::Misc, "Collectible,Valuable,Currency,Unique"},
-        {Family::Misc, "PerkBobblehead"},
-        {Family::Misc, "PerkMag,SkillMag"},
-        {Family::Misc, "Ammo"},
-        {Family::Misc, "Key,Password,Passcard"},
-        {Family::Misc, "Trash"},
-        {Family::Misc, "Other,Bottle"},
-        {Family::Misc, "Note,NoteMisc,NotePubOcc"},
-        {Family::Misc, "Holotape,HolotapeP,HolotapeT,HolotapeV"},
-        {Family::Misc, "Game"},
-        {Family::Misc, "Settings"},
-        {Family::Misc, "Device"},
-        {Family::Junk, "Resource"},
-        {Family::Junk, "Scrap"},
-        {Family::Junk, "Bottle"},
-        {Family::Junk, "Currency"},
-        {Family::Mods, "Mod"},
-        {Family::Ammo, "FusionCore"},
-        {Family::Ammo, "AmmoCaliber"},
-        {Family::Ammo, "AmmoShells"},
-        {Family::Ammo, "AmmoEnergy"},
-        {Family::Ammo, "AmmoCannon"},
-        {Family::Ammo, "AmmoMissile,Missile"},
-        {Family::Ammo, "Ammo"},
+        {Family::Weapons, "Grenade,GrenadeCryo,GrenadePlasma,GrenadePulse,Ammo,Molotov", "grenades"},
+        {Family::Weapons, "Mine,MineCryo,MinePlasma,MinePulse,MineBottlecap,Trap", "mines"},
+        {Family::Weapons, "Melee,MeleeOneHand,MeleeTwoHand,Melee1H", "melee_generic"},
+        {Family::Weapons, "Unarmed,BoxingGlove,Knuckles,Gauntlet,PowerFist", "fist"},
+        {Family::Weapons, "BaseballBat,Board,SuperSledge,TireIron,WalkingCane,PoolCue,RollingPin,LeadPipe,Baton,PipeWrench,PaddleBall", "blunt"},
+        {Family::Weapons, "CombatKnife,Shish,RevDword,SwitchBlade,Sword,Machete,Ripper,Axe,PoleHook", "blade"},
+        {Family::Weapons, "Pistol,10mm,TheDeliverer,44P,InstitutePistol,PipeRevolver,LaserPistol,PlasmaPistol,AlienGun,FlareGun,Gamma,ThirstZapper,AcidSoaker", "pistols"},
+        {Family::Weapons, "Shotgun,DoubleShotgun", "shotguns"},
+        {Family::Weapons, "Ranged,Cryo,Syringer,PipeRifle,Leveraction,Rifle,InstituteRifle,HuntingRifle,Railway,GaussRifle,LaserRifle,PlasmaRifle,SMB,CombatRifle,AssaultRifle,RadiumRifle,HarpoonGun,LaserMusket,HandmadeRifle", "rifles"},
+        {Family::Weapons, "Minigun,Gatling,Flamethrower,JunkJet,Cannon,Rocketlauncher,Fatman", "heavies"},
+        {Family::Weapons, "Unique", "uniques"},
+        {Family::Apparel, "Clothes,Hat,Cap,Fedora,Bandana,Eyes,Mask,GasMask,FullGasMask,Neck,Ring,Gloves,Underwear,FullOutfit,Dress,ProtectionSuit,Pack", "clothes"},
+        {Family::Apparel, "Armor,Helm,FullHelm,FullArmor,VaultSuit,Holster,ArmL,ArmR,LegL,LegR,Torso,SetRaider,SetLeather,SetMetal,SetMarine,SetCombat,SetSynth,SetDCGuard,SetCustom,SetRobot", "armors"},
+        {Family::Apparel, "PowerArmor,PA_Raider,T45,T51,T60,X01,PowerHelm,PowerTorso,PowerArmL,PowerArmR,PowerLegL,PowerLegR,Jetpack", "powerarmors"},
+        {Family::Apparel, "NonHuman,Non-Human,Unknown", "dogs"},
+        {Family::Apparel, "SuperMutant", "supermutants"},
+        {Family::Apparel, "Unique", "uniques"},
+        {Family::Aid, "Stimpak,Aid,MedSyringe,MedSyringeGreen,MedSyringeOrange,MedPills,MedRobot,MedPackRed,RadAway,RadX,MedInhalor", "meds"},
+        {Family::Aid, "Chem,DrugSyringe,DrugSyringeRed,DrugSyringeOrange,DrugSyringePurple,DrugPills,DrugPillsBlue,DrugPillsPurple,DrugPillsOrange,DrugInhalor", "drugs"},
+        {Family::Aid, "Settings", "settings"},
+        {Family::Aid, "Device", "devices"},
+        {Family::Aid, "Food,RadFood,Stew,Soup,Meat,Steak,FoodStick,Vegetables,Leaf,Shroom,Cake,Canned,Boxed", "foods"},
+        {Family::Aid, "Drink,Nuka", "drinks"},
+        {Family::Aid, "Liquor,Beer", "alcs"},
+        {Family::Misc, "Collectible,Valuable,Currency,Unique", "valuables"},
+        {Family::Misc, "PerkBobblehead,Perk: Bobblehead", "bobbleheads"},
+        {Family::Misc, "PerkMag,SkillMag,Perk: Mag,Skill: Mag", "mags"},
+        {Family::Misc, "Ammo", "ammo"},
+        {Family::Misc, "Key,Password,Passcard", "keys"},
+        {Family::Misc, "Trash", "trash"},
+        {Family::Misc, "Other,Bottle", "misc_other"},
+        {Family::Misc, "Note,NoteMisc,NotePubOcc", "notes"},
+        {Family::Misc, "Holotape,HolotapeP,HolotapeT,HolotapeV", "holos"},
+        {Family::Misc, "Game", "games"},
+        {Family::Misc, "Settings", "settings"},
+        {Family::Misc, "Device", "devices"},
+        {Family::Junk, "Resource", "resources"},
+        {Family::Junk, "Scrap", "junk_scraps"},
+        {Family::Junk, "Bottle", "junk_bottles"},
+        {Family::Junk, "Currency", "junk_currency"},
+        {Family::Mods, "Mod", "mods"},
+        {Family::Ammo, "FusionCore", "fusioncores"},
+        {Family::Ammo, "AmmoCaliber", "ammo_caliber"},
+        {Family::Ammo, "AmmoShells", "ammo_shells"},
+        {Family::Ammo, "AmmoEnergy", "ammo_energy"},
+        {Family::Ammo, "AmmoCannon", "ammo_cannon"},
+        {Family::Ammo, "AmmoMissile,Missile", "ammo_missiles"},
+        {Family::Ammo, "Ammo", "ammo_other"},
     };
 
     inline constexpr int kNoGroup = 1000;
@@ -131,18 +147,52 @@ namespace fusionhud::itemsorter {
         return false;
     }
 
+    inline Family FamilyOf(std::string_view src) {
+        if (src == "WEAPONS") return Family::Weapons;
+        if (src == "APPAREL") return Family::Apparel;
+        if (src == "AID") return Family::Aid;
+        if (src == "JUNK") return Family::Junk;
+        if (src == "MODS") return Family::Mods;
+        if (src == "AMMO") return Family::Ammo;
+        return Family::Misc;
+    }
+
     // Section::None (a row that is no record) takes the first group in any family that lists the tag.
     inline int Group(std::string_view tag, Section section) {
         if (tag.empty()) return kNoGroup;
         const bool any = section == Section::None;
         const auto family = FamilyOf(section);
+        const auto& installed = Installed();
         int first = 0;
+        if (const auto& sorted = installed.sorted; !sorted.empty()) {
+            for (std::size_t i = 0; i < sorted.size(); ++i) {
+                if (!any && FamilyOf(sorted[i].src) != family) continue;
+                if (!first) first = static_cast<int>(i) + 1;
+                if (std::ranges::binary_search(sorted[i].tags, tag)) return static_cast<int>(i) + 1;
+            }
+            return any || !first ? kNoGroup : first;
+        }
         for (std::size_t i = 0; i < std::size(kGroups); ++i) {
             if (!any && kGroups[i].family != family) continue;
             if (!first) first = static_cast<int>(i) + 1;
             if (Lists(kGroups[i].tags, tag)) return static_cast<int>(i) + 1;
         }
+        auto addedTo = [&](std::string_view id) {
+            if (const auto added = installed.groups.find(tag); added != installed.groups.end() && std::ranges::find(added->second, id) != added->second.end())
+                return true;
+            const auto group = std::ranges::find(installed.tagGroups, id, &tagconfig::TagGroup::id);
+            return group != installed.tagGroups.end() && std::ranges::find(group->tags, tag) != group->tags.end();
+        };
+        for (std::size_t i = 0; i < std::size(kGroups); ++i)
+            if ((any || kGroups[i].family == family) && addedTo(kGroups[i].id)) return static_cast<int>(i) + 1;
         return any || !first ? kNoGroup : first;
+    }
+
+    inline std::string_view GroupId(int group) {
+        if (group < 1 || group >= kNoGroup) return {};
+        const auto at = static_cast<std::size_t>(group - 1);
+        if (const auto& sorted = Installed().sorted; !sorted.empty()) return at < sorted.size() ? std::string_view(sorted[at].id) : std::string_view{};
+        return at < std::size(kGroups) ? kGroups[at].id : std::string_view{};
     }
 
     inline constexpr std::pair<std::string_view, std::string_view> kTagIcons[]{
@@ -178,6 +228,7 @@ namespace fusionhud::itemsorter {
         {"Minutemen", "quest"}, {"Missile", "rocket"}, {"Mod", "wrench"}, {"Molotov", "grenade"}, {"Neck", "ring"},
         {"NonHuman", "torso"}, {"Note", "book"}, {"NoteMisc", "book"}, {"NotePubOcc", "book"}, {"Nuka", "bottle"},
         {"NukaWorld", "quest"}, {"Other", "crate"}, {"OtherALCH", "crate"}, {"PA_Raider", "pa"}, {"Pack", "backpack"},
+        {"Non-Human", "torso"}, {"Perk: Bobblehead", "bobblehead"}, {"Perk: Mag", "book"}, {"Skill: Mag", "book"},
         {"PaddleBall", "sledge"}, {"Passcard", "keycard"}, {"Password", "book"}, {"PerkBobblehead", "bobblehead"},
         {"PerkMag", "book"}, {"Pipboy", "terminal"}, {"PipeRevolver", "pistol"}, {"PipeRifle", "rifle"},
         {"PipeWrench", "sledge"}, {"Pistol", "pistol"}, {"PlasmaPistol", "pistol"}, {"PlasmaRifle", "rifle"},
@@ -203,6 +254,78 @@ namespace fusionhud::itemsorter {
     inline std::string_view IconOf(std::string_view tag) {
         const auto found = std::ranges::find(kTagIcons, tag, &std::pair<std::string_view, std::string_view>::first);
         return found == std::end(kTagIcons) ? std::string_view{} : found->second;
+    }
+
+    // FO4's HUD rollover shows names in capitals, "[CURRENCY]" for [Currency]; an exact spelling wins. Tags are ASCII,
+    // so only ASCII letters fold.
+    inline std::string_view KnownTag(std::string_view tag) {
+        if (tag.empty()) return {};
+        const auto& installed = Installed();
+        if (const auto found = std::ranges::find(kTagIcons, tag, &std::pair<std::string_view, std::string_view>::first); found != std::end(kTagIcons))
+            return found->first;
+        if (const auto found = installed.tags.find(tag); found != installed.tags.end()) return found->first;
+        if (const auto found = installed.listed.find(tag); found != installed.listed.end()) return *found;
+        const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+        const auto same = [&](std::string_view known) { return std::ranges::equal(known, tag, {}, fold, fold); };
+        for (const auto& [known, icon] : kTagIcons)
+            if (same(known)) return known;
+        for (const auto& [known, entry] : installed.tags)
+            if (same(known)) return known;
+        for (const auto& known : installed.listed)
+            if (same(known)) return known;
+        return {};
+    }
+
+    inline std::string_view ClassArt(int glyph) {
+        using G = transfer::iconclass::Glyph;
+        if (glyph < 0) return "crate";
+        switch (static_cast<G>(glyph)) {
+            case G::Weapon: case G::Rifle: case G::Shotgun: case G::Bow: return "rifle";
+            case G::Pistol: case G::Energy: return "pistol";
+            case G::Heavy: case G::Launcher: case G::Missile: return "rocket";
+            case G::Blade: return "sword";
+            case G::Blunt: return "sledge";
+            case G::Fist: return "fist";
+            case G::Grenade: return "grenade";
+            case G::Mine: return "mine";
+            case G::Apparel: return "shirt";
+            case G::Armor: return "torso";
+            case G::PowerArmor: return "pa";
+            case G::Hat: return "hat";
+            case G::Helmet: return "helmet";
+            case G::Eyewear: return "goggles";
+            case G::Mask: return "gasmask";
+            case G::Gloves: return "glove";
+            case G::Ring: return "ring";
+            case G::Backpack: return "backpack";
+            case G::ArmorArm: return "arm_left";
+            case G::ArmorLeg: return "leg_left";
+            case G::Jumpsuit: return "vaultsuit";
+            case G::Medicine: case G::Syringe: return "syringe";
+            case G::Pills: case G::Inhaler: return "pill";
+            case G::RadAway: case G::Drink: case G::Soda: return "bottle";
+            case G::Food: case G::Packaged: case G::Cooked: return "food";
+            case G::Meat: return "meat";
+            case G::Produce: return "leaf";
+            case G::Water: return "water";
+            case G::Alcohol: return "glass";
+            case G::Ammo: case G::Shells: return "ammo";
+            case G::Cell: case G::FusionCore: return "battery";
+            case G::Arrow: return "dart";
+            case G::Junk: return "gear";
+            case G::Material: return "ingot";
+            case G::Mod: return "wrench";
+            case G::Book: case G::Magazine: return "book";
+            case G::Holotape: case G::Note: case G::Plan: return "note";
+            case G::Key: return "key";
+            case G::Keycard: return "keycard";
+            case G::BobbyPin: return "bobbypin";
+            case G::Bobblehead: return "bobblehead";
+            case G::Currency: return "cap";
+            case G::Star: return "star";
+            case G::Device: return "bolt";
+            default: return "crate";
+        }
     }
 
     struct AutoRules {
@@ -292,8 +415,15 @@ namespace fusionhud::itemsorter {
         return found == shipped.end() ? "en" : *found;
     }
 
+    enum class IconStyle : std::uint8_t { Dynamic, Fusion, FallUI, None };
+    inline IconStyle IconStyleOf(std::string_view value) {
+        return value == "fusion" || value == "static" ? IconStyle::Fusion : value == "fallui" ? IconStyle::FallUI : value == "none" ? IconStyle::None : IconStyle::Dynamic;
+    }
+
     struct Options {
-        bool enabled{true}, showTags{}, autoTag{true}, categorySort{true}, tagIcons{};
+        bool enabled{true}, showTags{}, autoTag{true}, categorySort{true};
+        IconStyle icons{IconStyle::Dynamic};
+        std::string iconLibrary{"auto"};
         template <class Document>
         static Options From(const Document& ini) {
             Options out;
@@ -301,7 +431,8 @@ namespace fusionhud::itemsorter {
             out.showTags = ini.GetBool("ItemSorter", "bShowTags", false);
             out.autoTag = ini.GetBool("ItemSorter", "bAutoTag", true);
             out.categorySort = ini.GetBool("ItemSorter", "bCategorySort", true);
-            out.tagIcons = ini.GetBool("IconLibrary", "bEnabled", false);
+            out.icons = IconStyleOf(ini.GetString("Icons", "sStyle", std::string("dynamic")));
+            out.iconLibrary = ini.GetString("Icons", "sFallUILibrary", std::string("auto"));
             return out;
         }
     };
@@ -310,18 +441,20 @@ namespace fusionhud::itemsorter {
         std::string name;
         std::string tag;
         int group{kNoGroup};
+        int folder{kNoGroup};  // the tag's group even when lists do not sort by it: the Pip-Boy folder
         std::string_view icon;
     };
     inline Row Read(const Options& options, std::string_view shown, Section section, const AutoRules* rules = nullptr,
                     std::string_view base = {}) {
         Row row{.name = std::string(shown)};
         if (!options.enabled) return row;
-        std::string_view tag = NameTag(shown);
+        std::string_view tag = KnownTag(NameTag(shown));
         if (!options.showTags) row.name = Stripped(shown);
         if (tag.empty() && options.autoTag && rules) tag = AutoTag(*rules, section, Stripped(shown), Stripped(base));
         row.tag = tag;
-        if (options.categorySort) row.group = Group(tag, section);
-        if (options.tagIcons) row.icon = IconOf(tag);
+        row.folder = Group(tag, section);
+        if (options.categorySort) row.group = row.folder;
+        if (options.icons == IconStyle::Fusion || options.icons == IconStyle::FallUI) row.icon = IconOf(tag);
         return row;
     }
 }

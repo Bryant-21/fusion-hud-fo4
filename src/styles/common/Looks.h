@@ -1,5 +1,5 @@
 #pragma once
-#include "looks/core/Looks.h"
+#include "styles/common/LooksLayout.h"
 
 #include <array>
 #include <optional>
@@ -25,6 +25,9 @@ namespace fusionhud::looks {
         bool turning = false;
         bool sculpting = false;                // the drag opened a SetSculptMode undo point
         bool weightDrag = false;
+        bool weightOpen = false;
+        layout::ColorEdit color;
+        int adjusting = -1;                    // the overlay whose rows are open
         bool discardAsked = false;
         int deleteAsked = -1;                  // the saved preset a first Delete marked; a second deletes it
         std::optional<std::pair<int, int>> preview;

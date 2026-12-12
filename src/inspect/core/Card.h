@@ -51,6 +51,15 @@ namespace fusionhud::inspect {
         std::vector<Component> components;
     };
 
+    // DamageIcon's type for damage over time that no resistance covers.
+    inline constexpr int kBleedDamageType = 100;
+
+    struct DamageOverTime {
+        int damageType{};
+        double perSecond{};
+        int seconds{};
+    };
+
     struct WeaponStats {
         double apCost{};
         int capacity{};
@@ -60,6 +69,8 @@ namespace fusionhud::inspect {
         double fullPowerSeconds{};
         // minPowerPerShot times the providers' charge scale: 0.5 shows as a Charge Bonus of 50.
         double chargeBonus{};
+        int projectiles{1};
+        std::vector<DamageOverTime> overTime;
     };
 
     // Charge Time and Charge Bonus show only for weapons that charge while held.
@@ -96,6 +107,7 @@ namespace fusionhud::inspect {
         int precision{};
         std::optional<double> originalValue;
         std::optional<double> number;
+        bool overTime{};
     };
 
     struct CardRow {
@@ -129,15 +141,33 @@ namespace fusionhud::inspect {
         std::vector<CardRow> rows;
         std::vector<StarredLine> mods;
         std::vector<std::string> typeLine;
+        int projectiles{1};
         int count{1};
         bool setItem{}, setActive{};
     };
 
     // Labels of the rows the card derives itself; the engine compares them (RateDerivedRows).
     inline constexpr std::string_view kApCost = "$APCost";
+    inline constexpr std::string_view kFood = "$CardFood", kWater = "$CardWater";
     inline constexpr std::string_view kChargeTime = "Charge Time";
     inline constexpr std::string_view kChargeBonus = "Charge Bonus";
 
+    // FO4 gives every damage row the change of the total; `original` (damage type, value) makes each row's its own.
+    void CompareDamage(std::vector<SourceRow>& rows, std::span<const std::pair<int, double>> original);
+    // A recipe has no item to compare with, yet FO4 rates its rows against the equipped weapon or nothing.
+    void ClearComparison(std::vector<SourceRow>& rows);
+
+    // What Survival reads off an aid item (HC_ManagerScript); the stages run 0 (fed, hydrated) to 5.
+    struct Sustenance {
+        int price{};
+        bool food{}, hungers{}, quenches{}, parches{}, cola{};
+        int hungerStage{}, thirstStage{};
+    };
+    struct SustenanceChange {
+        int food{}, water{};
+        bool operator==(const SustenanceChange&) const = default;
+    };
+    [[nodiscard]] SustenanceChange SustenanceOf(const Sustenance& item);
     [[nodiscard]] Card BuildCard(const CardInput& input);
 
     // FO4 ItemCard_Entry.PopulateEntry's text for a numeric value: cut, not rounded, to `precision` decimals (none when

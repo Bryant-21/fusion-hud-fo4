@@ -21,7 +21,9 @@ namespace fusionhud::vats {
         }
 
         std::string Upper(std::string text) {
-            std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+            // ASCII only: std::toupper follows the C locale, which another plugin can set to a code page that rewrites UTF-8.
+            for (auto& c : text)
+                if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
             return text;
         }
 
@@ -145,7 +147,7 @@ namespace fusionhud::vats {
                 // 1080 stage).
                 Fo4Resistances(view, ink, 124);
             }
-            fusionui::fo76::HintBar(PadHints(view.hints), 928.0F, 960.0F, ink);
+            fusionui::fo76::HintBar(PadHints(view.hints), 928.0F, 960.0F, ink, 1.0F, true, false);
             CriticalPrompt(view, ink, fusionhud::i18n::Text("$FusionHUD_CriticalCaps", "CRITICAL"), 556, 24);
         }
 
@@ -256,11 +258,11 @@ namespace fusionhud::vats {
         case Family::Fallout76: {
             // The AP meter at its HUD place drains while the breath is held; the hint sits on the hint bar's line.
             Meter(Width() - 287, 666, 209, 9, scope.breath, ink);
-            Text(Width() - 70, 662, 12, "AP", ink, Align::Left, true);
+            Text(Width() - 70, 662, 12, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Left, true);
             Text(Width() - 287, 646, 13, Upper(Zoom(scope.zoom)), Fade(ink, 0.85F), Align::Left, true);
             if (scope.hintShown) {
                 const std::array<fusionui::fo4::Hint, 1> hints{{{PadFor(scope.hold.key), scope.hold.key.c_str(), scope.hold.label.c_str()}}};
-                fusionui::fo76::HintBar(hints, 928.0F, 960.0F, ink);
+                fusionui::fo76::HintBar(hints, 928.0F, 960.0F, ink, 1.0F, true, false);
             }
             break;
         }
@@ -283,7 +285,7 @@ namespace fusionhud::vats {
         case Family::Fallout3:
         case Family::NewVegas:
             Shadowed([&] {
-                Text(cx - 120, 618, 19, "AP", ink, Align::Left, false);
+                Text(cx - 120, 618, 19, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Left, false);
                 for (int tick = 0; tick < 30; ++tick)
                     Box(cx - 90 + static_cast<float>(tick) * 7, 622, 5, 14,
                         Fade(ink, static_cast<float>(tick) < scope.breath * 30 ? 1.0F : 0.18F));
@@ -292,7 +294,7 @@ namespace fusionhud::vats {
             ScopeHint(scope, ink, false);
             break;
         default:
-            Text(cx - 110, 628, 18, "AP", ink, Align::Right);
+            Text(cx - 110, 628, 18, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Right);
             Box(cx - 100 + 200 * (1 - std::clamp(scope.breath, 0.0F, 1.0F)), 633, 200 * std::clamp(scope.breath, 0.0F, 1.0F), 6, ink);
             // Bracket_mc: 2-unit posts 8 tall at both ends of the fill, joined under it.
             Box(cx - 102, 633, 2, 8, ink);

@@ -92,7 +92,7 @@ namespace fusionhud::looks {
             }
         }
 
-        roll.clearExtras = (parts & part::kExtras) != 0;
+        roll.clearExtras = (parts & part::kExtras) != 0 && !view.fixedHead;
         if (parts & part::kExtras) {
             for (int group = 0; group < static_cast<int>(view.extras.size()); ++group) {
                 const auto& entries = view.extras[group].entries;

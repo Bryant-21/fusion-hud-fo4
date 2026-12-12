@@ -1,4 +1,5 @@
 #pragma once
+#include "GameIDs.h"
 
 namespace fusionhud::lists {
     // Both runtimes store WORD stack indices; CommonLib's byte declaration truncates copies.
@@ -15,5 +16,12 @@ namespace fusionhud::lists {
 
     inline auto& InventoryEntries(RE::InventoryUserUIInterface& inventory) {
         return reinterpret_cast<RE::BSTArray<InventoryEntry>&>(inventory.stackedEntries);
+    }
+
+    // An entry taken out of the array: the array's own clear runs no destructor that would release its inventory agent.
+    inline void ReleaseHandle(InventoryEntry& entry) {
+        static REL::Relocation<void (*)(RE::InventoryInterface::Handle*)> release{ids::Favorites::ReleaseHandle};
+        release(&entry.invHandle);
+        entry.invHandle.id = 0xFFFFFFFF;
     }
 }

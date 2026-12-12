@@ -49,20 +49,7 @@ namespace fusionui::styles::hudDraw {
     // `paint(offset, ink)` draws one copy.
     template <class Paint>
     void StyleShadow(float alpha, Paint&& paint) {
-        const auto family = modern::theme::CurrentAppearance().family;
-        if (family == modern::theme::Family::Fallout4 || family == modern::theme::Family::Starfield) {
-            // Under the FO4 style's GlassShadow the reticle is shaded with the rest of the HUD.
-            if (family == modern::theme::Family::Fallout4 && CurrentTextShadow() == TextShadow::None) return;
-            paint(ImVec2{Px(1 / 1.5F), Px(1 / 1.5F)}, Fade(kit::Black, alpha));
-            return;
-        }
-        if (ClassicFamily()) {
-            const auto halo = ClassicHalo(Fade(fusionui::common::HudColor() | IM_COL32_A_MASK, alpha));
-            ClassicShadowTaps([&](float dx, float dy) { paint(ImVec2{Px(dx), Px(dy)}, halo); });
-            return;
-        }
-        for (const auto [dx, dy] : {std::pair{-0.75F, 0.0F}, {0.75F, 0.0F}, {0.0F, -0.75F}, {0.0F, 0.75F}})
-            paint(ImVec2{Px(dx), Px(dy)}, Fade(kit::Black, alpha * 0.85F));
+        ShadowTaps(alpha, [&](float dx, float dy, ImU32 ink) { paint(ImVec2{Px(dx), Px(dy)}, ink); });
     }
 
     // A crosshair picture of `size` px about `centre`. Cross art keeps its centre still and slides its arms out by
@@ -126,7 +113,7 @@ namespace fusionui::styles::hudDraw {
                          float size, std::string_view standard, std::string_view dot,
                          std::string_view activate, std::string_view command, Custom&& custom, Shadow&& shadow) {
         Anchor(Edge::Center);
-        const auto ink = crosshair.hostile ? palette.hostile : palette.hud;
+        const auto ink = crosshair.hostile ? EnemyInk(palette) : palette.hud;
         const auto now = ReticleNow(crosshair);
         for (const auto& layer : now.layers) {
             const auto state = static_cast<Reticle>(layer.state);

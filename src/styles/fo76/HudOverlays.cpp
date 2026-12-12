@@ -1,4 +1,5 @@
 #include "styles/fo76/HudOverlays.h"
+#include "styles/common/Overlays.h"
 #include "styles/fo76/Inventory.h"
 #include "fusionui/fo76/Theme.h"
 #include "core/HudAnim.h"
@@ -67,7 +68,7 @@ namespace fusionui::fo76::hud {
 
         constexpr DropShadow kInkRim{kInk, 0.0F, 0.0F, 3.0F, 20.0F};
 
-        // casinohudwidget shape 54; `turn` spins it clockwise.
+        // `turn` spins it clockwise.
         void RouletteWheel(float cx, float cy, float turn, float alpha) {
             auto* list = fo4::Canvas();
             const auto at = [&](float r, float angle) { return fo4::Stage(cx + r * std::cos(angle), cy + r * std::sin(angle)); };
@@ -108,11 +109,10 @@ namespace fusionui::fo76::hud {
                 Icon(key, plateX + 7.5F * skew, 777.5F, 105, kSkin, alpha, {&kPlateShadow, &kInkRim}, 0.0F, mirror);
                 return;
             }
-            Icon(key, plateX, 788, 34, kDark, alpha, kGlowOnly);
+            Icon(key, plateX, 788, 34, kDark, alpha, kDrop);
         }
 
-        // hudreputationmeter bitmaps 91 and 95: each ray's direction and half width in degrees and its length in stage
-        // units, read off the bitmap alpha.
+        // Each ray's direction and half width in degrees and its length in stage units, read off the art's alpha.
         struct Ray {
             float angle, half, length;
         };
@@ -141,13 +141,12 @@ namespace fusionui::fo76::hud {
         }
 
         void LevelUp(const ReputationUpdate& update, const Palette& palette, float alpha) {
-            constexpr DropShadow kLevelText{kDark, 45.0F, 3.0F, 8.0F, 2.0F};
             const float frame = update.age * 30.0F;
             const float out = std::clamp((162.0F - frame) / 5.0F, 0.0F, 1.0F);
-            // Glows (sprites 94 and 98, the bitmaps turned 90 degrees): the wide rays at half alpha turning 0.6 degrees
-            // a frame; the narrow ones at 84/256, twice (the second turned 132.8 and scaled 0.795), turning 0.9.
+            // Glows: the wide rays at half alpha turning 0.6 degrees a frame; the narrow ones at 84/256, drawn twice (the
+            // second turned 132.8 and scaled 0.795), turning 0.9.
             constexpr float kCx = 975.0F, kCy = 817.5F;
-            const float f = frame + 2.0F;  // the movie's frame: rollOn is 2
+            const float f = frame + 2.0F;  // the timeline frame; it starts at 2
             const float glow = LevelUpGlow(f, false);
             if (glow > 0) {
                 const auto ray = Tint(IM_COL32(242, 201, 90, 255), palette);
@@ -159,14 +158,14 @@ namespace fusionui::fo76::hud {
             if (arrows > 0)
                 for (const auto& arrow : LevelUpArrows(f, kCx, kCy)) {
                     if (arrow.alpha <= 0) continue;
-                    // Shape 86: a 98.9 x 142.4 up arrow, head 60 tall, shaft 24 wide.
+                    // A 98.9 x 142.4 up arrow, head 60 tall, shaft 24 wide.
                     const float k = arrow.width / 98.9F, top = arrow.y - 70.2F * k;
                     const auto ink = Fade(Tint(kGold, palette), alpha * arrows * arrow.alpha);
                     Poly(std::array<ImVec2, 3>{ImVec2{arrow.x, top}, {arrow.x + 49.0F * k, top + 60.0F * k}, {arrow.x - 49.0F * k, top + 60.0F * k}}, 0, ink);
                     Box(arrow.x - 12.1F * k, top + 52.0F * k, arrow.x + 12.1F * k, top + 141.4F * k, ink);
                 }
             const float text = std::clamp(frame / 16.0F, 0.0F, 1.0F) * out;
-            Field(960.8F, 625.9F, 57, update.banner, Fade(Tint(kGold, palette), alpha * text), true, Align::Center, {&kLevelText});
+            Field(960.8F, 625.9F, 57, update.banner, Fade(Tint(kGold, palette), alpha * text), true, Align::Center, kDrop);
         }
     }
 
@@ -178,7 +177,6 @@ namespace fusionui::fo76::hud {
         }
         const float a = alpha * Envelope(update.age, kReputationFade, ReputationLife(update) - 2 * kReputationFade, kReputationFade);
         if (a <= 0) return;
-        constexpr DropShadow kCopy{kBlack, 45.0F, 3.0F, 0.0F, 1.0F};
         constexpr float kTrack0 = 823.2F, kTrack1 = 1100.1F, kTop = 795.2F, kBottom = 808.3F;
         const std::array<ImVec2, 5> track{ImVec2{kTrack0, kTop}, {kTrack1 - 6, kTop}, {kTrack1, (kTop + kBottom) / 2}, {kTrack1 - 6, kBottom}, {kTrack0, kBottom}};
         Poly(track, 0, Fade(update.loss ? IM_COL32(127, 71, 60, 255) : kDark, a * 168 / 255));
@@ -190,17 +188,35 @@ namespace fusionui::fo76::hud {
                                             {kFill1 - 5, kFillBottom}, {kFill0, kFillBottom}};
             auto* list = fo4::Canvas();
             list->PushClipRect(fo4::Stage(kFill0, kFillTop), fo4::Stage(kFill1 + 1, kFillBottom + 1), true);
-            const auto color = update.loss ? IM_COL32(245, 117, 91, 255) : kGold;
+            const auto color = update.loss ? uicolors::Color(uicolors::Role::Warning, IM_COL32(245, 117, 91, 255)) : kGold;
             Poly(bar, -(kFill1 - kFill0) * (1.0F - fill), Fade(Tint(color, palette), a));
             list->PopClipRect();
         }
         const auto cream = Fade(Tint(kCream, palette), a);
-        Field(960, 770.8F, 18, update.title, cream, true, Align::Center, {&kCopy});
+        Field(960, 770.8F, 18, update.title, cream, true, Align::Center, kDrop);
         const float textLeft = 960 - CapsWidth(18 * kCapEm, update.title, true) / 2;
-        Icon("reputation." + update.faction, textLeft - 21.75F, 779.1F, 28.2F, Tint(kCream, palette), a, kGlowOnly);
-        Field(960, 813.4F, 18, update.standing, Fade(Tint(kCream, palette), a), false, Align::Center, {&kCopy});
+        Icon("reputation." + update.faction, textLeft - 21.75F, 779.1F, 28.2F, Tint(kCream, palette), a, kDrop);
+        Field(960, 813.4F, 18, update.standing, Fade(Tint(kCream, palette), a), false, Align::Center, kDrop);
         StatusGraphic(update.faction, update.leftTier, 767.5F, a, false);
         StatusGraphic(update.faction, update.rightTier, 1152.95F, a, true);
+    }
+
+    namespace {
+        void SubtitleLines(std::string_view speaker, std::string_view text, const Palette& palette, float alpha) {
+            constexpr float kSpeakerTop = 841.45F, kTop = 873.45F, kPitch = 29.0F;
+            const auto lines = Wrap(text, 24 * kCapEm, 962.95F);
+            float widest = speaker.empty() ? 0.0F : CapsWidth(26 * kCapEm, speaker, true);
+            for (const auto& line : lines) widest = std::max(widest, CapsWidth(24 * kCapEm, line));
+            const float head = speaker.empty() ? kTop : kSpeakerTop, end = kTop + kPitch * static_cast<float>(lines.size());
+            const float bottom = styles::overlays::SubtitleBottom(end / 1.5F, (end - head) / 1.5F, widest / 3) * 1.5F, rise = end - bottom;
+            styles::overlays::SubtitleBacking(widest / 1.5F, (head - rise) / 1.5F, bottom / 1.5F, palette, alpha);
+            Field(960.6F, kSpeakerTop - rise, 26, speaker, Fade(Tint(kGold, palette), alpha), true, Align::Center, kDrop);
+            float top = kTop - rise;
+            for (const auto& line : lines) {
+                Field(960.6F, top, 24, line, Fade(Tint(kCream, palette), alpha), false, Align::Center, kDrop);
+                top += kPitch;
+            }
+        }
     }
 
     void RadioFlyoutPanel(const RadioFlyout& radio, const Palette& palette, float alpha) {
@@ -234,7 +250,6 @@ namespace fusionui::fo76::hud {
             bars(frame + 90, Fade(IM_COL32(51, 102, 255, 255), a * 0.15F), 0.0F);
             bars(frame, Fade(kWhite, a), 0.0F);
             list->AddRectFilled(fo4::Stage(kWave0 + dx, kMid - 0.375F), fo4::Stage(kWave1 + dx, kMid + 0.375F), Fade(kWhite, a));
-            // Bitmap 1216.
             const std::array<ImVec2, 5> panel{ImVec2{1642.3F, 548.0F}, {1921.3F, 548.0F}, {1973.5F, 557.9F}, {1973.5F, 719.9F}, {1703.5F, 719.9F}};
             Poly(panel, dx, Fade(IM_COL32(32, 36, 36, 255), a));
             list->AddRectFilledMultiColor(fo4::Stage(1830 + dx, 549), fo4::Stage(1972 + dx, 719), Fade(IM_COL32(58, 65, 65, 255), a * 0.6F),
@@ -244,18 +259,12 @@ namespace fusionui::fo76::hud {
             if (icons::HasArt(radio.portrait)) Icon(radio.portrait, 1805.7F + dx, 626.3F, 154, kWhite, a);
             else Icon(radio.portrait, 1805.7F + dx, 615, 90, IM_COL32(127, 183, 250, 255), a * 0.6F);
             constexpr DropShadow kRadioGlow{IM_COL32(0, 153, 255, 255), 0.0F, 0.0F, 24.0F, 1.0F};
-            constexpr DropShadow kCopy{kBlack, 45.0F, 3.0F, 0.0F, 1.0F};
-            Field(1803.65F + dx, 691.3F, 18, Upper(radio.speaker), Fade(IM_COL32(127, 183, 250, 255), a), true, Align::Center, {&kRadioGlow, &kCopy});
+            Field(1803.65F + dx, 691.3F, 18, Upper(radio.speaker), Fade(IM_COL32(127, 183, 250, 255), a), true, Align::Center, {&kRadioGlow, &kShadow});
         }
         if (radio.subtitle.empty() || radio.offAge >= 0) return;
         Anchor(Edge::Center);
         const float sa = alpha * std::clamp(radio.age / 0.25F, 0.0F, 1.0F);
-        Field(960.6F, 841.45F, 26, radio.speaker, Fade(Tint(kGold, palette), sa), true, Align::Center, kDrop);
-        float top = 873.45F;
-        for (const auto& line : Wrap(radio.subtitle, 24 * kCapEm, 962.95F)) {
-            Field(960.6F, top, 24, line, Fade(Tint(kCream, palette), sa), false, Align::Center, kDrop);
-            top += 29.0F;
-        }
+        SubtitleLines(radio.speaker, radio.subtitle, palette, sa);
     }
 
     void CasinoWidget(const CasinoResult& result, const Palette&, float alpha) {
@@ -277,8 +286,7 @@ namespace fusionui::fo76::hud {
         };
         frame(0, kBlack);
         frame(3, IM_COL32(226, 223, 209, 255));
-        // The movie's whole-panel felt bitmap multiplies the fills (#376C2C, #234319) at 52% to about 0.79 (measured
-        // 44,85,34), so only its tone is kept.
+        // The felt texture is not drawn, only its tone: it darkens the fills (#376C2C, #234319) to about 0.79 (44,85,34).
         frame(13, IM_COL32(43, 85, 35, 255));
         constexpr float kSection = 1172.0F;
         box(794.9F, 57.6F, kSection, 451.9F, IM_COL32(28, 53, 20, 255), 120, ImDrawFlags_RoundCornersTopRight);
@@ -293,7 +301,7 @@ namespace fusionui::fo76::hud {
             RouletteWheel(972.6F + dx, 261.0F, RouletteSpin(result.age), a);
             Icon("casino.roulette.dealer", 972.0F + dx, 266.5F, 173, kSkin, a, {nullptr, &kInkRim});
         } else {
-            // The pack mask is cut at the rail, which is drawn in its own colours like the movie's sprite 205.
+            // The pack mask is cut at the rail, which is drawn in its own colours.
             constexpr float kRail = 323.0F, kTable0 = 794.9F, kTable1 = 1160.0F;
             list->PushClipRect(fo4::Stage(kTable0 + dx, 57.6F), fo4::Stage(kTable1 + dx, kRail), true);
             Icon("casino.dice.dealer", 991.7F + dx, 276.8F, icons::HasArt("casino.dice.dealer") ? 342.0F : 200.0F, kSkin, a,
@@ -307,17 +315,17 @@ namespace fusionui::fo76::hud {
         box(kBox0, kBoxTop, kBox1, kBoxBottom, kBlack, 22);
         box(kBox0 + 2, kBoxTop + 2, kBox1 - 2, kBoxBottom - 2, kWhite, 20);
         box(kBox0 + 4, kBoxTop + 4, kBox1 - 4, kBoxBottom - 4, IM_COL32(255, 252, 236, 255), 18);
-        const float reveal = (result.age - CasinoReveal(result)) * 30.0F;  // frames since the number box's frame 42
+        const float reveal = (result.age - CasinoReveal(result)) * 30.0F;  // frames since the number box appears
         const float fill = std::clamp(reveal / 14.0F, 0.0F, 1.0F);
         if (fill < 1) {
-            // The "?" pulses 1.99 -> 1.16 -> 2.36 -> 1.99 over 40 frames and shrinks away from frame 45.
+            // The "?" pulses 1.99 -> 1.16 -> 2.36 -> 1.99 over 40 frames, then shrinks away from frame 45.
             const float t = std::fmod(result.age * 30.0F, 40.0F) / 40.0F;
             const float pulse = t < 0.33F ? 1.99F - 0.83F * t / 0.33F : t < 0.66F ? 1.16F + 1.2F * (t - 0.33F) / 0.33F : 2.36F - 0.37F * (t - 0.66F) / 0.34F;
             const float gone = std::clamp((reveal - 3.0F) / 8.0F, 0.0F, 1.0F);
             const float size = 52.0F * pulse * (1.0F - gone);
             if (size > 1)
                 Field(kCx + dx, kCy - size * 0.62F, size, "?", Fade(Tint(kGold), a * (1.0F - gone)), true, Align::Center,
-                      {&kHard});
+                      kDrop);
         }
         if (reveal >= 0) {
             const bool roulette = result.game == CasinoResult::Game::Roulette;
@@ -332,17 +340,15 @@ namespace fusionui::fo76::hud {
                 Field(kCx + dx + 30.0F * (1.0F - pop), kCy - size * 0.62F, size, std::to_string(result.number), Fade(kBlack, a * pop), true,
                       Align::Center);
             }
-            constexpr DropShadow kOutline{kBlack, 0.0F, 0.0F, 3.0F, 10.0F};
             if (roulette && reveal >= 7 && !result.colorName.empty())
                 Field(1328 + dx, 362, 20, result.colorName, Fade(IM_COL32(226, 223, 209, 255), a), true, Align::Center,
-                      {&kOutline});
+                      kDrop);
         }
-        constexpr DropShadow kCopy3{kBlack, 45.0F, 3.0F, 0.0F, 1.0F}, kCopy2{kBlack, 45.0F, 2.0F, 0.0F, 1.0F};
         const float verdict = std::clamp((reveal - 31.0F) / 4.0F, 0.0F, 1.0F);
         if (verdict > 0)
             Field(1331 + dx, 79, 61.8F, result.verdict, Fade(IM_COL32(235, 231, 217, 255), a * verdict), true, Align::Center,
-                  {&kCopy3});
-        Field(1329 + dx, 406, 28.8F, result.bet, Fade(IM_COL32(223, 220, 204, 255), a), true, Align::Center, {&kCopy2});
+                  kDrop);
+        Field(1329 + dx, 406, 28.8F, result.bet, Fade(IM_COL32(223, 220, 204, 255), a), true, Align::Center, kDrop);
     }
 
     void CasinoFanfareBurst(const CasinoFanfare& fanfare, const Palette&, float alpha) {
@@ -410,7 +416,6 @@ namespace fusionui::fo76::hud {
         if (alpha <= 0) return;
         Anchor(Edge::Center);
         constexpr ImU32 kNavy = IM_COL32(24, 42, 64, 255);
-        constexpr DropShadow kNavyCopy{kNavy, 45.0F, 3.0F, 0.0F, 1.0F};
         const auto ink = palette.hud;
         const auto anchors = VatsLayout(vats.parts);
         auto* list = fo4::Canvas();
@@ -426,8 +431,8 @@ namespace fusionui::fo76::hud {
                 list->AddRect(fo4::Stage(x - 38.6F + inset, y - 40.4F + inset), fo4::Stage(x + 37.6F - inset, y + 1.1F - inset),
                               Fade(ink, a * 0.25F * (1.0F - static_cast<float>(ring) / 4.0F)), 0.0F, 0, fo4::Px(3.0F));
             }
-            Field(x - 0.6F, y - 42.6F, 33, std::format("{}%", std::clamp(part.chance, 0, 100)), Fade(ink, a), true, Align::Center, {&kNavyCopy});
-            if (selected) Field(x, y - 71.9F, 24, Upper(part.name), Fade(ink, a), true, Align::Center, {&kNavyCopy});
+            Field(x - 0.6F, y - 42.6F, 33, std::format("{}%", std::clamp(part.chance, 0, 100)), Fade(ink, a), true, Align::Center, kDrop);
+            if (selected) Field(x, y - 71.9F, 24, Upper(part.name), Fade(ink, a), true, Align::Center, kDrop);
             if (selected || part.health < 1.0F) {
                 for (int ring = 1; ring <= 3; ++ring) {
                     const float grow = static_cast<float>(ring) * 1.5F;
@@ -447,7 +452,7 @@ namespace fusionui::fo76::hud {
         if (vats.parts.size() > 1) hints.push_back({FUSIONUI_PAD_RS, "Mousewheel", part.c_str()});
         hints.push_back({FUSIONUI_PAD_DPAD_RIGHT, "Z/C", target.c_str()});
         if (vats.critical) hints.push_back({FUSIONUI_PAD_Y, "Space", critical.c_str(), true, true});
-        fo76::HintBar(hints, 928.0F);
+        fo76::HintBar(hints, 928.0F, 960.0F, fo76::theme::Hud(fo76::theme::Ink), 1.0F, true, false);
     }
 
     namespace {
@@ -460,7 +465,7 @@ namespace fusionui::fo76::hud {
             float size = 0, centerX = 0, centerY = 0, textX = kNoticeInset;
             std::string_view skin{};  // full-colour art: key is the whole head in hair colour, skin the layer over it
         };
-        // tutorialtext.swf's TutorialHeads_mc Head_00 to Head_02 (TutorialText.SetText picks one at random), in its colours.
+        // Three tutorial heads, one picked at random, in their own colours.
         constexpr std::array<NoticeIcon, 3> kNoticeHeads{{{"fo76.tutorial.head0", 86, 52, 52, 139, "fo76.tutorial.head0.skin"},
                                                           {"fo76.tutorial.head1", 86, 52, 52, 139, "fo76.tutorial.head1.skin"},
                                                           {"fo76.tutorial.head2", 86, 52, 52, 139, "fo76.tutorial.head2.skin"}}};
@@ -504,17 +509,12 @@ namespace fusionui::fo76::hud {
     void SubtitleText(const Subtitle& subtitle, const Palette& palette, float alpha) {
         Anchor(Edge::Center);
         const float a = alpha * subtitle.alpha;
-        Field(960.6F, 841.45F, 26, subtitle.speaker, Fade(Tint(kGold, palette), a), true, Align::Center, kDrop);
-        float top = 873.45F;
-        for (const auto& line : Wrap(subtitle.text, 24 * kCapEm, 962.95F)) {
-            Field(960.6F, top, 24, line, Fade(Tint(kCream, palette), a), false, Align::Center, kDrop);
-            top += 29.0F;
-        }
+        SubtitleLines(subtitle.speaker, subtitle.text, palette, a);
     }
 
     void VaultBoyFrame(const VaultBoySlot& slot, const Palette& palette, float alpha) {
         Anchor(Edge::Center);
-        // The banner's drop (HudPanels.cpp RewardBanner), so the movie stays directly under the title.
+        // The banner's drop (HudPanels.cpp RewardBanner), so the art stays directly under the title.
         const float drop = core::hud::styles::Fo76QuestBannerDrop(fusionui::styles::hudDraw::NoticeTop(0, core::hud::styles::NoticeGroup::Center));
         const float kTop = core::hud::styles::kFo76VaultBoyTop + drop - core::hud::styles::Fo76BannerLift(fo4::hud::layout::CurrentFamily());
         constexpr float kHeight = core::hud::styles::kFo76VaultBoyHeight;
@@ -527,12 +527,12 @@ namespace fusionui::fo76::hud {
 
     void LocationText(const LocationName& location, const Palette& palette, float alpha) {
         Anchor(Edge::Left);
-        Field(73, 940, 26, Upper(location.text), Fade(palette.hud, alpha * location.alpha), true, Align::Left, kGlowHalo);
+        Field(73, 940, 26, Upper(location.text), Fade(palette.hud, alpha * location.alpha), true, Align::Left, kDrop);
     }
 
     void FatigueGain(const FatigueWarning& fatigue, const Palette& palette, float alpha) {
         Anchor(Edge::Right);
-        Caps(1474, 1000, 16, fusionhud::i18n::Text("$FusionHUD_FatigueGain", "+FATIGUE"), Fade(palette.hostile, alpha * fatigue.alpha), false, Align::Right, 1.3F, kGlowHalo);
+        Caps(1474, 1000, 16, fusionhud::i18n::Text("$FusionHUD_FatigueGain", "+FATIGUE"), Fade(WarningInk(palette), alpha * fatigue.alpha), false, Align::Right, 1.3F, kDrop);
     }
 
     void FlashlightIndicator(const Flashlight& light, const Palette& palette, float alpha) {
@@ -545,18 +545,18 @@ namespace fusionui::fo76::hud {
         Anchor(Edge::Right);
         const bool empty = fc::Empty(core.charge);
         const auto hud = Fade(palette.hud, alpha);
-        const auto warning = Fade(palette.hostile, alpha);
-        constexpr float kRight = 1846, kTop = 890, kCap = 16, kMeter = 150;
+        const auto warning = Fade(WarningInk(palette), alpha);
+        constexpr float kRight = 1846, kTop = 890, kCap = 16, kMeter = 150, kIcon = 26;
         const auto count = fc::Count(core.cores);
         const auto percent = fc::Percent(core.charge);
-        Caps(kRight, kTop, kCap, count, hud, true, Align::Right, 0.0F, kGlowHalo);
+        Caps(kRight, kTop, kCap, count, hud, true, Align::Right, 0.0F, kDrop);
         float x = kRight - CapsWidth(kCap, count) - 14;
-        Caps(x, kTop, kCap, percent, empty ? warning : hud, false, Align::Right, 0.0F, kGlowHalo);
+        Caps(x, kTop, kCap, percent, empty ? warning : hud, false, Align::Right, 0.0F, kDrop);
         x -= CapsWidth(kCap, "100%") + 12;
         Panel(x - kMeter, kTop + 2, x, kTop + 14, Fade(kBlack, alpha * 0.5F), Fade(palette.hud, alpha * 0.5F));
         if (core.charge > 0) Fill(x - kMeter + 2, kTop + 4, x - kMeter + 2 + (kMeter - 4) * std::clamp(core.charge, 0.0F, 1.0F), kTop + 12, palette.hud, alpha);
-        Caps(x - kMeter - 12, kTop, kCap, fusionhud::i18n::Text("$FusionHUD_FusionCore", "CORE"), hud, false, Align::Right, 0.0F, kGlowHalo);
-        if (empty) Caps(kRight, kTop - 28, kCap, Upper(fusionhud::i18n::Text("$FusionHUD_FusionCoreEmpty", "FUSION CORE EMPTY")), warning, true, Align::Right, 0.0F, kGlowHalo);
+        Icon(fc::kIcon, x - kMeter - 12 - kIcon / 2, kTop + 8, kIcon, palette.hud, alpha, kDrop);
+        if (empty) Caps(kRight, kTop - 28, kCap, Upper(fusionhud::i18n::Text("$FusionHUD_FusionCoreEmpty", "FUSION CORE EMPTY")), warning, true, Align::Right, 0.0F, kDrop);
     }
 
     void PowerArmorWarningPlate(const PowerArmorWarning& warning, const Palette& palette, float alpha) {
@@ -565,8 +565,8 @@ namespace fusionui::fo76::hud {
         const auto text = Upper(warning.text);
         constexpr float kCap = 17, kTop = 690, kBottom = 728;
         const float half = std::min(CapsWidth(kCap, text), 760.0F) / 2 + 20;
-        Panel(960 - half, kTop, 960 + half, kBottom, Fade(kBlack, a * 0.6F), Fade(palette.hostile, a * 0.8F));
-        Caps(960, kTop + 11, kCap, text, Fade(palette.hostile, a), false, Align::Center, 0.0F, kGlowHalo);
+        Panel(960 - half, kTop, 960 + half, kBottom, Fade(kBlack, a * 0.6F), Fade(WarningInk(palette), a * 0.8F));
+        Caps(960, kTop + 11, kCap, text, Fade(WarningInk(palette), a), false, Align::Center, 0.0F, kDrop);
     }
 
     void TutorialPopup(const Tutorial& tutorial, const Palette& palette, float alpha) {

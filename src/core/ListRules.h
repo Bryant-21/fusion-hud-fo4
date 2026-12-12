@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -11,17 +12,30 @@
 #include <string_view>
 #include <vector>
 
+#include "core/QuickLootRules.h"
 #include "hud/UiText.h"
 
 namespace fusionhud::lists {
-    enum class Sort : unsigned { Game, Name, Weight, Value, Ratio, Count, StackWeight, Damage, DPS, Armor, FireRate, Range, Accuracy, Health, Rads };
+    enum class Sort : unsigned { Game, Name, Weight, Value, Ratio, Count, StackWeight, Damage, DPS, Armor, FireRate, Range, Accuracy, Health, Rads, Speed };
+    inline constexpr std::size_t kSortCount = static_cast<std::size_t>(Sort::Speed) + 1;
     struct Stats {
         double weight{-1}, value{-1}, count{-1}, stackWeight{-1}, damage{-1}, dps{-1}, armor{-1}, fireRate{-1}, range{-1},
-            accuracy{-1}, health{-1}, rads{-1};
+            accuracy{-1}, health{-1}, rads{-1}, speed{-1};
+        int speedWord{-1};
     };
     inline constexpr std::array kStatFields{&Stats::weight, &Stats::value, &Stats::count, &Stats::stackWeight, &Stats::damage,
                                             &Stats::dps, &Stats::armor, &Stats::fireRate, &Stats::range, &Stats::accuracy,
-                                            &Stats::health, &Stats::rads};
+                                            &Stats::health, &Stats::rads, &Stats::speed};
+    // The item card's melee speed words, slowest first: the game's own translation keys.
+    struct SpeedWord {
+        std::string_view key, english;
+    };
+    inline constexpr std::array<SpeedWord, 5> kSpeedWords{
+        {{"$VERY SLOW", "Very Slow"}, {"$SLOW", "Slow"}, {"$MEDIUM", "Medium"}, {"$FAST", "Fast"}, {"$VERY FAST", "Very Fast"}}};
+    inline int SpeedWordOf(std::string_view text) {
+        const auto found = std::ranges::find(kSpeedWords, text, &SpeedWord::key);
+        return found == kSpeedWords.end() ? -1 : static_cast<int>(found - kSpeedWords.begin());
+    }
     inline bool ValidStat(double value) { return std::isfinite(value) && value >= 0; }
     inline double StatNumber(std::string_view text) {
         if (text.empty()) return -1;
@@ -40,10 +54,12 @@ namespace fusionhud::lists {
         std::string_view text, id;
         double value{-1};
         int damageType{-1};
+        std::string_view word;
     };
     inline Stats CardStats(std::span<const StatRow> rows) {
         Stats stats;
         for (const auto& row : rows) {
+            if (row.text == "$speed") stats.speedWord = SpeedWordOf(row.word);
             if (!ValidStat(row.value) || row.damageType == 10) continue;
             const auto add = [&](double& value) { value = std::max(0.0, value) + row.value; };
             if (row.text == "$dmg") add(stats.damage);
@@ -74,6 +90,7 @@ namespace fusionhud::lists {
             case Sort::Accuracy: return stats.accuracy;
             case Sort::Health: return stats.health;
             case Sort::Rads: return stats.rads;
+            case Sort::Speed: return stats.speed;
             default: break;
         }
         if (stats.weight < 0 || stats.value < 0 || !std::isfinite(stats.weight) || !std::isfinite(stats.value)) return -1;
@@ -98,11 +115,25 @@ namespace fusionhud::lists {
         bool operator==(const Order&) const = default;
     };
     inline Order Click(Order order, Sort sort) { return {sort, order.sort == sort ? !order.descending : sort >= Sort::Weight}; }
-    inline std::vector<Sort> Pool(std::span<const Stats> rows) {
-        std::vector<Sort> pool{Sort::Weight, Sort::Value, Sort::Ratio};
-        for (auto mode = static_cast<unsigned>(Sort::Count); mode <= static_cast<unsigned>(Sort::Rads); ++mode)
-            if (std::ranges::any_of(rows, [&](const Stats& stats) { return Key(stats, static_cast<Sort>(mode)) >= 0; }))
-                pool.push_back(static_cast<Sort>(mode));
+    // Indexed by Sort.
+    using Columns = std::array<bool, kSortCount>;
+    inline constexpr Columns kAllColumns = [] {
+        Columns all{};
+        all.fill(true);
+        return all;
+    }();
+    inline std::vector<Sort> Pool(std::span<const Stats> rows, const Columns& shown = kAllColumns) {
+        std::vector<Sort> pool;
+        for (auto mode = static_cast<std::size_t>(Sort::Weight); mode < kSortCount; ++mode) {
+            const auto sort = static_cast<Sort>(mode);
+            if (shown[mode] && (sort <= Sort::Ratio || std::ranges::any_of(rows, [&](const Stats& stats) { return Key(stats, sort) >= 0; })))
+                pool.push_back(sort);
+        }
+        return pool;
+    }
+    // The columns of a list that already ends in the price, which is its value.
+    inline std::vector<Sort> BesidePrice(std::vector<Sort> pool) {
+        std::erase(pool, Sort::Value);
         return pool;
     }
     inline constexpr std::size_t kColumnsPerPage = 3;
@@ -122,10 +153,35 @@ namespace fusionhud::lists {
         const auto next = at == modes.end() ? modes.front() : modes[static_cast<std::size_t>(at - modes.begin() + 1) % modes.size()];
         return Click(order, next);
     }
-    inline constexpr std::array<std::string_view, 15> kColumns{"Game", "Name", "WT", "VAL", "V/W", "QTY", "SWT", "DMG", "DPS",
-                                                               "ARM", "ROF", "RNG", "ACC", "HP", "RAD"};
-    // The heading of a column in the game's language; kColumns keeps the English.
-    inline std::string ColumnLabel(Sort sort) {
+    inline constexpr std::array<std::string_view, kSortCount> kColumns{"Game", "Name", "WT", "VAL", "V/W", "QTY", "SWT", "DMG", "DPS",
+                                                                       "ARM", "ROF", "RNG", "ACC", "HP", "RAD", "SPD"};
+    // Indexed by Sort; empty keeps the heading.
+    using ColumnNames = std::array<std::string, kSortCount>;
+    inline std::string_view Trim(std::string_view text) {
+        while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+        while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
+        return text;
+    }
+    inline ColumnNames ParseColumnNames(std::string_view text) {
+        ColumnNames names;
+        while (!text.empty()) {
+            const auto comma = text.find(',');
+            const auto pair = text.substr(0, comma);
+            text = comma == std::string_view::npos ? std::string_view{} : text.substr(comma + 1);
+            const auto arrow = pair.find('>');
+            if (arrow == std::string_view::npos) continue;
+            const auto id = Trim(pair.substr(0, arrow));
+            const auto label = Trim(pair.substr(arrow + 1));
+            if (label.empty()) continue;
+            for (auto column = static_cast<std::size_t>(Sort::Weight); column < kSortCount; ++column)
+                if (std::ranges::equal(id, kColumns[column], [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) ==
+                                                                                       std::tolower(static_cast<unsigned char>(b)); }))
+                    names[column] = std::string(label);
+        }
+        return names;
+    }
+    inline std::string ColumnLabel(Sort sort, std::span<const std::string> names = {}) {
+        if (const auto index = static_cast<std::size_t>(sort); index < names.size() && !names[index].empty()) return names[index];
         switch (sort) {
             case Sort::Game: return fusionhud::i18n::Text("$FusionHUD_ColumnGame", "Game");
             case Sort::Name: return fusionhud::i18n::Text("$FusionHUD_ColumnName", "Name");
@@ -142,23 +198,65 @@ namespace fusionhud::lists {
             case Sort::Accuracy: return fusionhud::i18n::Text("$FusionHUD_ColumnACC", "ACC");
             case Sort::Health: return "HP";
             case Sort::Rads: return "RAD";
+            case Sort::Speed: return fusionhud::i18n::Text("$FusionHUD_ColumnSPD", "SPD");
         }
         return {};
     }
-    // A cell with its column's decimals; "--" when the row has no value.
     inline std::string Cell(const Stats& stats, Sort sort) {
+        if (sort == Sort::Speed && stats.speedWord >= 0 && stats.speedWord < static_cast<int>(kSpeedWords.size())) {
+            const auto& word = kSpeedWords[static_cast<std::size_t>(stats.speedWord)];
+            return fusionhud::i18n::Text(word.key, word.english);
+        }
         const auto value = Key(stats, sort);
         if (!std::isfinite(value) || value < 0) return "--";
-        const int decimals = sort == Sort::Weight || sort == Sort::StackWeight ? 2 : sort == Sort::Ratio || sort == Sort::DPS ? 1 : 0;
+        const int decimals = sort == Sort::Weight || sort == Sort::StackWeight || sort == Sort::Speed ? 2
+            : sort == Sort::Ratio || sort == Sort::DPS                                               ? 1
+                                                                                                     : 0;
         char buffer[32]{};
         const auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, decimals);
         std::string text(buffer, error == std::errc{} ? end : buffer);
         if (text.find('.') != std::string::npos) {
-            while (text.ends_with('0')) text.pop_back();
+            while (text.ends_with('0') && !(sort == Sort::Speed && text[text.size() - 2] == '.')) text.pop_back();
             if (text.ends_with('.')) text.pop_back();
         }
         return text == "-0" ? "0" : text;
     }
+
+    inline double RadShare(const Stats& stats) {
+        if (!ValidStat(stats.rads) || stats.rads <= 0) return -1;
+        return stats.rads / (stats.rads + std::max(0.0, stats.health));
+    }
+    inline std::uint32_t Mix(std::uint32_t from, std::uint32_t to, double t) {
+        std::uint32_t out{};
+        for (int shift = 0; shift < 32; shift += 8) {
+            const double a = (from >> shift) & 0xFF, b = (to >> shift) & 0xFF;
+            out |= static_cast<std::uint32_t>(std::lround(a + (b - a) * t)) << shift;
+        }
+        return out;
+    }
+    inline std::uint32_t RadColor(double share, std::uint32_t low, std::uint32_t mid, std::uint32_t high) {
+        const auto t = std::clamp(std::isfinite(share) ? share : 1.0, 0.0, 1.0);
+        return t <= 0.5 ? Mix(low, mid, t * 2) : Mix(mid, high, (t - 0.5) * 2);
+    }
+
+    // Digit keys only: the row has room for one character.
+    inline std::string QuickkeyLabel(std::uint32_t virtualKey) {
+        if (virtualKey >= 0x30 && virtualKey <= 0x39) return std::string(1, static_cast<char>(virtualKey));
+        if (virtualKey >= 0x60 && virtualKey <= 0x69) return std::string(1, static_cast<char>('0' + virtualKey - 0x60));
+        return {};
+    }
+
+    struct CardRow {
+        std::string label, value;
+        bool operator==(const CardRow&) const = default;
+    };
+    inline std::string FormIdText(std::uint32_t id) {
+        constexpr char kHex[] = "0123456789ABCDEF";
+        std::string text(8, '0');
+        for (int i = 7; i >= 0; --i, id >>= 4) text[static_cast<std::size_t>(i)] = kHex[id & 0xF];
+        return text;
+    }
+
     inline std::optional<double> TotalWeight(std::span<const Stats> rows) {
         double total{};
         for (const auto& stats : rows) {
@@ -212,23 +310,72 @@ namespace fusionhud::lists {
         bool pipboy{true}, container{true}, trade{true}, quickLoot{true};
         bool descending{}, remember{true};
         bool quickLootHidden{};
+        bool folders{true}, foldersLast{}, folderBack{true};
+        int quickLootRows{quicklootrules::kDefaultRows};
+        std::string quickLootComponents{"below"};
+        // Pinning orders only the list Fusion HUD draws: with [QuickLoot] bEnabled off the game's list keeps its order.
+        quicklootrules::Pins pins;
         Sort sort{Sort::Game};
+        Columns columns{kAllColumns};
+        ColumnNames names;
+        bool dividers{}, radBadge{true}, favoriteNumbers{true};
+        bool cardDps{true}, cardValuePerWeight{true}, cardFormId{};
+        float iconScale{1};
         template <class Document>
         static Options From(const Document& ini) {
             Options out;
             out.enabled = ini.GetBool("ItemLists", "bEnabled", true);
-            out.icons = ini.GetBool("ItemLists", "bIcons", true);
-            out.iconColors = ini.GetBool("ItemLists", "bIconColors", true);
+            out.icons = ini.GetString("Icons", "sStyle", std::string("dynamic")) != "none";
+            out.iconColors = ini.GetString("General", "sIconColors", std::string("colored")) != "monochrome";
             out.search = ini.GetBool("ItemLists", "bSearch", true);
-            out.pipboy = ini.GetBool("PipboyList", "bEnabled", true);
+            out.pipboy = ini.GetBool("PipboyList", "bListEnhancements", false);
             out.container = ini.GetBool("Transfer", "bListEnhancements", true);
             out.trade = ini.GetBool("Transfer", "bVendorListEnhancements", true);
             out.quickLoot = ini.GetBool("QuickLoot", "bListEnhancements", true);
             out.quickLootHidden = ini.GetBool("QuickLoot", "bHideCompletely", false);
+            out.folders = ini.GetBool("PipboyList", "bFolders", true);
+            out.foldersLast = ini.GetString("PipboyList", "sFolderPlacement", std::string("first")) == "last";
+            out.folderBack = ini.GetBool("PipboyList", "bFolderBackOnCancel", true);
+            out.quickLootRows = quicklootrules::Rows(ini.GetInt("QuickLoot", "iRows", quicklootrules::kDefaultRows));
+            out.quickLootComponents = ini.GetString("QuickLoot", "sComponents", out.quickLootComponents);
+            const bool drawn = ini.GetBool("QuickLoot", "bEnabled", true);
+            out.pins = {drawn && ini.GetBool("QuickLoot", "bPinQuestItems", true), drawn && ini.GetBool("QuickLoot", "bPinLegendary", true),
+                        drawn && ini.GetBool("QuickLoot", "bPinCaps", true)};
             out.descending = ini.GetBool("ItemLists", "bDescending", false);
             out.remember = ini.GetBool("ItemLists", "bRememberSort", true);
-            out.sort = static_cast<Sort>(std::clamp<std::int64_t>(ini.GetInt("ItemLists", "iSort", 0), 0, static_cast<std::int64_t>(Sort::Rads)));
+            out.sort = static_cast<Sort>(std::clamp<std::int64_t>(ini.GetInt("ItemLists", "iSort", 0), 0, static_cast<std::int64_t>(Sort::Speed)));
+            constexpr std::array<const char*, kSortCount> kSwitches{
+                "", "", "bColumnWeight", "bColumnValue", "bColumnValuePerWeight", "bColumnCount", "bColumnStackWeight", "bColumnDamage",
+                "bColumnDPS", "bColumnArmor", "bColumnFireRate", "bColumnRange", "bColumnAccuracy", "bColumnHealth", "bColumnRads",
+                "bColumnSpeed"};
+            for (auto column = static_cast<std::size_t>(Sort::Weight); column < kSortCount; ++column)
+                out.columns[column] = ini.GetBool("ItemLists", kSwitches[column], true);
+            out.names = ParseColumnNames(ini.GetString("ItemLists", "sColumnNames", std::string()));
+            out.dividers = ini.GetBool("ItemLists", "bColumnDividers", false);
+            out.radBadge = ini.GetBool("ItemLists", "bRadBadge", true);
+            out.favoriteNumbers = ini.GetBool("ItemLists", "bFavoriteNumbers", true);
+            out.cardDps = ini.GetBool("ItemLists", "bCardDPS", true);
+            out.cardValuePerWeight = ini.GetBool("ItemLists", "bCardValuePerWeight", true);
+            out.cardFormId = ini.GetBool("ItemLists", "bCardFormID", false);
+            out.iconScale = static_cast<float>(std::clamp<std::int64_t>(ini.GetInt("Icons", "iSize", 100), 50, 200)) / 100.0F;
             return out;
         }
     };
+
+    inline std::vector<CardRow> CardRows(const Options& options, const Stats& stats, bool weapon, bool cardHasDps, std::uint32_t formId,
+                                         std::string_view plugin) {
+        std::vector<CardRow> rows;
+        if (options.cardDps && weapon && !cardHasDps && ValidStat(stats.dps))
+            rows.push_back({fusionhud::i18n::Text("$FusionHUD_CardDPS", "DPS"), Cell(stats, Sort::DPS)});
+        if (options.cardValuePerWeight && ValidStat(stats.value) && ValidStat(stats.weight) && stats.weight > 0) {
+            char buffer[32]{};
+            const auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), stats.value / stats.weight, std::chars_format::fixed, 1);
+            if (error == std::errc{}) rows.push_back({fusionhud::i18n::Text("$FusionHUD_CardValuePerWeight", "Value/Weight"), std::string(buffer, end)});
+        }
+        if (options.cardFormId) {
+            rows.push_back({fusionhud::i18n::Text("$FusionHUD_CardFormID", "Form ID"), FormIdText(formId)});
+            if (!plugin.empty()) rows.push_back({fusionhud::i18n::Text("$FusionHUD_CardPlugin", "Plugin"), std::string(plugin)});
+        }
+        return rows;
+    }
 }

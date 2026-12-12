@@ -82,7 +82,7 @@ typedef struct FUSIONHUD_Objective {
     const char* alert;
 } FUSIONHUD_Objective;
 
-/* An active effect's card (`effect` is RE::ActiveEffect*). `icon` is the FO76 frame name ("MutationIcon");
+/* An active effect's card (`effect` is RE::ActiveEffect*). `icon` is the icon's frame name ("MutationIcon");
    `replaces` names the stock consumable category this effect stands for ("ChemsIcon"). */
 enum { FUSIONHUD_EFFECT_ICON = 1u, FUSIONHUD_EFFECT_NEGATIVE = 2u, FUSIONHUD_EFFECT_HIDE = 4u, FUSIONHUD_EFFECT_REPLACES = 8u };
 typedef struct FUSIONHUD_Effect {
@@ -502,7 +502,8 @@ typedef struct FUSIONHUD_MapAreaSink {
 /* A point a provider puts on the compass (FUSIONHUD_Provider::compassMarkers): `x`, `y`, `z` in the player's current
    worldspace or interior. The compass places it by its bearing from the player and labels its distance, as the power
    armor marker; `icon` is the art's key, or a map symbol ("fo4_Car": the style's map art for it). NULL, or a key with no
-   art: the power armor marker's. `label` (NULL: none) goes before the distance, as a location's name does. */
+   art: the power armor marker's. "fo4_PlayerSet" (a map pin) draws as the style draws FO4's own custom marker. `label`
+   (NULL: none) goes before the distance, as a location's name does. */
 typedef struct FUSIONHUD_CompassPoint {
     uint32_t size;
     double x, y, z;
@@ -632,7 +633,7 @@ typedef struct FUSIONHUD_ExchangeFrame {
 
 /* A repair window (FUSIONHUD_Api::repairShow): the player's damaged gear in the Fallout 3 / New Vegas list-and-description
    layout, each row with its condition bar. Fusion HUD draws it and sends the pick back; the provider does the repair.
-   With `confirm` set the frame is instead FO76's repair confirm (examinemenu ConfirmPanel, [Workbench] bConfirmPanel): the
+   With `confirm` set the frame is instead the 76 style's repair confirm ([Workbench] bConfirmPanel): the
    item's condition now and after the selected way to repair it, the ways (rows, each with its FUSIONHUD_RepairWay) with
    their component costs in have / need colours, and the "REPAIR KIT (n)" hint (T / Y) when `kitCount` >= 0. */
 typedef struct FUSIONHUD_RepairCost {
@@ -665,7 +666,7 @@ typedef struct FUSIONHUD_RepairFrame {
     const char* notice;   /* the line in the status box: the last result, or what repairs the item */
     uint32_t rowCount;
     const FUSIONHUD_RepairRow* rows;
-    int32_t confirm;      /* 1: FO76's repair confirm for one item; its rows are the ways to repair it */
+    int32_t confirm;      /* 1: the 76 style's repair confirm for one item; its rows are the ways to repair it */
     float before;         /* confirm: the item's condition now, 0..2 */
     int32_t kitCount;     /* confirm: the player's repair kits, shown as the "REPAIR KIT (n)" hint, which sends "kit";
                              < 0 hides the hint */
@@ -991,7 +992,7 @@ enum {
 
 /* ---- Death screen (game thread, F4SE task about every 100 ms) ---- */
 
-/* A provider's own death flow (FO76 respawn). `sequence` != 0 claims the screen for that death; 0 leaves it to the
+/* A provider's own death flow (a respawn). `sequence` != 0 claims the screen for that death; 0 leaves it to the
    host, which shows vanilla Fallout 4's "YOU DIED" while the player is dead and lets the engine reload as usual.
    `seconds` > 0 shows `title` (NULL "RESPAWN") over the countdown; 0 shows the `hint` (NULL "Respawn") and the
    respawn keys (Space, E, Enter, pad A) call deathAction with the sequence. */
@@ -1005,7 +1006,7 @@ typedef struct FUSIONHUD_DeathFrame {
 
 /* ---- Main and pause menus (main thread, when MainMenu loads its movie) ---- */
 
-/* A picture beside a large title-menu row while it is selected (FO76's Vault Boys). `label` names the row's picture:
+/* A picture beside a large title-menu row while it is selected (Vault Boy art). `label` names the row's picture:
    "play", "character", "store", "friends" or "challenges". `path` is a PNG under Data; x / y / width / height its box in
    stage units from the row's label left edge and banner top. An animated sheet holds `frames` cells, `columns` across,
    row by row, played at `fps` from the row's selection; `loop` 0 holds the last frame. */
@@ -1083,7 +1084,7 @@ typedef struct FUSIONHUD_Provider {
     int32_t priority;   /* higher wins a field two providers claim */
     void* user;
 
-    /* Sample thread. */
+    /* Sample thread, except `style`: any thread. */
     const char* (*style)(void* user);  /* the style "auto" follows: fo76, fo4, london, fnv, fo3, skyrim, starfield */
     void (*actor)(void* user, const void* actor, FUSIONHUD_Actor* out);
     void (*status)(void* user, FUSIONHUD_Status* out);
@@ -1134,7 +1135,7 @@ typedef struct FUSIONHUD_Provider {
        workbench) when the list changes, and a few times a second in the transfer window: keep it cheap. For the world
        item under the crosshair (list WORLD) it runs on the UI thread, once each time the pick changes. */
     void (*itemRow)(void* user, const FUSIONHUD_ItemSubject* subject, FUSIONHUD_ItemRow* out);
-    /* Was transferLock (locks are Fusion HUD's now): kept so the fields after it don't move. Leave it NULL. */
+    /* Reserved (locks are Fusion HUD's now): keeps the later fields' offsets. Leave it NULL. */
     void* retired0;
 
     /* Workshop menu, UI thread, while Fusion HUD's menu stands in for WorkshopMenu. workshopCategory runs for each
@@ -1232,7 +1233,7 @@ typedef struct FUSIONHUD_Provider {
        own vehicles. Keep it cheap. */
     void (*compassMarkers)(void* user, FUSIONHUD_CompassPointSink* sink);
 
-    /* UI thread, every HUD frame Fusion HUD draws FO4's activate rollover itself (the FO4 and FO76 styles): hints to add
+    /* UI thread, every HUD frame Fusion HUD draws FO4's activate rollover itself (the fo4 and fo76 styles): hints to add
        after FO4's own (FUSIONHUD_RolloverHint) while the rollover shows `reference` (RE::TESObjectREFR* under the
        crosshair; NULL for none, such as water). Being asked means the HUD shows them: a provider with its own prompt for
        the same action can hide it. Keep it cheap. */
@@ -1246,6 +1247,7 @@ typedef struct FUSIONHUD_Api {
     uint32_t abiVersion;
     /* Copies the descriptor; `user` and the callbacks must outlive the registration. Returns 0 if it is malformed. */
     int32_t (*registerProvider)(const FUSIONHUD_Provider* provider);
+    /* A callback already running on another thread can still return after this: keep `user` alive. */
     void (*unregisterProvider)(const char* name);
     /* The native HUD drew its frame recently (stock meters are hidden). */
     int32_t (*frameDrawing)(void);
@@ -1296,7 +1298,7 @@ typedef struct FUSIONHUD_Api {
        Another provider's open exchange is closed ("closed"). exchangeHide closes it. Main thread. */
     void (*exchangeShow)(const char* provider, const FUSIONHUD_ExchangeFrame* frame);
     void (*exchangeHide)(const char* provider);
-    /* An item's 3D model over the screen, placed and turned as FO76's reward fanfare: previewCreate makes a preview the
+    /* An item's 3D model over the screen, placed and turned as the 76 style's reward fanfare: previewCreate makes a preview the
        provider keeps (previewDestroy frees it). previewShow loads `object` (RE::TESBoundObject*, `extra`
        RE::ExtraDataList* or NULL) and centres its bound on (x, y), 0..1 of the screen, `screenSize` of the screen height,
        on its own renderer `renderer` at RE::UI_DEPTH_PRIORITY `depth`; it returns non-zero once the model shows.
@@ -1345,6 +1347,11 @@ typedef struct FUSIONHUD_Api {
 } FUSIONHUD_Api;
 
 typedef const FUSIONHUD_Api* (*FUSIONHUD_GetApiFn)(void);
+
+/* An export of its own, so a plugin that needs only this still works with an older FUSIONHUD_Api: quick loot's top-left in
+   screen pixels, in the calling client's style and the player's HUD layout. From a Fusion UI client's Draw only. */
+#define FUSIONHUD_QUICK_LOOT_PLACE "FUSIONHUD_QuickLootPlace"
+typedef void (*FUSIONHUD_QuickLootPlaceFn)(float* x, float* y);
 
 #ifdef __cplusplus
 }

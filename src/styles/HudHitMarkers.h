@@ -9,7 +9,7 @@
 #include <numbers>
 
 namespace fusionui::styles::hudDraw {
-    // One game's hit, critical and kill markers about `centre`, `unit` px per 1080p stage unit (docs/status/hit-markers.md):
+    // One game's hit, critical and kill markers about `centre`, `unit` px per 1080p stage unit:
     // hits in `ink`, kills and criticals in `accent`. Starfield's are its HitKillIndicator;
     // the rest are designed in each game's look.
     inline void HitMarker(ImDrawList* list, ImVec2 centre, float unit, core::hud::HitMarkerStyle style,
@@ -161,10 +161,10 @@ namespace fusionui::styles::hudDraw {
     inline void HitMarkers(const Crosshair& crosshair, const Palette& palette, float alpha) {
         const auto style = HitMarkerFor(crosshair.hitStyle);
         Anchor(Edge::Center);
-        // Every game's hit, critical and kill markers are red (user call 11-07), never the HUD colour.
+        // Every game's hit, critical and kill markers are red, never the HUD colour.
         // Stage units are 1.5 px of this 720-line canvas.
         HitMarker(kit::Canvas(), At(640, 360), Px(1 / 1.5F), style,
-                  {crosshair.strikeAge, crosshair.killAge, crosshair.critAge, crosshair.heavy, crosshair.critical}, palette.hostile,
-                  palette.hostile, alpha, Font(true));
+                  {crosshair.strikeAge, crosshair.killAge, crosshair.critAge, crosshair.heavy, crosshair.critical}, EnemyInk(palette),
+                  EnemyInk(palette), alpha, Font(true));
     }
 }

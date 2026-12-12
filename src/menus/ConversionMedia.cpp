@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "menus/ConversionMedia.h"
+#include "core/PathText.h"
 
 #include "fusionframework/Paths.h"
 #include "hud/Settings.h"
@@ -15,12 +16,11 @@ namespace fusionhud::menus {
         // The first default wins; asset paths in a catalog are relative to Data, not to its folder.
         ConversionCatalog ReadCatalogs() {
             ConversionCatalog merged;
-            std::error_code error;
             std::vector<std::filesystem::path> files;
-            for (const auto& companion : std::filesystem::directory_iterator(fusionframework::paths::GameRoot() / "Data/F4SE/Plugins", error)) {
-                std::error_code mediaError;
-                for (const auto& theme : std::filesystem::directory_iterator(companion.path() / "menu-media", mediaError))
-                    if (auto file = theme.path() / "catalog.json"; std::filesystem::is_regular_file(file, mediaError)) files.push_back(std::move(file));
+            for (const auto& companion : pathtext::Entries(fusionframework::paths::GameRoot() / "Data/F4SE/Plugins")) {
+                std::error_code error;
+                for (const auto& theme : pathtext::Entries(companion.path() / "menu-media"))
+                    if (auto file = theme.path() / "catalog.json"; std::filesystem::is_regular_file(file, error)) files.push_back(std::move(file));
             }
             std::ranges::sort(files);
             for (const auto& file : files) {
@@ -28,10 +28,10 @@ namespace fusionhud::menus {
                 const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
                 auto catalog = ParseConversionCatalog(text);
                 if (!catalog) {
-                    spdlog::warn("main menu: invalid conversion media catalog {}", file.string());
+                    spdlog::warn("main menu: invalid conversion media catalog {}", pathtext::Utf8(file));
                     continue;
                 }
-                spdlog::info("main menu: {} conversion themes, {} loading screens from {}", catalog->themes.size(), catalog->loading.size(), file.string());
+                spdlog::info("main menu: {} conversion themes, {} loading screens from {}", catalog->themes.size(), catalog->loading.size(), pathtext::Utf8(file));
                 if (merged.defaultTheme.empty()) merged.defaultTheme = catalog->defaultTheme;
                 std::ranges::move(catalog->themes, std::back_inserter(merged.themes));
                 std::ranges::move(catalog->loading, std::back_inserter(merged.loading));

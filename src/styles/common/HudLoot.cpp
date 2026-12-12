@@ -6,9 +6,11 @@
 #include "core/HoverCardRules.h"
 #include "core/ItemMark.h"
 #include "core/QuickLootLayout.h"
+#include "fusionhud/QuickLootPlace.h"
 #include "hud/UiText.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <format>
 #include <span>
 
@@ -22,23 +24,48 @@ namespace fusionui::styles::inventory {
             key = core::hud::styles::HintKey(key);
             return FamilyNow() == Family::Fallout4 ? std::format("{}) {}", key, label) : std::format("[{}] {}", key, label);
         }
+
+        float DetailPitch(float lines, float top) { return std::clamp((706 - top) / lines, 17.0F, 23.0F); }
+
+        void DetailCard(std::span<const fusionhud::hovercard::Stat> rows, float condition, float x, float top, float width, ImU32 ink) {
+            const auto lines = static_cast<float>(rows.size()) + (condition >= 0 ? 1.0F : 0.0F);
+            if (lines == 0) return;
+            const float pitch = DetailPitch(lines, top);
+            if (FamilyNow() == Family::Fallout4) hudDraw::Fo4Shaded(x - 10, top - 6, x + width + 10, top + 4 + pitch * lines, ink);
+            frames::Panel(x - 10, top - 6, width + 20, 10 + pitch * lines, ink);
+            for (const auto& row : rows) { Stat({row.label, row.value, {}, row.icon}, x, top, width, ink); top += pitch; }
+            if (condition < 0) return;
+            Text(x, top, 14, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, Align::Left, false);
+            Condition(x + 63, top + 8, width - 63, condition, ink);
+        }
     }
 
     void QuickLootPanel(const view::hud::QuickLoot& loot, const view::hud::Palette& palette, float alpha) {
         hudDraw::Anchor(hudDraw::Edge::Center);
         hudDraw::Shadowed([&] {
             const auto ink = hudDraw::Fade(palette.hud, alpha);
-            const float x = FamilyNow() == Family::Fallout4 ? 758.0F : FamilyNow() == Family::Skyrim ? 720.0F : 755.0F;
-            const float top = FamilyNow() == Family::Fallout4 ? 190.0F : 240.0F;
+            namespace place = fusionhud::quicklootplace;
+            const bool below = loot.components == view::hud::LootComponents::Below;
+            const auto [x, top, pitch, grown, pageRows] = place::Of(kit::hud::layout::CurrentFamily(), {loot.pageRows, below, loot.iconScale});
             constexpr float kColumn = 44;
-            const bool columns = std::ranges::any_of(loot.rows, [](const view::hud::LootRow& r) { return r.weight >= 0 || r.value >= 0; });
-            const float width = (FamilyNow() == Family::Fallout4 ? 270.0F : 340.0F) + (columns ? 2 * kColumn : 0);
-            const float pitch = FamilyNow() == Family::Fallout4 ? 30.0F : FamilyNow() == Family::Starfield ? 40.0F : 32.0F;
-            const int count = static_cast<int>(loot.rows.size()), visible = std::min(count, 5);
+            const bool values = std::ranges::any_of(loot.rows, [](const view::hud::LootRow& r) { return r.weight >= 0 || r.value >= 0; });
+            const bool weightColumn = values && loot.columns[0], valueColumn = values && loot.columns[1];
+            const float shownColumns = static_cast<float>(weightColumn + valueColumn);
+            const bool columns = shownColumns > 0;
+            const float width = (FamilyNow() == Family::Fallout4 ? 270.0F : 340.0F) + shownColumns * kColumn;
+            const float stockPitch = FamilyNow() == Family::Fallout4 ? 30.0F : FamilyNow() == Family::Starfield ? 40.0F : 32.0F;
+            const float iconSize = (stockPitch - 8) * loot.iconScale;
+            const auto partsIn = [](const view::hud::LootRow& row, float room) {
+                return fusionhud::hovercard::Joined(row.components, room, [](const std::string& text) { return TextWidth(12, text, false); });
+            };
+            const int count = static_cast<int>(loot.rows.size()), visible = std::min(std::max(count, loot.framed ? 1 : 0), pageRows);
             const int first = std::clamp(loot.selected - visible + 1, 0, std::max(0, count - visible));
             float height = 48 + visible * pitch;
             const auto* selected = loot.selected >= 0 && loot.selected < count ? &loot.rows[static_cast<std::size_t>(loot.selected)] : nullptr;
-            if (selected) height += WrappedHeight(13, width - 20, selected->components);
+            const auto parts = selected && loot.components == view::hud::LootComponents::Selected
+                                   ? fusionhud::hovercard::Joined(selected->components, FLT_MAX, [](const std::string&) { return 0.0F; })
+                                   : std::string{};
+            if (!parts.empty()) height += WrappedHeight(13, width - 20, parts);
             const bool fo4 = FamilyNow() == Family::Fallout4;
             // FO4's frame closes under the carry-weight line; its hints sit below it, the other games' inside.
             height += fo4 ? 22.0F : 45.0F;
@@ -54,48 +81,82 @@ namespace fusionui::styles::inventory {
                     Line(side, top + height - 10, side, top + height, ink, 2);
                 }
             } else frames::Panel(x - 10, top - 8, width + 20, height + 8, ink);
-            Text(x + width / 2, top, 20, loot.title, ink, Align::Center, true, columns ? width - 4 * kColumn : width);
-            if (columns) {
-                Text(x + width - 8 - kColumn, top + 16, 11, fusionhud::i18n::Text("$ItemInfo_WT", "WT"), ink, Align::Right, true);
-                Text(x + width - 8, top + 16, 11, fusionhud::i18n::Text("$ItemInfo_VAL", "VAL"), ink, Align::Right, true);
+            Text(x + width / 2, top, 20, loot.title, ink, Align::Center, true, width - 2 * shownColumns * kColumn);
+            float headingRight = x + width - 8;
+            if (valueColumn) {
+                Text(headingRight, top + 16, 11, !loot.headings[1].empty() ? loot.headings[1] : fusionhud::i18n::Text("$ItemInfo_VAL", "VAL"), ink,
+                     Align::Right, true);
+                headingRight -= kColumn;
             }
+            if (weightColumn)
+                Text(headingRight, top + 16, 11, !loot.headings[0].empty() ? loot.headings[0] : fusionhud::i18n::Text("$ItemInfo_WT", "WT"), ink,
+                     Align::Right, true);
             float y = top + (FamilyNow() == Family::Fallout4 ? 36.0F : 40.0F);
+            if (loot.dividers && columns)
+                for (float c = 1; c <= shownColumns; ++c) {
+                    const float line = x + width - 6 - kColumn * c;
+                    Line(line, top + 16, line, y + pitch * static_cast<float>(visible), Fade(ink, 0.3F));
+                }
             for (int i = first; i < count && i < first + visible; ++i) {
                 const auto& row = loot.rows[static_cast<std::size_t>(i)];
                 const bool active = i == loot.selected;
                 Selection({x, y, width, pitch}, active, true, ink, false);
-                const auto color = active && FamilyNow() == Family::Fallout4 ? hudDraw::Fade(IM_COL32_BLACK, alpha) : ink;
+                const auto color = active && FamilyNow() == Family::Fallout4 ? hudDraw::Fade(uicolors::HighlightInk(ink) == ink ? IM_COL32_BLACK : uicolors::OnHighlight(IM_COL32_BLACK), alpha) : ink;
                 float right = x + width - 8;
                 if (columns) {
                     const float columnY = hudDraw::TextTop(y, pitch, 14, false);
-                    if (row.value >= 0) Text(right, columnY, 14, std::to_string(row.value), color, Align::Right, false, kColumn - 4);
-                    if (row.weight >= 0) Text(right - kColumn, columnY, 14, rules::FormatNumber(row.weight), color, Align::Right, false, kColumn - 4);
-                    right -= 2 * kColumn + 4;
+                    float cell = right;
+                    if (valueColumn) {
+                        if (row.value >= 0) Text(cell, columnY, 14, std::to_string(row.value), color, Align::Right, false, kColumn - 4);
+                        cell -= kColumn;
+                    }
+                    if (weightColumn && row.weight >= 0) Text(cell, columnY, 14, rules::FormatNumber(row.weight), color, Align::Right, false, kColumn - 4);
+                    right -= shownColumns * kColumn + 4;
                 }
                 const rules::RowFlags flags{false, row.favorite, row.tagged, row.quest, row.setBonus, false, row.locked};
-                for (const auto key : rules::TrailingIcons(flags)) { Icon(key, right - 6, y + pitch / 2, 13, color); right -= 17; }
+                for (const auto key : rules::TrailingIcons(flags)) {
+                    if (key == "item.favorite" && !row.favoriteKey.empty()) {
+                        Text(right, hudDraw::TextTop(y, pitch, 11, false), 11, row.favoriteKey, color, Align::Right, false);
+                        right -= TextWidth(11, row.favoriteKey, false) + 1;
+                    }
+                    Icon(key, right - 6, y + pitch / 2, 13, color);
+                    right -= 17;
+                }
                 // Quick loot has no equip square for LeadIcon's padlock: it trails the name with the other flags.
                 if (row.locked) { Icon("item.locked", right - 6, y + pitch / 2, 13, color); right -= 17; }
                 if (row.better) { Text(right, hudDraw::TextTop(y, pitch, 15, false), 15, "+", color, Align::Right); right -= 15; }
                 if (row.rarity) { Box(right - 5, y + 7, 4, pitch - 14, Fade(row.rarity, alpha)); right -= 12; }
                 float nameX = x + 6;
-                if (!row.runs.empty() || !row.icon.empty()) {
-                    const float size = pitch - 8;
-                    ItemIcon(row.runs, row.icon, nameX + size / 2, y + pitch / 2, size, active ? color : IconInk(row.tint, color));
-                    nameX += size + 4;
+                const bool icon = !row.runs.empty() || !row.icon.empty();
+                if (icon) {
+                    ItemIcon(row.runs, row.icon, nameX + iconSize / 2, y + pitch / 2, iconSize, active ? color : IconInk(row.tint, color));
+                    if (row.radBadge) {
+                        const float mark = RadMarkSize(iconSize);
+                        RadMark(nameX + iconSize - mark / 2, y + pitch / 2 + iconSize / 2 - mark / 2, mark, Fade(row.radBadge, alpha));
+                    }
+                    nameX += iconSize + 4;
                 }
+                const float trailingMark = row.radBadge && !icon ? 14.0F : 0.0F;
                 const int stars = std::max(0, row.stars);
-                const float available = std::max(20.0F, right - nameX - 6 - fusionhud::itemmark::Width({stars, row.unique}, 13.0F));
+                const float available = std::max(20.0F, right - nameX - 6 - trailingMark - fusionhud::itemmark::Width({stars, row.unique}, 13.0F));
                 const std::string name = row.text + (row.count == 1 ? "" : std::format(" ({})", row.count));
                 const float font = FamilyNow() == Family::Fallout4 ? 20.0F : 16.0F;
-                Text(nameX, hudDraw::TextTop(y, pitch, font, false), font, name, color, Align::Left, false, available);
+                const auto under = below ? partsIn(row, right - nameX - 6) : std::string{};
+                const float lineHeight = under.empty() ? pitch : pitch - place::kUnder, middle = y + lineHeight / 2;
+                if (!under.empty()) Text(nameX, hudDraw::TextTop(y + lineHeight - 3, place::kUnder, 12, false), 12, under, color, Align::Left, false);
+                Text(nameX, hudDraw::TextTop(y, lineHeight, font, false), font, name, color, Align::Left, false, available);
                 const float badgeX = nameX + 9 + std::min(available, TextWidth(font, name, false));
-                Stars(stars, badgeX, y + pitch / 2, 11, color);
-                if (row.unique) Icon("item.unique", badgeX + stars * 13.0F, y + pitch / 2, 12, color);
+                Stars(stars, badgeX, middle, 11, color);
+                if (row.unique) Icon("item.unique", badgeX + stars * 13.0F, middle, 12, color);
+                if (loot.components == view::hud::LootComponents::Inline) {
+                    const float partsX = badgeX + stars * 13.0F + (row.unique ? 16.0F : 0.0F) + trailingMark;
+                    Text(partsX, hudDraw::TextTop(y, pitch, 12, false), 12, partsIn(row, right - partsX - 6), color, Align::Left, false);
+                }
+                if (trailingMark > 0) RadMark(badgeX + stars * 13.0F + (row.unique ? 16.0F : 0.0F) + 2, middle, 11, Fade(row.radBadge, alpha));
                 if (row.condition >= 0) frames::Bar(x + 6, y + pitch - 4, width - 12, 2, row.condition, color);
                 y += pitch;
             }
-            if (selected) y = Wrapped(x + 5, y + 7, 13, width - 10, selected->components, ink, false, Align::Left);
+            if (!parts.empty()) y = Wrapped(x + 5, y + 7, 13, width - 10, parts, ink, false, Align::Left);
             const float inset = fo4 ? 6.0F : 0.0F;
             Text(x + width - inset, y + 7, 12, loot.weight, ink, Align::Right, false, width / 3);
             if (loot.searching || !loot.search.empty()) {
@@ -103,7 +164,7 @@ namespace fusionui::styles::inventory {
                 Text(x + inset, y + 7, 12, std::vformat(fusionhud::i18n::Text("$FusionHUD_SearchQuery", "SEARCH: {}"), std::make_format_args(query)), ink,
                      Align::Left, false, width / 2);
             }
-            const auto hintInk = loot.crime ? hudDraw::Fade(palette.hostile, alpha) : ink;
+            const auto hintInk = loot.crime ? hudDraw::Fade(WarningInk(palette), alpha) : ink;
             namespace layout = fusionhud::quicklootlayout;
             if (fo4) {
                 // hudmenu.swf's QuickContainer bar: "E)" regular 20, the label bold caps 18, centred under the list.
@@ -128,24 +189,18 @@ namespace fusionui::styles::inventory {
                                    width / std::max<std::size_t>(1, loot.hints.size()) - 5);
                 hintX += width / std::max<std::size_t>(1, loot.hints.size());
             }
-            if (!selected || !fusionhud::hovercard::StatsCardShown(loot.statsCard, selected->weight, selected->value)) return;
-            const int lines = (selected->weight >= 0) + (selected->value >= 0) + (selected->condition >= 0);
-            float line = fo4 ? layout::CardTop(top + height) : top + height + 16;
-            if (fo4) hudDraw::Fo4Shaded(x - 10, line - 6, x + width + 10, line + 4 + 23.0F * static_cast<float>(lines), ink);
-            frames::Panel(x - 10, line - 6, width + 20, 10 + 23.0F * static_cast<float>(lines), ink);
-            if (selected->weight >= 0) { Stat({fusionhud::i18n::Text("$wt", "Weight"), rules::FormatNumber(selected->weight)}, x, line, width, ink); line += 23; }
-            if (selected->value >= 0) { Stat({fusionhud::i18n::Text("$val", "Value"), std::to_string(selected->value), {}, "currency.caps"}, x, line, width, ink); line += 23; }
-            if (selected->condition >= 0) {
-                Text(x, line, 14, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, Align::Left, false);
-                Condition(x + 63, line + 8, width - 63, selected->condition, ink);
-            }
+            if (!selected) return;
+            const auto facts = fusionhud::hovercard::FactsOf(*selected, loot.valuePerWeight);
+            if (!loot.statsCard) return;
+            DetailCard(fusionhud::hovercard::Rows(true, facts, loot.cardRows), selected->condition, x,
+                       fo4 ? layout::CardTop(top + height) : top + height + 16, width, ink);
         });
     }
 
     void ItemHoverDetails(const view::hud::ItemHover& item, const view::hud::Palette& palette, float alpha) {
         hudDraw::Anchor(hudDraw::Edge::Center);
         hudDraw::Shadowed([&] {
-            const auto ink = hudDraw::Fade(item.crime ? palette.hostile : palette.hud, alpha);
+            const auto ink = hudDraw::Fade(item.crime ? WarningInk(palette) : palette.hud, alpha);
             const bool skyrim = FamilyNow() == Family::Skyrim;
             const float center = FamilyNow() == Family::Fallout4 ? 893.0F : 640.0F;
             const float y = skyrim ? 435.6F : FamilyNow() == Family::Fallout4 ? 286.0F : 413.0F;
@@ -153,16 +208,10 @@ namespace fusionui::styles::inventory {
             const float size = skyrim ? 22.0F : 20.0F;
             const float nameHeight = WrappedHeight(size, width, item.name, true);
             const float subtitleY = skyrim ? std::max(501.65F, y + nameHeight + 29) : y + nameHeight + 29;
-            const float part = skyrim ? 15.0F : 13.0F, tag = part + 3, pitch = part + 5;
-            const auto partWidth = [&](const std::string& text) { return TextWidth(part, text, false); };
-            const auto lines = fusionhud::hovercard::Lines(item.components, width, tag, partWidth(", "), partWidth);
-            const bool card = fusionhud::hovercard::StatsCardShown(item.statsCard, item.weight, item.value, item.condition, item.damage, item.armor);
-            const auto rows = card ? fusionhud::hovercard::Stats(item.damage, item.armor, item.weight, item.value)
-                                             : std::vector<fusionhud::hovercard::Stat>{};
-            const int statLines = static_cast<int>(rows.size()) + (card && item.condition >= 0);
-            const float partsBottom = subtitleY + pitch * static_cast<float>(lines.size());
-            const float cardWidth = std::min(width, 320.0F), cardTop = partsBottom + 8;
-            const float bottomEdge = statLines ? cardTop + 4 + 23.0F * static_cast<float>(statLines) : partsBottom;
+            const auto rows = fusionhud::hovercard::Rows(item.statsCard, fusionhud::hovercard::FactsOf(item), item.cardRows);
+            const auto lines = static_cast<float>(rows.size()) + (item.condition >= 0 ? 1.0F : 0.0F);
+            const float cardWidth = std::min(width, 320.0F), cardTop = subtitleY + 8;
+            const float bottomEdge = lines > 0 ? cardTop + 4 + DetailPitch(lines, cardTop) * lines : subtitleY;
             if (FamilyNow() == Family::Starfield) frames::Panel(center - 310, y - 8, 620, bottomEdge - y + 16, ink);
             const float name = std::min(width - 45, TextWidth(size, item.name));
             ItemIcon(item.runs, item.icon, center - name / 2 - 22, y + 12, 22, item.crime ? ink : IconInk(item.tint, ink));
@@ -195,34 +244,7 @@ namespace fusionui::styles::inventory {
                     x += hudDraw::KeyedHintWidth(14, row.framed, row.action, row.pad, false) + gap;
                 }
             }
-            const auto partInk = Fade(ink, 0.8F);
-            float lineY = subtitleY;
-            for (const auto& line : lines) {
-                float total = 0;
-                for (std::size_t i = 0; i < line.size(); ++i) {
-                    const auto& component = item.components[line[i]];
-                    total += (i ? partWidth(", ") : 0) + partWidth(fusionhud::hovercard::Label(component)) + (component.tagged ? tag : 0);
-                }
-                float x = center - total / 2;
-                for (std::size_t i = 0; i < line.size(); ++i) {
-                    const auto& component = item.components[line[i]];
-                    const auto label = (i ? ", " : "") + fusionhud::hovercard::Label(component);
-                    Text(x, lineY, part, label, partInk, Align::Left, false);
-                    x += partWidth(label);
-                    if (component.tagged) { Icon("item.tagged", x + tag / 2, lineY + part * 0.6F, part, partInk); x += tag; }
-                }
-                lineY += pitch;
-            }
-            if (!statLines) return;
-            const float left = center - cardWidth / 2;
-            float line = cardTop;
-            if (FamilyNow() == Family::Fallout4) hudDraw::Fo4Shaded(left - 10, line - 6, left + cardWidth + 10, line + 4 + 23.0F * static_cast<float>(statLines), ink);
-            frames::Panel(left - 10, line - 6, cardWidth + 20, 10 + 23.0F * static_cast<float>(statLines), ink);
-            for (const auto& row : rows) { Stat({row.label, row.value, {}, row.icon}, left, line, cardWidth, ink); line += 23; }
-            if (item.condition >= 0) {
-                Text(left, line, 14, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, Align::Left, false);
-                Condition(left + 63, line + 8, cardWidth - 63, item.condition, ink);
-            }
+            DetailCard(rows, item.condition, center - cardWidth / 2, cardTop, cardWidth, ink);
         });
     }
 }

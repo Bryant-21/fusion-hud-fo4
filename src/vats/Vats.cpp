@@ -69,6 +69,7 @@ namespace fusionhud::vats {
 
             void Draw(const fusionui::FrameContext& frame) override {
                 fusionui::icons::Load(frame.d3d);
+                fusionui::DrawsHud();
                 fusionui::fo4::hud::Begin(screen_.id, fusionui::fo4::kFo76Stage);
                 screen_.Draw();
                 fusionui::fo4::hud::End();

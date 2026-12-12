@@ -92,6 +92,15 @@ inline std::string DistanceLabel(double units, bool km = false, DistanceUnits sy
 /// Hunger and thirst bars exist only in Survival or when a needs mod (Tales) reports values.
 inline constexpr bool NeedsActive(bool survival, bool providerNeeds) { return survival || providerNeeds; }
 
+// Empty and full can be either way round, so a count of hunger stages reads as well as a 0..100 meter; < 0 when it
+// can't be read.
+inline float NeedFill(float value, float empty, float full)
+{
+    return std::isfinite(value) && std::isfinite(empty) && std::isfinite(full) && full != empty
+               ? std::clamp((value - empty) / (full - empty), 0.0F, 1.0F)
+               : -1.0F;
+}
+
 inline std::string LocationTitle(std::string_view name, bool discovered, std::size_t chars);
 
 // The Advanced Compass title over a hostile: "Raider · Lvl 7", the name cut like a location's.
@@ -180,6 +189,30 @@ bool LeaseAround(const Node& clip, int levels, std::vector<Node>& out, Children&
     return false;
 }
 
+template <class Node>
+struct LeaseSet {
+    std::vector<std::pair<Node, double>> held;
+
+    template <class SetAlpha>
+    void Restore(SetAlpha&& set)
+    {
+        for (auto& [clip, alpha] : held) set(clip, alpha);
+        held.clear();
+    }
+    // All or none: a clip that refuses alpha 0 puts every clip back.
+    template <class Alpha, class SetAlpha>
+    bool Lease(const std::vector<Node>& clips, Alpha&& alpha, SetAlpha&& set)
+    {
+        for (const auto& clip : clips) held.emplace_back(clip, alpha(clip));
+        for (auto& [clip, was] : held)
+            if (was != 0 && !set(clip, 0.0)) {
+                Restore(set);
+                return false;
+            }
+        return true;
+    }
+};
+
 // A location's compass art: the map's (MapIconKey) and, while undiscovered, that marker's Undiscovered outline frame.
 template <class HasArt>
 std::string LocationIconKey(std::string_view symbol, bool fo76, bool undiscovered, std::string_view fallback, HasArt&& hasArt)
@@ -259,7 +292,6 @@ inline std::string QuestLabel(std::string_view text, int objectives)
     return label;
 }
 
-// [Compass] sHeightArrows: an arrow beside every labelled marker, only the focused one's, or none.
 enum class HeightArrows { kOff, kFocused, kAll };
 inline HeightArrows HeightArrowsMode(std::string_view value)
 {
@@ -361,6 +393,12 @@ std::optional<hud::CompassMarker> PointMarker(double dx, double dy, double dz, f
     else if (!icon.empty() && hasArt(icon)) marker.icon = std::string(icon);
     marker.title = std::string(label);
     marker.position = static_cast<float>(off / hud::kCompassHalfView);
+    // The same shape the game's own custom marker ("PlayerSet") gets.
+    if (icon == "fo4_PlayerSet") {
+        marker.frame = "PlayerSet";
+        marker.isLocation = true;
+        marker.icon = MapIconKey(icon, fo76, "compass.location", hasArt);
+    }
     return marker;
 }
 
@@ -378,10 +416,9 @@ inline std::string EffectKey(std::string_view frame)
     if (frame.ends_with("Icon")) frame.remove_suffix(4);
     std::string name;
     for (const char c : frame) name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    // The effect data spells it "thrist"; frames fusionui has no art for take the nearest card.
+    // The effect data spells it "thrist".
     if (name == "thrist") name = "thirst";
-    else if (name == "genericeffect" || name == "adrenaline" || name == "sleep" || name == "food") name = "generic";
-    else if (name == "stimpak") name = "healingfromitem";
+    else if (name == "genericeffect") name = "generic";
     return "effect." + name;
 }
 
@@ -496,9 +533,17 @@ inline int CritBanks(const std::vector<int>& starFrames)
 // A legendary FO4 target the rank roller has no rank for still shows one star.
 inline int EnemyStars(int rank, bool legendary) { return std::clamp(rank <= 0 && legendary ? 1 : rank, 0, 5); }
 
-// HUDTargetHealthModel: while VATS forces the target's percent, MeterBar_mc holds that forced value (it stops moving
-// once shots are queued) and Optional_mc the live health; outside it Optional_mc is 0.
-inline float EnemyHealth(float meter, float background) { return background > 0 ? background : meter; }
+// HUDTargetHealthModel: while VATS forces the target's percent, MeterBar_mc holds that forced value and Optional_mc the
+// live health; outside it Optional_mc is 0. VATS forces the health left after its predicted damage
+// (VatsMenuObj::RefreshActions: (health - sum of PredictCommandDamage) / max), so it is the damage preview.
+struct EnemyMeter {
+    float health, preview;  // preview < 0: none
+};
+inline EnemyMeter EnemyHealth(float meter, float background)
+{
+    if (background <= 0) return {meter, -1};
+    return {background, meter < background ? std::max(meter, 0.0F) : -1.0F};
+}
 
 // `details` ([Status] bQuestDetails) keeps the extras: side quests, timers, meters, labels and finished states; off,
 // titles and texts only.
@@ -660,7 +705,6 @@ private:
     bool seen_{};
 };
 
-
 // [DamageNumbers] sColor: "red" uses the game's warning colour; anything else ("hud") the HUD colour.
 inline bool RedDamageNumbers(std::string_view value) { return value == "red"; }
 
@@ -681,38 +725,58 @@ struct MeterFade {
     }
 };
 
-// The alphas a frame's elements draw at. `alpha` is the Contextual HUD's (all 1 while it is off). With it off the FO4
-// style keeps FO4's own fades (`stock`); otherwise every element it covers takes its alpha,
+// [Status] fLimbFigureSeconds: FO4 (FlashVaultBoyCondition::UpdateDisplayObject) keeps the crippled-limb Vault Boy up
+// for as long as a limb is crippled and brings it back whenever the crippled set changes. Above 0, it hides after that
+// many seconds of an unchanged crippled set; a heal leaves it to FO4's own linger and fade.
+struct LimbFigureHide {
+    std::uint32_t crippled = 0;
+    float shown = 0;
+    bool Advance(std::uint32_t mask, float delta, float seconds)
+    {
+        if (mask != crippled) {
+            crippled = mask;
+            shown = 0;
+        } else {
+            shown += delta;
+        }
+        return seconds > 0 && mask != 0 && shown >= seconds;
+    }
+};
+
+// The alphas a frame's elements draw at. `alpha` is the Contextual HUD's (while it is off, 0 for a hidden
+// element, else 1). With it off the FO4 style keeps FO4's own fades (`stock`) of what is not hidden; otherwise every element it covers takes its alpha,
 // and on, the styles' own meter fades stand down. Enemy, stealth, crit and the rollover stay FO4's.
 inline hud::Fades ElementFades(hud::Fades stock, bool fo4, bool contextualOn, const std::array<float, contextual::kElements>& alpha)
 {
-    if (fo4 && !contextualOn) return stock;
     using contextual::Element;
     const auto at = [&](Element element) { return alpha[contextual::Index(element)]; };
     auto fades = stock;
-    fades.hp = at(Element::Health);
-    fades.rads = at(Element::Rads);
-    fades.ap = at(Element::ActionPoints);
-    fades.ammo = fades.overheat = at(Element::Ammo);
-    fades.condition = at(Element::Condition);
-    fades.explosives = at(Element::Grenades);
-    fades.needs = at(Element::Needs);
-    fades.effects = at(Element::Effects);
-    fades.magicka = at(Element::Magicka);
-    fades.compass = at(Element::Compass);
-    fades.quests = at(Element::Quests);
-    fades.xp = at(Element::Experience);
-    fades.native = !contextualOn;
+    const auto take = [&](float& fade, Element element) { fade = fo4 && !contextualOn ? std::min(fade, at(element)) : at(element); };
+    take(fades.hp, Element::Health);
+    take(fades.rads, Element::Rads);
+    take(fades.ap, Element::ActionPoints);
+    take(fades.ammo, Element::Ammo);
+    take(fades.overheat, Element::Ammo);
+    take(fades.condition, Element::Condition);
+    take(fades.explosives, Element::Grenades);
+    take(fades.needs, Element::Needs);
+    take(fades.effects, Element::Effects);
+    take(fades.magicka, Element::Magicka);
+    take(fades.compass, Element::Compass);
+    take(fades.quests, Element::Quests);
+    take(fades.xp, Element::Experience);
+    if (!fo4 || contextualOn) fades.native = !contextualOn;
     return fades;
 }
 
 // Seated in a vehicle (FO4's VertibirdMode: a vertibird ride, a B21_Vehicles car) the vehicle's own meters take the
-// bottom right and FO4 hides its compass, so the right group and the compass stay out; health, quests and XP stay.
-inline hud::Fades RidingFades(hud::Fades fades)
+// bottom right, so the right group stays out; health, quests and XP stay. A vertibird ride's own button hints sit where
+// the compass would (`compass` false).
+inline hud::Fades RidingFades(hud::Fades fades, bool compass)
 {
-    for (auto* fade : {&fades.ap, &fades.ammo, &fades.overheat, &fades.condition, &fades.explosives, &fades.effects, &fades.needs,
-                       &fades.compass})
+    for (auto* fade : {&fades.ap, &fades.ammo, &fades.overheat, &fades.condition, &fades.explosives, &fades.effects, &fades.needs})
         *fade = 0;
+    if (!compass) fades.compass = 0;
     return fades;
 }
 
@@ -791,7 +855,7 @@ inline int EncounterLevel(int targetLevel, int playerLevel, bool bountyBoss, boo
     return std::max(level, engineSkull ? 1 : 0);
 }
 
-// The bounty-boss crown shows only on a hostile target's meter; a friendly or neutral flagged actor is no bounty.
+// Friendly or neutral actors flagged as bounty bosses get no crown.
 inline bool ShowBossMark(bool bountyBoss, bool hostile) { return bountyBoss && hostile; }
 
 // EnemyHealthMeter's frames by standing. Fusion HUD colours neutrals in the friendly gold and allies in the HUD
@@ -874,6 +938,13 @@ inline hud::Reticle ShownReticle(hud::Reticle requested, bool weaponOut, bool al
     return hideDot && shown == R::Dot ? R::None : shown;
 }
 
+// [Crosshair] sFirstPerson / sThirdPerson: Default keeps the toggles above, Drawn adds bHideHolsteredDot, Hidden draws nothing.
+enum class CameraCrosshair : int { Default, Drawn, Hidden };
+inline CameraCrosshair ParseCameraCrosshair(std::string_view value)
+{
+    return value == "drawn" ? CameraCrosshair::Drawn : value == "hidden" ? CameraCrosshair::Hidden : CameraCrosshair::Default;
+}
+
 // bWeaponReticles: the equipped weapon's kind (core::hud::WeaponReticleKey turns it into the style's crosshair) from its
 // instance's type keywords (`has(editorID)`, OMODs' included, so a scope makes a sniper) and whether it is a bow; empty
 // when nothing matches. More specific kinds come first: FO4 tags many shotguns, launchers and energy guns Rifle or Pistol too.
@@ -914,8 +985,8 @@ inline std::optional<FloatingLook> FloatingMarker(std::string_view name)
 {
     using enum hud::MarkerType;
     using Kind = hud::MarkerKind;
-    if (name == "B21:ActiveQuest:Main") return FloatingLook{Kind::QuestMain, {}, QuestDoor};
-    if (name.starts_with("B21:ActiveQuest")) return FloatingLook{Kind::Quest, {}, Quest};
+    if (name.starts_with("B21:ActiveQuest"))
+        return FloatingLook{name.ends_with(":Main") ? Kind::QuestMain : Kind::Quest, {}, name.starts_with("B21:ActiveQuestDoor") ? QuestDoor : Quest};
     if (name == "B21:Recon") return FloatingLook{Kind::Recon, {}, Recon};
     if (name == "B21:EnemyTargeted") return FloatingLook{Kind::Target, {}, EnemyTargeted};
     if (name == "B21:Enemy") return FloatingLook{Kind::Target, {}, Enemy};
@@ -959,7 +1030,7 @@ inline FloatingQuestLook FloatingQuest(hud::MarkerKind kind, bool actor, double 
 {
     const bool midDistance = distance >= kQuestMidDistance;
     if (actor) return {hud::MarkerKind::QuestNPC, !midDistance};
-    if (midDistance) return {hud::MarkerKind::QuestDistance, false};
+    if (midDistance) return {kind == hud::MarkerKind::QuestMain ? kind : hud::MarkerKind::QuestDistance, false};
     return {kind, true};
 }
 

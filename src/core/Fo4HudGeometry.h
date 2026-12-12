@@ -33,7 +33,7 @@ namespace fusionui::core::hud::fo4 {
 
     // The compass: CompassBar_mc's 304-unit bracket on y 660; HUDCompassBase::fCompassRadius is (width - 2) / 2.
     // CompassBGHolder_mc (shape 582) has no fill of its own: vanilla shows only a faint dark shadow behind the rule, so
-    // it is drawn black at about 0.15 alpha (the 0.34 green-tinted share read as a filled band against the ground).
+    // it is drawn black at about 0.15 alpha; a stronger tint reads as a filled band.
     inline constexpr float kCompassShadeShare = 0.15F / 0.6F;
     inline constexpr float kCompassX = 640, kCompassY = 660, kCompassRadius = 151, kCompassViewAngle = 50;
     inline float CompassX(float position) { return kCompassX + std::clamp(position, -1.0F, 1.0F) * kCompassRadius; }
@@ -85,21 +85,9 @@ namespace fusionui::core::hud::fo4 {
     }
     inline float EffectTop(int row) { return kEffectsY + static_cast<float>(row) * (kEffectSize + kEffectSpacer); }
 
-    // Stock clips the Tales additions keep clear of: AmmoCount_mc's two counts, RadsMeter_mc's "+N" / "RADS" fields and
-    // trefoil, LocationText_mc's RegionText and the HP bar with its bracket.
-    struct Box {
-        float x0, y0, x1, y1;
-        bool Overlaps(const Box& other) const { return x0 < other.x1 && other.x0 < x1 && y0 < other.y1 && other.y0 < y1; }
-    };
-    inline constexpr Box kAmmoBox{1167, 560, 1219, 644.2F}, kRadsTextBox{69, 610, 301.8F, 656.1F}, kRadsIconBox{304, 616, 348, 660};
-    inline constexpr Box kLocationBox{61, 578, 447, 608.4F}, kHpBarBox{94, 652, 298, 660};
-
     // Tales' hunger and thirst (a ghoul's feral meter in their place) sit under the HP bar, as the effects row sits under
     // the AP bar: each a 20-unit icon centred on (x, kNeedsY) and a 43 x 4 meter from x + 15.
     inline constexpr float kNeedsY = 672, kHungerX = 106, kThirstX = 189, kNeedIcon = 20, kNeedMeter = 43, kFeralMeter = 160;
-    inline Box NeedBox(float x, float meter = kNeedMeter) {
-        return {x - kNeedIcon / 2, kNeedsY - kNeedIcon / 2, x + 15 + meter, kNeedsY + kNeedIcon / 2};
-    }
 
     // StealthMeter.SetStealthMeter: an auto-sized centred text field (2-unit gutters) with each 6.55-wide bracket
     // `gap` off it; the engine passes the detection percent * 0.7, so spread 1 is 70 units.

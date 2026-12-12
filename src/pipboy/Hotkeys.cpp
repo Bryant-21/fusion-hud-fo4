@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/fo4/MenuRefs.h"
+#include "fusionui/UiColors.h"
 #include "hud/ButtonBar.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
@@ -53,11 +54,11 @@ void Hide()
 
 std::uint32_t HintColor()
 {
-    // Under the Fallout 76 colour scheme the Pip-Boy draws in the scheme's default HUD colour, and so do its hints.
-    if (!settings::Standby() && style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76) {
-        constexpr auto rgb = fusionui::fo76::theme::kFo76DefaultHud;
-        return (rgb >> IM_COL32_R_SHIFT & 0xFF) << 16 | (rgb >> IM_COL32_G_SHIFT & 0xFF) << 8 | (rgb >> IM_COL32_B_SHIFT & 0xFF);
-    }
+    const auto packed = [](ImU32 rgb) { return (rgb >> IM_COL32_R_SHIFT & 0xFF) << 16 | (rgb >> IM_COL32_G_SHIFT & 0xFF) << 8 | (rgb >> IM_COL32_B_SHIFT & 0xFF); };
+    if (const ImU32 main = fusionui::uicolors::Picked(fusionui::uicolors::Role::Main); main && !settings::Standby()) return packed(main);
+    // Under the 76 colour scheme the Pip-Boy draws in the scheme's default HUD colour, and so do its hints.
+    if (!settings::Standby() && style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76)
+        return packed(fusionui::fo76::theme::kFo76DefaultHud);
     const auto color = RE::HUDMenuUtils::GetGameplayHUDColor();
     const auto channel = [](float value) { return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0F, 1.0F) * 255.0F)); };
     return channel(color.r) << 16 | channel(color.g) << 8 | channel(color.b);
@@ -118,7 +119,7 @@ std::optional<pull::Hotkey> LockHint()
     const auto stack = itemlocks::Installed() ? itemlocks::PipboyStack() : std::nullopt;
     if (!stack) return std::nullopt;
     const bool locked = itemlocks::Locked(stack->object, stack->extra);
-    return pull::Hotkey{.provider = kHost, .id = "lock", .key = "L",
+    return pull::Hotkey{.provider = kHost, .id = "lock", .key = itemlocks::LockKeyName(),
                         .label = locked ? lists::Text("$FusionHUD_Unlock", "Unlock") : lists::Text("$FusionHUD_Lock", "Lock"),
                         .enabled = true};
 }
@@ -489,6 +490,11 @@ private:
     void OnPad(RE::ButtonEvent& event, std::uint32_t code)
     {
         const auto modifier = g_modifier.load();
+        if (code == modifier) modifierHeld_ = !event.QReleased();
+        if (jumps_.Take(code, event.QJustPressed(), event.QReleased())) {
+            event.disabled = true;
+            return;
+        }
         std::vector<pull::Hotkey> hotkeys;
         std::vector<hotkeypads::Pad> pads;
         {
@@ -505,6 +511,13 @@ private:
         };
         const auto step = chords_.Button(code, event.QJustPressed(), event.QReleased(), modifier, pads, canFire);
         if (step.swallow) event.disabled = true;
+        // Modifier + D-pad Down / Up jumps to the list's last / first row: the chord pool never hands out Up or Down.
+        if (!step.fire && modifierHeld_ && !event.disabled && event.QJustPressed() &&
+            (code == hotkeypads::kDpadDown || code == hotkeypads::kDpadUp) && pipboylist::Jump(code == hotkeypads::kDpadDown)) {
+            event.disabled = true;
+            jumps_.Fired(code, event.QReleased());
+            return;
+        }
         if (!step.fire) return;
         // A greyed hint still takes its chord: the chord's button never reaches the page (View + X never drops).
         if (const auto i = index(*step.fire); i == 0) PressIndex(0);
@@ -513,6 +526,8 @@ private:
 
     hotkeypads::Swallow swallow_;  // input thread, keyboard
     hotkeypads::Chords chords_;    // input thread, gamepad
+    hotkeypads::Swallow jumps_;    // input thread, gamepad
+    bool modifierHeld_{};
 };
 }
 

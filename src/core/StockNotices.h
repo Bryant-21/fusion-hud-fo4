@@ -174,25 +174,23 @@ namespace fusionhud::notices {
         bool paired_ = false, done_ = false;
     };
 
-    // How a style shows FO4's Vault Boy movies (HUDMenu QuestVaultBoy_mc, PerkVaultBoy_mc): FO4 keeps its tint and
-    // bracketed box, FO3 and FNV tint them in the HUD colour, the rest play them in full colour. `fo4Movie` (one
-    // of Fallout 4's own, white line art drawn for the tint) keeps the tint; a mod's movie (in colour whatever its name)
-    // never gets it. Under the Fallout 76 colour scheme the tint is the scheme's cream (`ink`), else the game's HUD
-    // colour (ink 0).
+    // How a style shows FO4's Vault Boy movies (HUDMenu QuestVaultBoy_mc, PerkVaultBoy_mc); FO4 keeps its bracketed
+    // box. A `lineArt` movie (white line art drawn for the tint: FO4's own and any mod's) takes the tint in every style;
+    // full-colour art plays untinted, except under FO3 and FNV, which tint everything. The tint is the fo76 colour
+    // scheme's cream (`ink`) there, else the game's HUD colour (ink 0).
     struct VaultBoyLook {
         bool tinted{}, boxed{};
         ImU32 ink{};
     };
-    inline VaultBoyLook VaultBoyLookFor(fusionui::modern::theme::Family family, bool fo4Movie = false, bool fo76Scheme = false) {
+    inline VaultBoyLook VaultBoyLookFor(fusionui::modern::theme::Family family, bool lineArt = true, bool fo76Scheme = false) {
         using F = fusionui::modern::theme::Family;
-        if (family == F::Fallout4) return {true, true};
-        const bool tinted = family == F::Fallout3 || family == F::NewVegas || fo4Movie;
+        if (family == F::Fallout4) return {lineArt, true};
+        const bool tinted = family == F::Fallout3 || family == F::NewVegas || lineArt;
         return {tinted, false, tinted && family == F::Fallout76 && fo76Scheme ? fusionui::fo76::theme::Ink : 0};
     }
 
     // `visible` is the HUD movie's visible stage rect over a `screen`-sized display; the parent's concatenated matrix is
-    // (a, d, tx, ty) without rotation.
-    // without rotation. The loader scales the movie to `height` x `height * aspect`, from the clip's origin
+    // (a, d, tx, ty) without rotation. The loader scales the movie to `height` x `height * aspect`, from the clip's origin
     // (ClipAlignment TopLeft) or about it (Center).
     struct ClipPlace {
         double x{}, y{}, scaleX{}, scaleY{};

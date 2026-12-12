@@ -11,7 +11,6 @@ namespace fusionui::core::hud {
         float alpha = 0.0F;
     };
     NumberPose DamageNumberPose(float age, bool crit);
-    float DamageNumberLife(bool crit);
 
     // HitIndicator_260, keyed per frame from the movie. "Start" (frames 2-13): four diagonal dashes fly out
     // from the reticle (centre 24 -> 62 units by frame 6), then slide on to 76 while they thin and fade; each
@@ -33,7 +32,7 @@ namespace fusionui::core::hud {
     CrosshairSet ParseCrosshairSet(std::string_view key);
     // The art pack the crosshair draws from: the set's, else `stylePack`, the HUD style's ("" for Modern).
     std::string_view CrosshairPack(CrosshairSet set, std::string_view stylePack);
-    // 1.2.0's per-state crosshair keys ([Crosshair] sGun, sDot, sActivate, sCommand) as an sStyle value: the game every
+    // The per-state crosshair keys ([Crosshair] sGun, sDot, sActivate, sCommand) as an sStyle value: the game every
     // named built-in crosshair comes from, else "auto" (none named, custom art or games mixed).
     std::string_view CrosshairSetFromStateKeys(std::span<const std::string> keys);
 
@@ -120,7 +119,6 @@ namespace fusionui::core::hud {
         float roll = 0.0F;  // 0 = old total, 1 = new total
     };
     CurrencyPose CurrencyFlyoutPose(float age);
-    float CurrencyLife();
 
     float Envelope(float age, float in, float hold, float out);
 

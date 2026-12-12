@@ -1,8 +1,14 @@
 #pragma once
 // No engine types: the style page (styles/common/Looks.cpp) draws a View and returns Actions; the main thread
 // (looks/LooksMenu.cpp) turns each Action into the stock codeobj calls.
+#include "looks/core/BodySliders.h"
+#include "looks/core/PlacedOverlay.h"
+
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -14,7 +20,7 @@ namespace fusionhud::looks {
     enum class Tab : std::uint8_t { Presets, Face, Hair, Body, Extras };
 
     // The codeobj's feature kinds (GetFeatureData / GetStepperMax): what a Choose action picks from.
-    enum class Feature : std::uint8_t { Hair, HairColor, Beard, Eyes, Extras, SkinTone, Morphs };
+    enum class Feature : std::uint8_t { Hair, HairColor, Beard, Eyes, Extras, SkinTone, Morphs, /* Fusion HUD's own: */ Skin, Origin };
 
     // BGSHeadPart::HeadPartType values a region can edit (FacialBoneRegions[].headPart).
     enum class HeadPart : std::int8_t { None = -1, Eyes = 2, Hair = 3, FacialHair = 4, Teeth = 8 };
@@ -64,6 +70,7 @@ namespace fusionhud::looks {
         int colorCount = 0;               // 0 / 1: no colour choice
         std::uint32_t color = 0;          // the palette index (GetDetailColor / SetDetailColor)
         std::vector<std::uint32_t> palette;  // colorCount swatches in IM_COL32 order; alpha 0: no colour form
+        std::uint32_t tint = 0;              // the colour it has now, in or out of the palette, as 0x00BBGGRR
     };
 
     struct ExtraGroup {
@@ -71,9 +78,28 @@ namespace fusionhud::looks {
         std::vector<Extra> entries;
     };
 
+    struct OverlayEntry {
+        std::string text;
+        bool applied = false;
+        bool tintable = false, transformable = false;
+        body::PlacedOverlay placed;  // applied only
+    };
+
     // Weight as the weight triangle shows it: a point in [0, 1]^2 (ComputeWeightPoint / ConvertWeightToTriangleCoord).
     struct WeightPoint {
         float x = 0.0F, y = 0.0F;
+    };
+
+    struct SavedPreset {
+        std::string name;
+        std::filesystem::path file;
+    };
+
+    // One of BodySlide's body morphs.
+    struct MorphRow {
+        std::string name;
+        int group = 0;  // body::MorphGroup
+        float low = 0, high = 1, step = 0.05F, value = 0;
     };
 
     struct View {
@@ -85,8 +111,13 @@ namespace fusionhud::looks {
         std::string race;
         std::vector<std::string> characterPresets;  // the race's preset NPCs (characterPresetCount)
         int characterPreset = -1;                   // GetLastCharacterPreset
-        std::vector<std::string> savedPresets;      // preset files under LooksPresets/
-        Choices hair, hairColor, beard, eyes, skinTone;
+        std::vector<SavedPreset> savedPresets;
+        std::vector<SavedPreset> looksMenuPresets;
+        Choices hair, hairColor, beard, eyes, skinTone, skin;
+        std::vector<OverlayEntry> overlays;
+        Choices origin;  // the player's race; empty: no choice here
+        bool fixedHead = false;  // the race has whole heads, the characterPresets here, and no face to edit
+        std::uint32_t skinTint = 0;
         std::vector<ExtraGroup> extras;
         std::vector<Region> regions;
         std::uint32_t hoveredRegion = kNoRegion;   // the engine's pick under the cursor
@@ -94,6 +125,10 @@ namespace fusionhud::looks {
         Choices regionPresets;                     // morph presets / customization entries of selectedRegion
         bool sculpting = false;
         WeightPoint weight;
+        std::optional<body::Sliders> shape;  // none: the body cannot be shaped now
+        std::vector<MorphRow> morphs;
+        bool canUndress = false;
+        bool undressed = false;
         std::string name;
         bool wantsName = false;      // an alternate start asks for a name
         bool loading = false;        // menuObj.loading: FaceGen is regenerating
@@ -131,6 +166,9 @@ namespace fusionhud::looks {
         // Extras: intensity 0 clears. preview: the engine's single temporary detail (the hover look); intensity 0 drops it.
         struct SetExtra { int group; int index; float intensity; bool preview = false; };
         struct SetExtraColor { int group; int index; std::uint32_t color; };  // color: a palette index
+        // Any colour, as Extra::tint. group kSkinTone: the skin tone; index is then unused.
+        struct SetCustomColor { int group; int index; std::uint32_t color; };
+        inline constexpr int kSkinTone = -1;
         struct ClearExtras {};
         struct Hover { float x, y; };  // back-buffer pixels over the 3D area: MoveSculptCursor
         struct SelectRegion { std::uint32_t id; };
@@ -141,20 +179,29 @@ namespace fusionhud::looks {
         struct Sculpting { bool active; };   // SetSculptMode around a drag, with its undo / save point
         struct SculptAxis { std::uint32_t region; std::uint32_t axis; bool slider; float value; };
         struct SetWeight { WeightPoint point; };
+        struct SetShape { std::size_t slider; float value; };
+        struct ResetShape {};
+        struct SetMorph { int index; float value; };
+        struct ResetMorphs { int group; };  // -1: all
+        struct ToggleOverlay { int index; };
+        struct SetOverlay { body::PlacedOverlay was, placed; };  // what differs is the change, as `was` may be out of date
+        struct ResetOverlay { std::string id; };
+        struct OrderOverlay { std::string id; int step; };  // 1: up, over the next
+        struct ToggleClothes {};
         struct CommitName { std::string name; };
         struct ChangeSex {};
         struct Randomize { Parts parts; bool wild = false; };
         struct SavePreset { std::string name; };
-        struct LoadPreset { std::string name; };
-        struct DeletePreset { std::string name; };
+        struct LoadPreset { SavedPreset preset; };
+        struct DeletePreset { SavedPreset preset; };
         struct Undo {};
         struct Confirm {};
         struct Cancel {};
     }
 
     using Action = std::variant<action::SetTab, action::SelectCharacterPreset, action::Choose, action::SetIntensity, action::SetExtra,
-                                action::SetExtraColor, action::ClearExtras, action::Hover, action::SelectRegion, action::Turn, action::Sculpting,
-                                action::SculptAxis, action::SetWeight, action::CommitName, action::ChangeSex, action::Randomize,
+                                action::SetExtraColor, action::SetCustomColor, action::ClearExtras, action::Hover, action::SelectRegion, action::Turn, action::Sculpting,
+                                action::SculptAxis, action::SetWeight, action::SetShape, action::ResetShape, action::SetMorph, action::ResetMorphs, action::ToggleOverlay, action::SetOverlay, action::ResetOverlay, action::OrderOverlay, action::ToggleClothes, action::CommitName, action::ChangeSex, action::Randomize,
                                 action::SavePreset, action::LoadPreset, action::DeletePreset, action::Undo, action::Confirm, action::Cancel>;
 
     // A form by plugin and plugin-local id, with its index in the chargen list as the fallback when the plugin is gone.
@@ -169,7 +216,7 @@ namespace fusionhud::looks {
         FormRef race;
         bool female = false;
         struct HeadPartRef {
-            int type = 0;  // BGSHeadPart::HeadPartType
+            int type = -1;  // BGSHeadPart::HeadPartType; -1: the form's own
             FormRef form;
         };
         std::vector<HeadPartRef> headParts;  // unique types only
@@ -185,8 +232,15 @@ namespace fusionhud::looks {
             std::array<float, 3> position{}, rotation{}, scale{};  // BGSCharacterMorph::Transform: three NiPoint3
         };
         std::vector<RegionTransform> regions;
+        std::optional<float> intensity;  // of the regions; none: the character's own
         std::array<float, 5> bodyMorphs{};  // head, upper torso, arms, lower torso, legs
         std::array<float, 3> weight{};      // thin, muscular, fat
+        // Absent: the file says nothing about it, and the character keeps its own.
+        std::optional<std::string> skin;  // a skin pack's id; empty: none
+        std::optional<std::string> origin;  // a race origin's key; empty: the plain human
+        std::optional<body::Shape> shape;
+        std::optional<std::map<std::string, float>> morphValues;  // BodySlide's
+        std::optional<std::vector<body::PlacedOverlay>> overlays;
         struct Tint {
             std::uint32_t id = 0;     // template entry unique id (idLink)
             int value = 0;            // 0-100

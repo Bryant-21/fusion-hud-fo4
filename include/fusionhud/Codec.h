@@ -6,6 +6,8 @@
 #include "fusionhud/HudOverlays.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
@@ -15,10 +17,24 @@ namespace fusionhud::codec {
 
     inline std::string Text(const char* text) { return text ? std::string(text) : std::string{}; }
 
+    // What every provider fills: a struct that grew is read up to its first appended field, which its reader checks
+    // with FUSIONHUD_HAS. Appending a field to a struct read through Readable adds the struct here.
     template <class T>
-    bool Readable(const T* value) { return value && value->size >= sizeof(T); }
+    inline constexpr std::size_t kBaseSize = sizeof(T);
+    template <>
+    inline constexpr std::size_t kBaseSize<FUSIONHUD_CompassPoint> = offsetof(FUSIONHUD_CompassPoint, label);
+    template <>
+    inline constexpr std::size_t kBaseSize<FUSIONHUD_RepairRow> = offsetof(FUSIONHUD_RepairRow, value);
 
-    // ---- Provider side: views into objects the provider keeps ----
+    template <class T>
+    bool Readable(const T* value) { return value && value->size >= kBaseSize<T>; }
+
+    // A provider lays its arrays out with its own build of the struct, so elements are the first one's `size` apart,
+    // not the host's sizeof. Only for an array whose first element is Readable.
+    template <class T>
+    const T& At(const T* array, std::size_t i) {
+        return *reinterpret_cast<const T*>(reinterpret_cast<const char*>(array) + i * array->size);
+    }
 
     struct RewardView {
         FUSIONHUD_Reward c{};
@@ -99,16 +115,15 @@ namespace fusionhud::codec {
         return &view.c;
     }
 
-    // ---- Host side: copies ----
-
+    // `stars` draws that many icons and `age` picks the banner's frame, so both are bounded here.
     inline std::optional<hud::Reward> From(const FUSIONHUD_Reward* c) {
-        if (!Readable(c)) return std::nullopt;
+        if (!Readable(c) || !std::isfinite(c->age)) return std::nullopt;
         hud::Reward reward;
         reward.kind = static_cast<hud::RewardKind>(std::clamp(c->kind, 0, 6));
         reward.header = Text(c->header);
         reward.title = Text(c->title);
         for (uint32_t i = 0; c->lines && i < c->lineCount; ++i) reward.lines.push_back(Text(c->lines[i]));
-        reward.stars = c->stars;
+        reward.stars = std::clamp(c->stars, 0, 5);
         reward.description = Text(c->description);
         reward.prompt = Text(c->prompt);
         reward.age = c->age;
@@ -143,9 +158,9 @@ namespace fusionhud::codec {
     inline std::optional<hud::PromptPanel> From(const FUSIONHUD_PromptPanel* c) {
         if (!Readable(c)) return std::nullopt;
         hud::PromptPanel panel{.title = Text(c->title), .subtitle = Text(c->subtitle), .status = Text(c->status)};
-        for (uint32_t i = 0; c->prompts && i < c->promptCount && panel.prompts.size() < 12; ++i) {
-            const auto& prompt = c->prompts[i];
-            if (prompt.size < sizeof(FUSIONHUD_Prompt) || !prompt.key || !*prompt.key || !prompt.label || !*prompt.label) continue;
+        for (uint32_t i = 0; Readable(c->prompts) && i < c->promptCount && panel.prompts.size() < 12; ++i) {
+            const auto& prompt = At(c->prompts, i);
+            if (!Readable(&prompt) || !prompt.key || !*prompt.key || !prompt.label || !*prompt.label) continue;
             panel.prompts.push_back({prompt.key, prompt.label});
         }
         if (panel.title.empty() && panel.prompts.empty()) return std::nullopt;
@@ -174,9 +189,9 @@ namespace fusionhud::codec {
         if (!Readable(c)) return std::nullopt;
         hud::VatsOverlay vats{.selected = c->selected, .critical = c->critical != 0, .age = c->age};
         std::vector<WorldPoint> points;
-        for (uint32_t i = 0; c->parts && i < c->partCount; ++i) {
-            const auto& part = c->parts[i];
-            if (part.size < sizeof(FUSIONHUD_VatsPart)) continue;
+        for (uint32_t i = 0; Readable(c->parts) && i < c->partCount; ++i) {
+            const auto& part = At(c->parts, i);
+            if (!Readable(&part)) continue;
             vats.parts.push_back({.name = Text(part.name), .chance = part.chance, .health = part.health});
             points.push_back({part.x, part.y, part.z});
         }

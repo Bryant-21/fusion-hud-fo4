@@ -27,21 +27,6 @@ namespace fusionhud::menus {
     // Credits are not a page: the stock opens CreditsMenu over the main list (see CreditsText).
     enum class Page { None, Main, SaveLoad, Characters, SettingsCategories, SettingsOptions, Controls, Help, InstalledContent, AddOns };
 
-    constexpr std::string_view StockPanel(Page page) {
-        switch (page) {
-        case Page::Main: return "MainPanel_mc";
-        case Page::SaveLoad: return "SaveLoadHolder_mc";
-        case Page::Characters: return "CharacterSelectList_mc";
-        case Page::SettingsCategories: return "SettingsPanel_mc";
-        case Page::SettingsOptions: return "OptionsPanel_mc";
-        case Page::Controls: return "ControlsPanel_mc";
-        case Page::Help: return "HelpPanel_mc";
-        case Page::InstalledContent: return "InstalledContentPanel_mc";
-        case Page::AddOns: return "DLCPanel_mc";
-        case Page::None: break;
-        }
-        return {};
-    }
     // Includes the settings pages' version line (F4SE appends its own version to it).
     inline constexpr std::array<const char*, 17> kHiddenStock{
         "ButtonHintBar_mc",
@@ -161,6 +146,9 @@ namespace fusionhud::menus {
     constexpr RowFlags GatedRow(int index, RowFlags stock, bool busy, bool loading = false) {
         return (busy && StartsGame(index)) || (loading && WaitsForData(index)) ? RowFlags{true, true} : stock;
     }
+    // A busy task that stopped moving no longer holds the rows: its owner may never clear it (F4FS's hold is released
+    // only by its own pane), and the stock menu waits on nothing. The owner's own limits: 2 min without progress, 10 in all.
+    constexpr bool BusyLapsed(double heldSeconds, double stillSeconds) { return heldSeconds >= 600.0 || stillSeconds >= 120.0; }
     constexpr std::string_view TitleImage(int index) {
         switch (index) {
         case 0: return "mainmenu.face.continue";

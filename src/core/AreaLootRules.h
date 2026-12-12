@@ -52,6 +52,17 @@ namespace fusionhud::corpses {
         bool operator==(const Sighting&) const = default;
     };
 
+    // A scan walks every reference of the cells it overlaps, so it reaches this far past the radius and runs again only
+    // after this distance or a cell change.
+    inline constexpr float kScanReach = 4096.0F;
+    struct ScanFacts {
+        bool first{}, afterDeath{}, stale{}, radiusChanged{}, cellChanged{};
+        float moved{};
+    };
+    inline bool ScanDue(const ScanFacts& facts) {
+        return facts.first || facts.afterDeath || facts.stale || facts.radiusChanged || facts.cellChanged || facts.moved >= kScanReach;
+    }
+
     // A corpse's inventory is read when it first comes into range and again only after a container change names it; a
     // load clears everything (kills are credited for the session).
     class MarkerCache {
@@ -79,12 +90,6 @@ namespace fusionhud::corpses {
                 next.insert_or_assign(seen.actor, entry);
             }
             known_ = std::move(next);
-        }
-
-        template <class HasLoot>
-        void RefreshInvalidated(HasLoot&& hasLoot) {
-            for (auto& [actor, entry] : known_)
-                if (entry.dirty) entry = Entry{hasLoot(actor), false, entry.visual, entry.distance};
         }
 
         std::vector<Sighting> Lootable(Filter filter, float within = std::numeric_limits<float>::max()) const {

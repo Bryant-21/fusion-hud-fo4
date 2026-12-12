@@ -15,6 +15,7 @@ namespace fusionui::fo76::hud {
     using fusionui::screens::hud::Nameplate;
     using fusionui::screens::hud::EncounterIcon;
     using fusionui::screens::hud::MarkerKind;
+    using fusionui::screens::hud::MarkerType;
     using fusionui::screens::hud::WorldMarker;
     using fusionui::screens::hud::Reticle;
     using fusionui::screens::hud::Crosshair;
@@ -31,6 +32,7 @@ namespace fusionui::fo76::hud {
     using fusionui::screens::hud::LootRow;
     using fusionui::screens::hud::QuickLoot;
     using fusionui::screens::hud::ItemHover;
+    using fusionui::screens::hud::LootComponents;
     using fusionui::screens::hud::DpadPopup;
     using fusionui::screens::hud::CampHint;
     using fusionui::screens::hud::PromptPanel;

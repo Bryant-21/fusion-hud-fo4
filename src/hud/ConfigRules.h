@@ -11,7 +11,8 @@ namespace fusionhud::config {
     // ColorSet rows store a file stem from FusionHUD/ColorSets, listed in game (text to BACUP).
     // Link rows point at a setting whose home is another page: `section` / `key` name that home row.
     // Highlight rows store "auto" or RRGGBB hex; drawn with the interface colour pickers, beside the HUD colour (text to BACUP).
-    enum class Kind { Toggle, Choice, Int, Float, Key, Text, Action, Color, ColorSet, Link, Highlight };
+    // IconSource rows store "auto" or an installed icon library's file name, listed in game (text to BACUP).
+    enum class Kind { Toggle, Choice, Int, Float, Key, Text, Action, Color, ColorSet, Link, Highlight, IconSource };
     enum class Applies { Live, NextUse, Restart };
 
     // Written as a Text call with literal key and English so `modkit mod translate-ui` collects it; plain English has no key.
@@ -68,8 +69,8 @@ namespace fusionhud::config {
         bool engineColors{};
     };
 
-    // The feature is on while any of `masters` (Toggle rows) is on; its switch turns them all on or off.
-    // Every TOML key has exactly one home: Globals() ([General]) or one feature's masters / groups.
+    // Every TOML key has exactly one home: Globals() ([General]) or one feature's masters / groups. A feature with no
+    // masters has no switch and is always on.
     struct Feature {
         std::string_view id;
         std::string_view section;
@@ -79,6 +80,10 @@ namespace fusionhud::config {
         std::span<const Setting> masters;
         std::span<const Group> groups;
         std::span<const std::string_view> engineRows{};
+        std::string_view gameSwitch{};  // the enginesettings toggle that hides FO4's own, and so this feature
+        // A toggle in `section`, alone in its group, that hands the feature back to FO4: its page shows that row first and
+        // nothing else while it is on.
+        std::string_view standDown{};
     };
 
     std::span<const Category> Categories();
@@ -86,6 +91,8 @@ namespace fusionhud::config {
     std::span<const Feature> Features();
     const Setting* Find(std::string_view section, std::string_view key);
     const Feature* HomeOf(std::string_view section, std::string_view key);
+    // Extra words the settings search matches for a feature id, a row's "section/key" or a game setting's label.
+    std::string_view SearchWords(std::string_view id);
 
     // [General] sElements: "on" draws every feature as set. "hints" stands every element down (each toggle reads as
     // HintsOnlyOverrides() says) except the Pip-Boy hotkey hint bar, for players whose HUD and Pip-Boy come from another
@@ -99,6 +106,8 @@ namespace fusionhud::config {
         bool value;
     };
     std::span<const Override> HintsOnlyOverrides();
+    // [Workbench] bUseOriginalMenus: every toggle that changes a workbench menu reads off (settings::Effective()).
+    std::span<const Override> OriginalWorkbenchOverrides();
     std::vector<Override> OverridesFor(Elements mode);
     std::string DisplayLabel(const Setting& row, Elements mode);
 }

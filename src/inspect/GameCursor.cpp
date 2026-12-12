@@ -9,6 +9,7 @@
 
 #include <imgui.h>
 
+#include <array>
 #include <atomic>
 
 namespace fusionhud::inspect::cursor {
@@ -17,7 +18,10 @@ namespace fusionhud::inspect::cursor {
         using Advance = void (*)(RE::IMenu*, float, std::uint64_t);
 
         constexpr std::uint8_t kShared = 128;
+        constexpr std::uint32_t kGraceFrames = 4;  // an owner's menu may advance after the CursorMenu in a frame
         std::uint8_t g_owners{};
+        std::array<std::uint32_t, 8> g_seen{};
+        std::uint32_t g_frame{};
         std::atomic<bool> g_drawShared{};
         REL::Relocation<Advance> g_advance;
 
@@ -27,7 +31,11 @@ namespace fusionhud::inspect::cursor {
             for (const auto* path : {"root1", "root"}) {
                 Scaleform::GFx::Value root;
                 if (menu->uiMovie->GetVariable(&root, path) && (root.IsDisplayObject() || root.IsObject())) {
+                    Scaleform::GFx::Value now;
+                    if (root.GetMember("visible", &now) && now.IsBoolean() && now.GetBoolean() == visible) return;
                     root.SetMember("visible", Scaleform::GFx::Value{visible});
+                    // The CursorMenu's advance captured the render tree already, with the arrow in it.
+                    if (!visible) menu->uiMovie->Capture();
                     return;
                 }
             }
@@ -57,14 +65,20 @@ namespace fusionhud::inspect::cursor {
         // Runs while the CursorMenu is up, after FO4's own advance.
         void AdvanceCursor(RE::IMenu* menu, float delta, std::uint64_t time) {
             g_advance(menu, delta, time);
-            if (!Replaces(settings::Standby(), menu->menuFlags.all(RE::UI_MENU_FLAGS::kCustomRendering), menu->customRendererName.c_str()))
-                return Release();
             const bool modal = menurefs::IsOpen(RE::BSFixedString("FUSIONUI_CursorMenu")) ||
                                menurefs::IsOpen(RE::BSFixedString("FUSIONUI_PauseCursorMenu"));
-            // The game's arrow goes only once ours is up.
-            const bool up = g_opener.Step(g_shared) == Opener::State::Open;
+            if (const auto live = LiveCovers(g_owners, g_seen, ++g_frame, kGraceFrames); live != g_owners) {
+                g_owners = live;
+                // Under a FusionUI modal the framework hides the arrow and shows it again when the modal goes.
+                if (!live && !modal) SetGameArrowVisible(true);
+            }
+            if (!Replaces(settings::Standby(), menu->menuFlags.all(RE::UI_MENU_FLAGS::kCustomRendering), menu->customRendererName.c_str()))
+                return Release();
+            // The game's arrow goes at once, or it flashes until ours opens; it stays only if ours cannot open.
+            const auto state = g_opener.Step(g_shared);
+            const bool up = state == Opener::State::Open;
             // Under a FusionUI modal the framework hides the arrow; showing it here would flash it for a frame.
-            if (!modal) Cover(static_cast<Owner>(kShared), up);
+            if (!modal) Cover(static_cast<Owner>(kShared), state != Opener::State::Failed);
             g_drawShared = DrawsReplacement(up, modal, g_owners & ~kShared);
         }
 
@@ -80,6 +94,9 @@ namespace fusionhud::inspect::cursor {
     void Cover(Owner owner, bool covering) {
         const auto before = g_owners;
         g_owners = covering ? (g_owners | owner) : (g_owners & ~owner);
+        if (covering)
+            for (std::size_t bit = 0; bit < g_seen.size(); ++bit)
+                if (owner >> bit & 1u) g_seen[bit] = g_frame;
         if (g_owners) SetGameArrowVisible(false);
         else if (before) SetGameArrowVisible(true);
     }

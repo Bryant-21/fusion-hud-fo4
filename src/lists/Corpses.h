@@ -18,7 +18,7 @@ namespace fusionhud::corpses {
     // The stacks the inventory UI would list for the corpse (the engine's validity rule; caps always count).
     void ForEachLootableStack(RE::Actor& actor, const StackFn& fn);
     bool HasLoot(RE::Actor& actor);
-    // Main thread.
+    // Main thread. Corpses with loot or a dropped weapon.
     std::vector<Corpse> Find(float radius);
 
     void Configure(bool markers, Filter filter);

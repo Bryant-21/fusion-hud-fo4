@@ -167,7 +167,38 @@ namespace fusionhud::dialogue {
         return std::clamp(highlight + delta, 0, count - 1);
     }
 
+    // The first row of a list too long to show whole. It stays where it was and moves only as far as the highlight needs:
+    // re-centring on every highlight change slid the rows under a resting pointer, which then lit another row and slid
+    // them again. `heights` are the rows' heights; each takes `gap` more.
+    inline std::size_t ScrollWindow(std::span<const float> heights, float gap, float maxHeight, int highlight, std::size_t first) {
+        if (heights.empty()) return 0;
+        const auto at = static_cast<std::size_t>(std::clamp(highlight, 0, static_cast<int>(heights.size()) - 1));
+        first = std::min({first, at, heights.size() - 1});
+        float total = heights[at] + gap;
+        std::size_t lowest = at;
+        while (lowest > 0 && total + heights[lowest - 1] + gap <= maxHeight) total += heights[--lowest] + gap;
+        first = std::max(first, lowest);
+        float shown = 0;
+        for (std::size_t i = first; i < heights.size(); ++i) shown += heights[i] + gap;
+        while (first > 0 && shown + heights[first - 1] + gap <= maxHeight) shown += heights[--first] + gap;
+        return first;
+    }
+
     // Codes: keyboard virtual keys, mouse button ids (0x800 / 0x900 the wheel), XInput masks.
+
+    // The game sends a wheel press every frame the wheel moved, carrying that frame's raw delta, so a precision wheel or a
+    // touchpad (a notch of 120 spread over several frames) gave a press a frame. Whole notches of delta count instead.
+    struct WheelNotches {
+        float rest{};
+        // `delta` > 0 is up; returns whole notches, up positive.
+        int Take(float delta) {
+            if (delta * rest < 0) rest = 0;
+            rest += delta;
+            const int notches = static_cast<int>(rest / 120);
+            rest -= static_cast<float>(notches) * 120;
+            return notches;
+        }
+    };
 
     enum class Device { Keyboard, Mouse, Gamepad, Other };
     enum class Action { None, Previous, Next, Accept, Click, Pick, Press };

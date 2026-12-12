@@ -51,4 +51,20 @@ namespace fusionhud::itemlocks {
         }
         std::vector<Key> keys;
     };
+
+    // ITEM_REMOVE_REASON's values. Using, firing and script RemoveItem send None; a script RemoveItem with a destination
+    // sends StoreContainer, and RemoveAllItems(dest, keepOwnership) sends Stealing, so a store or steal is the player's
+    // own only while the container menu is up.
+    enum class RemoveReason : std::int32_t { None, Stealing, Selling, Dropping, StoreContainer, StoreTeammate };
+
+    constexpr bool Refuses(RemoveReason reason, bool containerMenuOpen) {
+        switch (reason) {
+            case RemoveReason::Selling:
+            case RemoveReason::Dropping: return true;
+            case RemoveReason::Stealing:
+            case RemoveReason::StoreContainer:
+            case RemoveReason::StoreTeammate: return containerMenuOpen;
+            default: return false;
+        }
+    }
 }

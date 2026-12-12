@@ -3,7 +3,6 @@
 #include "hud/UiText.h"
 
 #include <array>
-#include <sstream>
 
 namespace fusionhud::book {
     namespace {
@@ -29,37 +28,11 @@ namespace fusionhud::book {
 
         std::vector<std::string> Paginate(std::string_view text, const PageLook& look) {
             const float width = look.width - 2 * kMargin, height = look.height - 2 * kMargin - 20;
-            const auto fits = [&](const std::string& page) { return WrappedHeight(look.size, width, page) <= height; };
-            std::vector<std::string> pages;
-            for (const auto& chunk : SplitChunks(text)) {
-                std::string page;
-                std::istringstream paragraphs(chunk);
-                for (std::string paragraph; std::getline(paragraphs, paragraph);) {
-                    if (const auto joined = page.empty() ? paragraph : page + "\n" + paragraph; fits(joined)) {
-                        page = joined;
-                        continue;
-                    }
-                    if (!page.empty()) {
-                        pages.push_back(std::move(page));
-                        page.clear();
-                        if (fits(paragraph)) {
-                            page = paragraph;
-                            continue;
-                        }
-                    }
-                    std::istringstream words(paragraph);
-                    for (std::string word; words >> word;) {
-                        auto joined = page.empty() ? word : page + " " + word;
-                        if (page.empty() || fits(joined)) page = std::move(joined);
-                        else {
-                            pages.push_back(std::move(page));
-                            page = word;
-                        }
-                    }
-                }
-                if (!page.empty() || pages.empty()) pages.push_back(std::move(page));
-            }
-            return pages;
+            // WrappedHeight's line pitch, so a page holds what Wrapped draws.
+            const int lines = static_cast<int>(height / (look.size + 5));
+            return book::Paginate(text, width, lines, [&](const char* a, const char* b) {
+                return TextWidth(look.size, {a, static_cast<std::size_t>(b - a)}, false);
+            });
         }
 
         void Page(float x, float y, const PageLook& look, std::string_view text, int number, ImU32 hud) {

@@ -7,10 +7,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace fusionui::screens::hud {
-    // ---- World-anchored ----
-
     struct DamageNumber {
         ImVec2 at;          // stage point of the hit
         int value = 0;
@@ -22,9 +21,9 @@ namespace fusionui::screens::hud {
     // Expired when age > core::hud::DamageNumberLife(crit).
     void DamageNumbers(std::span<const DamageNumber> numbers, float alpha);
 
-    // FO76's EnemyHealthMeter frames: hostile (red bar), friendly (gold) or neutral (HUD colour).
+    // Hostile (red bar), friendly (gold) or neutral (HUD colour).
     enum class Disposition { Hostile, Neutral, Friendly };
-    // EncounterHolder: the icon after the name. Skull for a tougher-than-you enemy, Target for a hunted
+    // The icon after the name: a skull for a tougher-than-you enemy, a target for a hunted
     // one; the level (1 easy, 2 medium, 3 difficult) picks the art.
     enum class EncounterType { None, Skull, Target };
     struct Nameplate {
@@ -44,8 +43,9 @@ namespace fusionui::screens::hud {
         std::string healthText;          // "325/500"
         std::vector<Resistance> resistances;
         std::vector<std::string> dots;   // damage-over-time running on the target: damage.* keys, right of the bar
+        bool pet = false;  // an animal teammate: a paw before the name
     };
-    // EncounterHolder art for a type and level ("" when hidden).
+    // Encounter icon art for a type and level ("" when hidden).
     inline std::string_view EncounterIcon(EncounterType type, int level) {
         constexpr std::string_view kSkull[] = {"hud.enemy.skull", "hud.enemy.skull.elite", "hud.bounty"};
         constexpr std::string_view kTarget[] = {"hud.enemy.target", "hud.enemy.target.elite", "hud.enemy.target.boss"};
@@ -55,11 +55,11 @@ namespace fusionui::screens::hud {
     }
     void Nameplates(std::span<const Nameplate> plates, const Palette& palette, float alpha);
 
-    // SharedQuest, Briefcase, Terminal and Alert are FO76's other floating markers (icon art).
+    // SharedQuest, Briefcase, Terminal and Alert are icon-art markers of the 76 style.
     // QuestDistance / QuestNPC: FloatingTarget's mid-distance and actor-target quest frames (mapmarkerlibrary.swf).
     enum class MarkerKind { QuestMain, Quest, Target, Recon, Icon, SharedQuest, Briefcase, Terminal, Alert, QuestDistance, QuestNPC };
     // FO4's floating marker type (HUDMarkerData's MarkerIconTypes); the FO4, Skyrim, Starfield and Fallout 3 / New Vegas
-    // styles draw their own game's art by it, FO76 by `kind`.
+    // styles draw their own game's art by it, the 76 style by `kind`.
     enum class MarkerType { Quest, QuestDoor, PlayerSet, Location, Companion, PowerArmor, Enemy, EnemyTargeted, Recon };
     struct WorldMarker {
         ImVec2 at;  // icon base
@@ -77,7 +77,7 @@ namespace fusionui::screens::hud {
     enum class Reticle { None, Dot, Standard, Activate, Command };
     struct Crosshair {
         Reticle state = Reticle::Standard;
-        float spread = 19.0F;    // Standard tick radius (FO76 default 19)
+        float spread = 19.0F;    // Standard tick radius
         bool hostile = false;    // aiming at a hostile: red
         // [Crosshair] sHitMarker in core::hud::HitMarkerStyle's order (0 = the HUD style's game): whose hit, critical and kill
         // markers draw from the player's last hit, kill and critical (seconds; < 0 none).
@@ -102,7 +102,7 @@ namespace fusionui::screens::hud {
         float age = 0.0F;  // seconds shown; drives the 28-frame warning pulse
     };
     void ExplosiveWarnings(std::span<const ExplosiveWarning> warnings, const Palette& palette, float alpha);
-    // FO76's DpadMap_mc ([Heal] bPopup): the quick key just pressed lit on a D-pad cross, beside what it used and how many
+    // [Heal] bPopup: the quick key just pressed lit on a D-pad cross, beside what it used and how many
     // are left ("STIMPAK x 11"). `alpha` carries its fade.
     enum class Dpad : std::uint8_t { Up, Right, Down, Left };
     struct DpadPopup {
@@ -111,11 +111,9 @@ namespace fusionui::screens::hud {
         float alpha = 1.0F;
     };
     void DpadPopupGroup(const DpadPopup& popup, const Palette& palette, float alpha);
-    // FO76's ScreenEdgeHitIndicator ([Status] bEdgeHitFlash): red bands on the screen edges a hit on the player came from,
+    // [Status] bEdgeHitFlash: red bands on the screen edges a hit on the player came from,
     // each edge's strength 0..1 (top, right, bottom, left; edgeflash::Flash). One look in every style.
     void EdgeHitFlash(const std::array<float, 4>& strength, const Palette& palette, float alpha);
-
-    // ---- Panels and toasts ----
 
     // Item is a provider's fact (one received item); the HUD turns it into Legendary or a plain pickup message.
     enum class RewardKind { Legendary, Rewards, QuestStarted, EventCompleted, QuestCompleted, Discovered, Item };
@@ -140,7 +138,7 @@ namespace fusionui::screens::hud {
     float RewardLife(const Reward& reward, modern::theme::Family family);
     void RewardBanner(const Reward& reward, const Palette& palette, float alpha);
 
-    // HUDCurrencyUpdatesWidget: one transaction at a time (queue them; the next starts when
+    // One currency transaction at a time (queue them; the next starts when
     // age > CurrencyLife()). The total slides in beside the icon, "+N" drops in, then the total rolls.
     struct CurrencyUpdate {
         std::string icon = "currency.caps.hud";  // currency.* key (caps: the HUD cap, not the menu one)
@@ -149,7 +147,7 @@ namespace fusionui::screens::hud {
     };
     void CurrencyFlyout(const CurrencyUpdate& update, float alpha);
 
-    // challengeupdateflyout: progress on one challenge ("Kill a Mutant Hound  2/3").
+    // Progress on one challenge ("Kill a Mutant Hound  2/3").
     struct ChallengeProgress {
         std::string text;
         int current = 0, total = 1;
@@ -157,7 +155,7 @@ namespace fusionui::screens::hud {
     };
     float ChallengeFlyoutLife();
     void ChallengeUpdate(const ChallengeProgress& progress, float alpha);
-    // challengeflyout: "CHALLENGE COMPLETE!" with the reward: a picture (perk pack, atoms...) when the
+    // "CHALLENGE COMPLETE!" with the reward: a picture (perk pack, atoms...) when the
     // caller has one, else big label + value ("XP" "+50").
     struct ChallengeDone {
         std::string header = "CHALLENGE COMPLETE!";
@@ -190,7 +188,7 @@ namespace fusionui::screens::hud {
     // Rows stacked upward from the HP bar, left edge.
     void TeamRows(std::span<const TeamMember> team, const Palette& palette, float alpha, const TeamLook& look = {});
 
-    // RevivePrompt_334: what a downed player sees.
+    // What a downed player sees.
     struct Revive {
         std::string title = "CRITICALLY INJURED";
         int seconds = 30;                    // bleed-out timer
@@ -212,11 +210,19 @@ namespace fusionui::screens::hud {
     };
     void PromptPanelOverlay(const PromptPanel& panel, const Palette& palette, float alpha);
 
+    // A junk item's component; `tagged` = tagged for search (the magnifier beside it).
+    struct HoverComponent {
+        std::string name;
+        int count = 1;
+        bool tagged = false;
+    };
+    // Where quick loot lists them: for the selected row only, or after / under every row's name.
+    enum class LootComponents { Selected, Inline, Below };
     struct LootRow {
         std::string text;
         int count = 1;
-        std::string components;  // junk "Gear (2), Screw" shown under the panel for the selected row
-        // Inline flags after the name, as FO76's ItemText rows: favourite heart, legendary stars, set bonus,
+        std::vector<HoverComponent> components;
+        // Inline flags after the name: favourite heart, legendary stars, set bonus,
         // "+" better than equipped, quest item, tagged-for-search magnifier.
         bool favorite = false, setBonus = false, better = false, quest = false, tagged = false;
         int stars = 0;
@@ -229,7 +235,13 @@ namespace fusionui::screens::hud {
         int value = -1;
         ImU32 tint = 0;  // the icon's colour ([General] sIconColors); 0 = the row's ink
         bool locked = false;  // the padlock after the name (item locks)
-        bool unique = false;  // FO76's unique gem after the name and stars
+        bool unique = false;  // the unique gem after the name and stars
+        // The stats card's rows a list row lacks (< 0 or empty hides one).
+        float damage = -1, armor = -1;
+        std::string ammo;
+        int ammoCount = -1;
+        std::string favoriteKey;  // the favourites slot's key beside the heart; empty draws the heart alone
+        ImU32 radBadge = 0;       // a radiation mark on the icon's lower right corner, after the name without an icon
     };
     struct QuickLoot {
         std::string title;
@@ -237,24 +249,29 @@ namespace fusionui::screens::hud {
         bool searching = false;
         std::vector<LootRow> rows;
         int selected = 0;
+        int pageRows = 5;    // [QuickLoot] iRows: the most rows shown, and the list height the panel is placed for
+        bool fit = true;     // [QuickLoot] bFitToItems: the list is as tall as its rows
         std::string weight;  // "183/250"
         struct Hint {
             std::string key, label;
             std::uint32_t pad = kNoPad;
         };
         std::vector<Hint> hints;
-        bool statsCard = false;  // the selected row's WEIGHT / VALUE / CONDITION card under the hints
+        bool statsCard = false;  // the selected row's card (ItemHover's rows) under the hints
+        bool valuePerWeight = false;  // the card's value per unit weight ([ItemHover] bValuePerWeight)
         bool crime = false;      // taking is stealing: the hints draw in the hostile colour
         bool framed = true;      // false: the title and hints alone, no list frame or carry weight (workbenches, stations)
+        // [ItemLists]: the WT, VAL and V/W columns kept, their headings renamed (empty keeps the stock one), faint lines
+        // between them, and the icons' size.
+        std::array<bool, 3> columns{true, true, true};
+        std::array<std::string, 3> headings;
+        bool dividers = false;
+        LootComponents components = LootComponents::Below;
+        float iconScale = 1.0F;
+        std::vector<std::pair<std::string, std::string>> cardRows;  // label, value: the selected row's statsCard lines after VALUE
     };
     void QuickLootPanel(const QuickLoot& loot, const Palette& palette, float alpha);
 
-    // A junk item's component; `tagged` = tagged for search (the magnifier after it).
-    struct HoverComponent {
-        std::string name;
-        int count = 1;
-        bool tagged = false;
-    };
     struct ItemHover {
         std::string icon;        // item.* key: the category glyph, drawn when `runs` is empty
         std::vector<IconRun> runs;  // the item's catalog or rendered icon
@@ -263,18 +280,23 @@ namespace fusionui::screens::hud {
         std::string key = "E", action = "TAKE";
         int stars = 0;
         bool crime = false;      // activating is a crime (STEAL): the prompt draws in the hostile colour
-        // statsCard: DAMAGE / ARMOR / WEIGHT / VALUE / CONDITION under the name, the key below it (< 0 hides a line)
+        // The card under the name: `components` and the CONDITION meter always, the rest with statsCard (< 0 or empty hides
+        // a line)
         bool statsCard = false;
         float weight = -1, condition = -1, damage = -1, armor = -1;
         int value = -1;
+        std::string ammo;   // a gun's ammo as it is modded (short name)
+        int ammoCount = -1;
+        bool valuePerWeight = false;  // [ItemHover] bValuePerWeight
         ImU32 tint = 0;  // the icon's colour ([General] sIconColors); 0 = the ink
-        bool unique = false;  // FO76's unique gem after the name and stars
+        bool unique = false;  // the unique gem after the name and stars
         bool tagged = false;  // FO4's tagged-for-search magnifier after the name (a component is tagged)
         std::uint32_t pad = kNoPad;  // `key`'s pad button
         // FO4's second rollover hint ("R) PLAY" on a holotape); empty when the stock bar shows one hint
         std::string secondKey, secondAction;
         std::uint32_t secondPad = kNoPad;
         std::vector<RolloverHint> extra;  // a provider's hints after FO4's (the FO76 style draws them)
+        std::vector<std::pair<std::string, std::string>> cardRows;  // label, value: more statsCard lines after VALUE
     };
     void ItemHoverDetails(const ItemHover& item, const Palette& palette, float alpha);
 
@@ -309,6 +331,8 @@ namespace fusionui::screens::hud {
         float alpha = 1.0F;
     };
     void SubtitleText(const Subtitle& subtitle, const Palette& palette, float alpha);
+    // [Subtitles] bBackground. Any thread.
+    void SetSubtitleBackground(bool on);
 
     // The box a playing Vault Boy movie (FO4's quest and perk SWFs) fills. The game plays the movie in its own clip,
     // which the HUD moves onto this box; the style draws only the slot (an outline in the layout editor).

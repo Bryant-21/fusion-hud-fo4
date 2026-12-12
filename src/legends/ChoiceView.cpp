@@ -229,8 +229,8 @@ AllocateInput DrawAllocate(const AllocateScreen& screen, int& selected, bool arm
 
     const auto reset = fusionhud::i18n::Text("$FusionHUD_Reset", "Reset"), close = fusionhud::i18n::Text("$FusionHUD_Close", "Close");
     const std::array<Hint, 3> hints{{
-        {FUSIONUI_PAD_Y, "R", reset.c_str(), screen.canReset},
-        {FUSIONUI_PAD_A, "Enter", screen.continueLabel.c_str(), screen.canContinue},
+        {FUSIONUI_PAD_Y, "T", reset.c_str(), screen.canReset},
+        {FUSIONUI_PAD_X, "R", screen.continueLabel.c_str(), screen.canContinue},
         {FUSIONUI_PAD_B, "Tab", close.c_str()},
     }};
     const int hint = ScreenHints(hints, ink, armed);
@@ -244,9 +244,9 @@ AllocateInput DrawAllocate(const AllocateScreen& screen, int& selected, bool arm
             input.delta = nav.dx > 0 ? 1 : -1;
         }
     }
-    input.next = screen.canContinue && (hint == 1 || nav.accept);
+    input.next = screen.canContinue && (hint == 1 || nav.accept || ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false));
     input.cancel = hint == 2 || nav.cancel;
-    input.reset = screen.canReset && (hint == 0 || ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false));
+    input.reset = screen.canReset && (hint == 0 || ImGui::IsKeyPressed(ImGuiKey_T, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false));
     return input;
 }
 }

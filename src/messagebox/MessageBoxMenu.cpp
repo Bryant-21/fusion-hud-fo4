@@ -22,9 +22,8 @@ namespace fusionhud::messagebox {
         REL::Relocation<Advance> g_advance;
 
         struct Shared {
-            std::uint64_t session{};  // a new message (the menu stays open while the engine queues the next one)
+            PendingPress pending;  // a new session per message (the menu stays open while the engine queues the next one)
             View view;
-            std::optional<int> press;  // from the render thread: the pressed button's position
         };
         std::mutex g_mutex;
         Shared g_shared;
@@ -34,6 +33,7 @@ namespace fusionhud::messagebox {
         bool g_skip{};
         bool g_hidden{};
         double g_alpha = 1.0;
+        std::vector<double> g_childAlphas;
         std::vector<int> g_indices;  // buttonIndex per shown button
         View g_last;
         Opener g_opener;
@@ -59,7 +59,7 @@ namespace fusionhud::messagebox {
                     if (!buttons.GetElement(i, &entry) || !entry.IsObject()) continue;
                     entry.GetMember("text", &text);
                     entry.GetMember("buttonIndex", &index);
-                    view.buttons.emplace_back(text.IsString() ? fusionframework::translations::Translate(text.GetString()) : "");
+                    view.buttons.emplace_back(text.IsString() ? ButtonLabel(fusionframework::translations::Translate(text.GetString())) : "");
                     indices.push_back(index.IsInt() ? index.GetInt() : index.IsUInt() ? static_cast<int>(index.GetUInt()) : index.IsNumber() ? static_cast<int>(index.GetNumber()) : static_cast<int>(i));
                 }
             }
@@ -72,7 +72,20 @@ namespace fusionhud::messagebox {
                 Value alpha;
                 g_alpha = menu.menuObj.GetMember("alpha", &alpha) && alpha.IsNumber() ? alpha.GetNumber() : 1.0;
             }
-            menu.menuObj.SetMember("alpha", Value{shown ? g_alpha : 0.0});
+            // Not 0: NEC drops every press on its box until it reads the menu as visible with alpha above 0.
+            menu.menuObj.SetMember("alpha", Value{shown ? g_alpha : 0.001});
+            // Its clips at 0 all the same: one drawn at any alpha brings the engine's shaded background back at full strength.
+            Value count;
+            if (!shown) g_childAlphas.clear();
+            // AS3 numChildren is an int: it arrives as kInt, not kNumber.
+            const int children = !menu.menuObj.GetMember("numChildren", &count) ? 0 : count.IsInt() ? count.GetInt() : count.IsNumber() ? static_cast<int>(count.GetNumber()) : 0;
+            for (int i = 0; i < children; ++i) {
+                Value child, index{i}, alpha;
+                if (!menu.menuObj.Invoke("getChildAt", &child, &index, 1) || !child.IsDisplayObject()) continue;
+                if (!shown) g_childAlphas.push_back(child.GetMember("alpha", &alpha) && alpha.IsNumber() ? alpha.GetNumber() : 1.0);
+                const auto saved = static_cast<std::size_t>(i) < g_childAlphas.size() ? g_childAlphas[static_cast<std::size_t>(i)] : 1.0;
+                child.SetMember("alpha", Value{shown ? saved : 0.0});
+            }
             menu.menuObj.SetMember("mouseChildren", Value{shown});
             g_hidden = !shown;
         }
@@ -85,22 +98,21 @@ namespace fusionhud::messagebox {
             }
 
             void Draw(const fusionui::FrameContext& frame) override {
+                fusionui::DrawsHud();
                 fusionui::icons::Load(frame.d3d);
                 View view;
                 {
                     std::lock_guard lock(g_mutex);
-                    if (answer_.Show(g_shared.session)) selected_ = 0;
+                    if (answer_.Show(g_shared.pending.session)) selected_ = 0;
                     view = g_shared.view;
                 }
                 answer_.age += frame.deltaSeconds;
                 fusionui::fo4::BeginMenu("##fusionhud-message-box", 0.0F, fusionui::fo4::kFo76Stage);
-                const int pressed = messagebox::Draw(view, selected_, answer_.Armed());
+                const int pressed = messagebox::Draw(view, selected_, answer_.Armed(), static_cast<int>(view.buttons.size()) - 1);
                 fusionui::fo4::EndMenu();
                 if (pressed < 0) return;
                 std::lock_guard lock(g_mutex);
-                if (g_shared.session != answer_.session) return;
-                g_shared.press = pressed;
-                answer_.Press();
+                if (g_shared.pending.Press(answer_.session, pressed)) answer_.Press();
             }
 
         private:
@@ -120,6 +132,8 @@ namespace fusionhud::messagebox {
             g_native = false;
             g_emptyFrames = 0;
             g_filled = false;
+            std::lock_guard lock(g_mutex);
+            g_shared.pending.Next();
         }
 
         void Refresh(RE::IMenu& menu) {
@@ -132,7 +146,7 @@ namespace fusionhud::messagebox {
             std::optional<int> press;
             {
                 std::lock_guard lock(g_mutex);
-                press = std::exchange(g_shared.press, std::nullopt);
+                press = g_shared.pending.Take();
             }
             if (press) {
                 Value code;
@@ -154,9 +168,8 @@ namespace fusionhud::messagebox {
                 g_last = view;
                 g_indices = std::move(indices);
                 std::lock_guard lock(g_mutex);
-                ++g_shared.session;
+                g_shared.pending.Next();
                 g_shared.view = std::move(view);
-                g_shared.press.reset();
             }
             // Nothing to answer yet (the movie fills in a frame or two after opening).
             const bool ready = !g_indices.empty();

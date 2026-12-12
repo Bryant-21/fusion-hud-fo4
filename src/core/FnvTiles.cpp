@@ -170,8 +170,11 @@ namespace fusionhud::fnvui {
     }
 
     XmlNode ParseXml(std::string_view text) {
+        // Reading, building and freeing a node recurse into its children: past this depth, nodes join the deepest one.
+        constexpr std::size_t kMaxDepth = 64;
         XmlNode root;
         std::vector<XmlNode*> stack{&root};
+        std::size_t unnested = 0;  // open elements past kMaxDepth, whose end tags close nothing
         std::size_t i = 0;
         while (i < text.size()) {
             if (text[i] != '<') {
@@ -192,7 +195,8 @@ namespace fusionhud::fnvui {
             i = close + 1;
             if (tag.empty() || tag[0] == '!' || tag[0] == '?') continue;
             if (tag[0] == '/') {
-                if (stack.size() > 1) stack.pop_back();
+                if (unnested) --unnested;
+                else if (stack.size() > 1) stack.pop_back();
                 continue;
             }
             const bool selfClosing = tag.back() == '/';
@@ -218,7 +222,9 @@ namespace fusionhud::fnvui {
                 node.attrs[key] = value;
             }
             stack.back()->children.push_back(std::move(node));
-            if (!selfClosing) stack.push_back(&stack.back()->children.back());
+            if (selfClosing) continue;
+            if (stack.size() > kMaxDepth) ++unnested;
+            else stack.push_back(&stack.back()->children.back());
         }
         return root;
     }
@@ -327,7 +333,9 @@ namespace fusionhud::fnvui {
         const auto found = templates_.find(Lower(Trim(templ)));
         if (!tile || found == templates_.end()) return false;
         const auto before = tile->children.size();
-        Build(found->second, *tile, 0);
+        // A copy: a template naming itself inside would be replaced while Build walks it.
+        const XmlNode copy = found->second;
+        Build(copy, *tile, 0);
         if (tile->children.size() == before) return false;
         if (!Trim(name).empty()) tile->children[before]->name = std::string(Trim(name));
         return true;

@@ -3,7 +3,9 @@
 #include "GameIDs.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "hud/UiText.h"
+#include "lists/ItemSorter.h"
 
+#include <RE/E/ExtraLeveledCreature.h>
 #include <RE/E/ExtraLinkedRefChildren.h>
 #include <RE/W/WorkshopMenu.h>
 
@@ -38,7 +40,7 @@ namespace fusionhud::workshop::engine {
             return node;
         }
 
-        // The tree builder (155 211BE0) checks each recipe against its category's keyword, or none under
+        // The tree builder checks each recipe against its category's keyword, or none under
         // WorkshopMiscItemKeyword; ordinary leaves store no keyword.
         bool CanShow(const Node& node) {
             auto* category = node.parent ? node.parent->filterKeyword : nullptr;
@@ -57,7 +59,7 @@ namespace fusionhud::workshop::engine {
         }
 
         // The game passes its BSPointerHandle by address; CommonLib's wrapper passes the handle itself, which the game
-        // read as a pointer (placing a wire crashed).
+        // read as a pointer, which crashes when placing a wire.
         void SelectEditItem(const RE::ObjectRefHandle& handle) {
             static REL::Relocation<void (*)(const RE::ObjectRefHandle*)> select{RE::ID::Workshop::SetSelectedEditItem};
             select(&handle);
@@ -84,12 +86,18 @@ namespace fusionhud::workshop::engine {
         // container per component (Workshop::GetBuildCount); a count moves only when materials do. Stored
         // counts change without a container event, so a cached count also expires after a couple of seconds.
         std::atomic<std::uint64_t> materialsGeneration{1};
+        // Only the player's and this workshop's containers count; on large load orders other containers (settlers, NPC
+        // loot, scripts) change many times a second. Supply-linked workshops are left to the expiry.
         class MaterialsWatch final : public RE::BSTEventSink<RE::TESContainerChangedEvent> {
         public:
-            RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent&, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
-                materialsGeneration.fetch_add(1, std::memory_order_relaxed);
+            RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent& event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
+                constexpr std::uint32_t kPlayer = 0x14;
+                const auto workshop = workshopID.load(std::memory_order_relaxed);
+                const auto counts = [&](std::uint32_t id) { return id && (id == kPlayer || id == workshop); };
+                if (counts(event.oldContainerFormID) || counts(event.newContainerFormID)) materialsGeneration.fetch_add(1, std::memory_order_relaxed);
                 return RE::BSEventNotifyControl::kContinue;
             }
+            std::atomic<std::uint32_t> workshopID{};
         };
 
         std::uint32_t CachedBuildCount(const Node& node, RE::TESObjectREFR* workshop, std::uint32_t& stored) {
@@ -106,6 +114,10 @@ namespace fusionhud::workshop::engine {
                 std::uint32_t count, stored;
             };
             static std::unordered_map<const Node*, Cached> cache;
+            if (const auto id = workshop ? workshop->GetFormID() : 0; watch.workshopID.load(std::memory_order_relaxed) != id) {
+                watch.workshopID.store(id, std::memory_order_relaxed);
+                materialsGeneration.fetch_add(1, std::memory_order_relaxed);
+            }
             const auto now = std::chrono::steady_clock::now();
             const auto generation = materialsGeneration.load(std::memory_order_relaxed);
             if (const auto found = cache.find(&node); watching && found != cache.end() && found->second.recipe == node.recipe &&
@@ -114,8 +126,12 @@ namespace fusionhud::workshop::engine {
                 return found->second.count;
             }
             const auto count = BuildCount(node, workshop, stored);
-            if (cache.size() > 4096) cache.clear();
-            cache.insert_or_assign(&node, Cached{node.recipe, generation, now + std::chrono::seconds(2), count, stored});
+            // Sized for a whole tree: big build mods add tens of thousands of nodes, and a smaller cap emptied the cache
+            // every refresh under the Buildable filter.
+            if (cache.size() > 65536) cache.clear();
+            // Spread over 2-3 s so an open folder's tiles don't all recount in the same refresh.
+            const auto expires = now + std::chrono::milliseconds(2000 + std::hash<const Node*>{}(&node) % 1000);
+            cache.insert_or_assign(&node, Cached{node.recipe, generation, expires, count, stored});
             return count;
         }
 
@@ -141,7 +157,7 @@ namespace fusionhud::workshop::engine {
         }
 
         // CommonLib's input events are novtable, so a constructed one has none: the stock handler's QUserEvent() call
-        // jumped through stack garbage. The game's vtable id is the same on OG and AE.
+        // jumps through stack garbage. The game's vtable id is the same on OG and AE.
         thread_local bool sending{};
 
         void WorkshopButton(RE::WorkshopMenu& menu, const char* name) {
@@ -198,12 +214,12 @@ namespace fusionhud::workshop::engine {
             for (const auto& child : children->linkedChildren) {
                 if (child.keyword != keyword) continue;
                 const auto ref = child.REFR.get();
-                if (ref && !ref->IsDisabled() && ref->GetObjectReference() == &base) ++count;
+                if (ref && !ref->IsDisabled() && RecipeBase(*ref) == &base) ++count;
             }
             return count;
         }
 
-        // Unbuildable ghosts: CreateNewReference (155 2071A0) makes a ghost only when the workshop holds the materials or
+        // Unbuildable ghosts: CreateNewReference makes a ghost only when the workshop holds the materials or
         // in god mode, which changes nothing else there; PlaceCurrentReference checks the materials again when it spends.
         class MaterialsWaived {
         public:
@@ -250,6 +266,12 @@ namespace fusionhud::workshop::engine {
         return result;
     }
 
+    namespace {
+        std::atomic<std::uint64_t> treeGeneration{1};
+    }
+    std::uint64_t TreeGeneration() { return treeGeneration.load(std::memory_order_relaxed); }
+    void WorkshopModeChanged() { treeGeneration.fetch_add(1, std::memory_order_relaxed); }
+
     Node* Resolve(const Entry& entry) {
         auto* node = ResolvePath(entry.path);
         return node && node->recipe && node->recipe == entry.recipe ? node : nullptr;
@@ -257,6 +279,11 @@ namespace fusionhud::workshop::engine {
 
     bool Within(const Entry& entry, const std::vector<std::uint32_t>& folder) {
         return entry.path.size() > folder.size() && std::equal(folder.begin(), folder.end(), entry.path.begin());
+    }
+
+    const RE::TESForm* RecipeBase(const RE::TESObjectREFR& ref) {
+        const auto* leveled = ref.extraList ? ref.extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
+        return leveled && leveled->originalBase ? leveled->originalBase : static_cast<const RE::TESForm*>(ref.GetObjectReference());
     }
 
     std::uint32_t StoredCount(const RE::TESForm* object) {
@@ -331,13 +358,13 @@ namespace fusionhud::workshop::engine {
 
     bool SelectedRecipeMatches(const Entry& entry) {
         const auto placement = RE::Workshop::GetCurrentPlacementItemData()->placementItem.get();
-        return entry.placementSupported && SelectedNodeMatches(entry) && placement && placement->GetObjectReference() == entry.object;
+        return entry.placementSupported && SelectedNodeMatches(entry) && placement && RecipeBase(*placement) == entry.object;
     }
 
     bool CardMatchesSelection(const Entry& entry) {
         // An unaffordable recipe leaves the engine in edit mode, where the stock card describes the highlighted object.
         const auto placement = RE::Workshop::GetCurrentPlacementItemData()->placementItem.get();
-        return SelectedNodeMatches(entry) && (!placement || placement->GetObjectReference() == entry.object);
+        return SelectedNodeMatches(entry) && (!placement || RecipeBase(*placement) == entry.object);
     }
 
     // The stock card reads these through a temporary reference, which falls back to the base object's property sheet.
@@ -368,9 +395,9 @@ namespace fusionhud::workshop::engine {
 
     bool EditingObject() { return Wiring() || (HoldingEditItem() && !NewItemMode()); }
 
-    // The stock UpdateButtons handler (155 WorkshopMenu::ProcessMessage BEF5D0) puts the workshop in edit mode when the
+    // The stock UpdateButtons handler (WorkshopMenu::ProcessMessage) puts the workshop in edit mode when the
     // selection is unaffordable, or none of it is stored and its recipe conditions fail; counting either as available
-    // fought it.
+    // would fight it.
     std::uint32_t AvailableSelected() {
         const auto row = *RE::Workshop::GetCurrentRow();
         std::uint32_t column{};
@@ -388,7 +415,7 @@ namespace fusionhud::workshop::engine {
     std::optional<Settlement> ReadSettlement(RE::TESObjectREFR* workshop) {
         const auto* values = RE::ActorValue::GetSingleton();
         if (!workshop || !values) return std::nullopt;
-        // Read as the Pip-Boy's workshop page does (155 PipboyWorkshopData::Populate, Workshop::GetPopulation /
+        // Read as the Pip-Boy's workshop page does (PipboyWorkshopData::Populate, Workshop::GetPopulation /
         // GetHappiness): population is the base value of WorkshopPopulation_DO, happiness is WorkshopHappiness_DO's
         // value, not the ActorValue singleton's resourceHappiness slot.
         static auto* const population = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x12723E);       // WorkshopRatingPopulation
@@ -402,7 +429,7 @@ namespace fusionhud::workshop::engine {
     }
 
     // The stock menu calls CheckAndSetItemForPlacement only when a pick's affordability differs from the last one
-    // (155 HandleEvent BEFE70); called on every pick, it sent every second affordable pick into edit mode.
+    // (HandleEvent); calling it on every pick sends every second affordable pick into edit mode.
     void RefreshSelectedPlacement(bool supported, bool waive) {
         const auto menu = menurefs::Get<RE::WorkshopMenu>(RE::WorkshopMenu::MENU_NAME);
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -431,8 +458,8 @@ namespace fusionhud::workshop::engine {
         target.holding = target.wire || HoldingEditItem();
         if (!ref || !Editable(*ref, workshop)) return target;
         target.id = ref->GetFormID();
-        target.ref = ref.get();
-        if (const auto* object = ref->GetObjectReference()) {
+        target.ref = ref->GetHandle();
+        if (const auto* object = RecipeBase(*ref)) {
             target.label = RE::TESFullName::GetFullName(*object);
             target.built = BuiltCount(*object, workshop);
             target.stored = StoredCount(object);
@@ -451,7 +478,7 @@ namespace fusionhud::workshop::engine {
         collect(ref, rewards);
         std::vector<std::pair<std::string, std::uint32_t>> rows;
         for (const auto& reward : rewards)
-            if (reward.first && reward.second) rows.emplace_back(RE::TESFullName::GetFullName(*reward.first), reward.second);
+            if (reward.first && reward.second) rows.emplace_back(itemsorter::Stripped(RE::TESFullName::GetFullName(*reward.first)), reward.second);
         return rows;
     }
 
@@ -464,7 +491,7 @@ namespace fusionhud::workshop::engine {
         reset(menu.get());
         if (!modify) {
             // Reset drops the Modify pick (hPlacementItem) without SetSelectedEditItem's un-highlight, and leaving edit
-            // mode clears it only when a ghost gets made: the old outline stayed over the Build preview.
+            // mode clears it only when a ghost gets made; otherwise the old outline stays over the Build preview.
             static REL::Relocation<void (*)(bool)> unhighlight{ids::Workshop::VatsDisable};
             unhighlight(true);
             std::uint32_t column{};
@@ -550,8 +577,8 @@ namespace fusionhud::workshop::engine {
     }
 
     void ExitWorkshop() {
-        // Stock CloseMenu cancels a held object first (155 HandleEvent BEFE70). Left to ProcessExitWorkshop, the cancel
-        // queues the collision restore after the workshop is off, where nothing drains it: the object stayed walk-through.
+        // Stock CloseMenu cancels a held object first (HandleEvent). Left to ProcessExitWorkshop, the cancel
+        // queues the collision restore after the workshop is off, where nothing drains it, leaving the object walk-through.
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (HoldingEditItem() && player && player->parentCell) {
             static REL::Relocation<void (*)(const RE::Workshop::ContextData&)> cancel{ids::Workshop::CancelActiveEdit};

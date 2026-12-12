@@ -1,6 +1,6 @@
 #pragma once
-// challengeflyout.swf, RegularChallengeCompleteFlyout, 30 fps: rollOn from frame 2, the AnimComplete script on frame 102
-// jumps to rollOff (127), frame 149 ends it. Tracks are the clip's keyframes, relative to each element's rest position.
+// Challenge-complete flyout, 30 fps: frames 2..101 roll on and hold, 127..148 roll off. Tracks are keyframes relative to
+// each element's rest position.
 #include <cstdint>
 #include <span>
 
@@ -42,7 +42,7 @@ namespace fusionui::fo76::hud::challenge {
     inline constexpr Key kCountScale[] = {{86, 1}, {90, 1.186F}, {94, 0.905F}, {97, 1}};
     inline constexpr Key kCountAlpha[] = {{85, 0}, {86, 1}, {126, 1}, {127, 0}};
 
-    // AS3 PlayMenuSound frames (AtomB: Atom_mc frame 64, played from parent frame 23).
+    // Sounds played at these frames.
     struct Cue {
         float frame;
         const char* fo76;

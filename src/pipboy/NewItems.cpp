@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "favorites/Favorites.h"
 #include "lists/Parts.h"
+#include "looks/Body.h"
+#include "looks/BodyMorphs.h"
 #include "pipboy/Parts.h"
 #include "pipboy/core/NewItemTracker.h"
 #include "workshop/Modify.h"
@@ -8,7 +10,7 @@
 #include <mutex>
 
 // Fusion HUD's co-save ('FHUD'): record 'NEWI' here; its callbacks also carry the favorites wheels, the item locks
-// ('ILCK', lists/Parts.h) and the read items ('READ', ReadMarks.cpp).
+// ('ILCK', lists/Parts.h), the read items ('READ', ReadMarks.cpp) and the characters' bodies ('BODY', looks/Body.h).
 namespace fusionhud::pipboy::newitems {
 namespace {
 using Tracker = core::NewItemTracker;
@@ -50,6 +52,8 @@ void Save(const F4SE::SerializationInterface* serial)
     fusionhud::itemlocks::Save(serial);
     fusionhud::workshop::modify::Save(serial);
     readmarks::Save(serial);
+    fusionhud::looks::body::Save(serial);
+    fusionhud::looks::body::morphs::Save(serial);
 }
 
 void LoadRecords(const F4SE::SerializationInterface* serial)
@@ -67,6 +71,14 @@ void LoadRecords(const F4SE::SerializationInterface* serial)
         if (fusionhud::workshop::modify::LoadRecord(serial, type, version, length)) continue;
         if (type == readmarks::kRecord) {
             readmarks::Load(serial, version, length);
+            continue;
+        }
+        if (type == fusionhud::looks::body::kCosaveRecord) {
+            fusionhud::looks::body::Load(serial, version, length);
+            continue;
+        }
+        if (type == fusionhud::looks::body::morphs::kCosaveRecord) {
+            fusionhud::looks::body::morphs::Load(serial, version, length);
             continue;
         }
         if (type != kRecord) continue;
@@ -100,6 +112,8 @@ void Revert(const F4SE::SerializationInterface*)
     fusionhud::itemlocks::Revert();
     fusionhud::workshop::modify::Revert();
     readmarks::Revert();
+    fusionhud::looks::body::Revert();
+    fusionhud::looks::body::morphs::Revert();
 }
 }
 

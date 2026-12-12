@@ -73,6 +73,7 @@ namespace fusionhud::transfer {
         bool unique{};
         int count{1};
         int barterCount{};  // barter: the part of the stack already moved into the offer
+        bool offered{};     // barter: the part of an offer shown on the side it would go to
         bool equipped{};
         bool favorite{};
         bool tagged{};
@@ -88,6 +89,7 @@ namespace fusionhud::transfer {
         std::optional<std::uint32_t> filterFlag;
         int value{-1};  // getItemValue: barter price, or base value
         std::vector<screens::hud::IconRun> iconRuns;
+        std::string iconRender;                       // a render still pending: its runs replace iconRuns once drawn
         std::string iconKey;                          // a fixed fusionui icon; wins over iconRuns
         Stats stats;
         bool key{};                                   // a KEYM: grouped under the keyring row
@@ -95,6 +97,8 @@ namespace fusionhud::transfer {
         bool unusedAmmo{};                            // ammo no weapon the player carries fires (TRANSFER UNUSED)
         bool spareAid{};                              // aid other than stimpaks (TRANSFER AID)
         int group{itemsorter::kNoGroup};              // [ItemSorter] category: rows sort by it first
+        std::string favoriteKey;
+        std::uint32_t radBadge{};
     };
 
     inline int DisplayCount(const Entry& entry) { return entry.count - entry.barterCount; }
@@ -141,16 +145,16 @@ namespace fusionhud::transfer {
             if (how.query.empty() || Matches(entries[at].name, how.query)) rows.push_back(at);
         const auto [sort, descending] = how.order;
         if (sort == Sort::Name) {
-            std::ranges::stable_sort(rows, [&](std::size_t a, std::size_t b) {
-                const auto left = NameKey(entries[a].name), right = NameKey(entries[b].name);
-                return descending ? left > right : left < right;
-            });
+            std::vector<std::string> keys(entries.size());
+            for (const auto at : rows) keys[at] = NameKey(entries[at].name);
+            std::ranges::stable_sort(rows, [&](std::size_t a, std::size_t b) { return descending ? keys[a] > keys[b] : keys[a] < keys[b]; });
         } else if (sort != Sort::Game) {
             std::ranges::stable_sort(rows, [&](std::size_t a, std::size_t b) {
                 return Before(Key(entries[a].stats, sort), Key(entries[b].stats, sort), descending);
             });
         }
         std::ranges::stable_sort(rows, {}, [&](std::size_t at) { return entries[at].group; });
+        std::ranges::stable_sort(rows, {}, [&](std::size_t at) { return !entries[at].offered; });
         if (!how.keyring) return rows;
         std::vector<std::size_t> keys;
         for (std::size_t i = 0; i < rows.size(); ++i)
@@ -160,9 +164,41 @@ namespace fusionhud::transfer {
         return arranged;
     }
 
+    // Complete: accept the one-item offer a per-item barter just made (and drop it again if the engine refused).
+    enum class Command { Transfer, Complete, AcceptTrade, ResetTrade, TakeAll, YButton, ToggleEquip, Lock, Sort, Tab, Focus, Quantity, Inspect, Exit, Bulk, Invest };
+    // A selection move or a quantity change only updates the pickpocket odds; rebuilding both lists for each made
+    // scrolling a large inventory stutter.
+    inline bool ChangesRows(Command command) { return command != Command::Focus && command != Command::Quantity; }
+
+    struct RowOptions {
+        bool tools{}, icons{}, favoriteKeys{}, radBadge{};
+        bool operator==(const RowOptions&) const = default;
+    };
+    // Without the ContainerMenuBase::UpdateList_Helper hook (`listRewritten`) the rows are polled instead.
+    struct RowsDue {
+        bool dirty{}, resized{}, optionsChanged{}, listRewritten{}, hooked{}, intervalPassed{};
+    };
+    inline bool RowsNeeded(const RowsDue& due) {
+        return due.dirty || due.resized || due.optionsChanged || ((due.listRewritten || !due.hooked) && due.intervalPassed);
+    }
+
+    struct PanelKey {
+        std::uint64_t rows{};
+        std::size_t tab{};
+        bool barter{};
+        Order order;
+        std::string query;
+        bool keyring{}, keyringOpen{};
+        std::size_t page{};
+        bool plainCurrency{};
+        Columns columns{};
+        bool cells{}, iconColors{};
+        bool operator==(const PanelKey&) const = default;
+    };
+
     inline screens::Item RowItem(const Entry& entry) {
         screens::Item item;
-        item.name = entry.name;
+        item.name = entry.offered ? std::format("[{}] {}", fusionhud::i18n::Text("$FusionHUD_TradeOffer", "Offer"), entry.name) : entry.name;
         item.count = DisplayCount(entry);
         item.equipped = entry.equipped;
         item.favorite = entry.favorite;
@@ -177,6 +213,8 @@ namespace fusionhud::transfer {
         if (entry.value >= 0) item.value = entry.value;
         item.iconRuns = entry.iconRuns;
         item.iconKey = entry.iconKey;
+        item.favoriteKey = entry.favoriteKey;
+        item.radBadge = entry.radBadge;
         return item;
     }
 
@@ -189,11 +227,19 @@ namespace fusionhud::transfer {
         if (key == "$InventoryCategoryArmorMine") return fusionhud::i18n::Text("$FusionHUD_MyArmor", "My Armor");
         if (key == "$InventoryCategoryFoodWater") return fusionhud::i18n::Text("$FusionHUD_FoodWater", "Food/Water");
         if (key == "$InventoryCategoryFoodWaterMine") return fusionhud::i18n::Text("$FusionHUD_MyFoodWater", "My Food/Water");
+        if (key == "$LOCK") return fusionhud::i18n::Text("$FusionHUD_Lock", "Lock");
         if (key == "$UNLOCK") return fusionhud::i18n::Text("$FusionHUD_Unlock", "Unlock");
         if (key == "$SETQUANTITY") return fusionhud::i18n::Text("$FusionHUD_SetQuantity", "Set Quantity");
         if (key == "$CONFIRMPURCHASE") return fusionhud::i18n::Text("$FusionHUD_ConfirmPurchase", "Confirm Purchase");
         if (key == "$CONFIRMSALE") return fusionhud::i18n::Text("$FusionHUD_ConfirmSale", "Confirm Sale");
         if (key == "$SecureTrade_NotEnoughCaps") return fusionhud::i18n::Text("$FusionHUD_NotEnoughCaps", "Not enough caps");
+        if (key == "$TAKEBACK") return fusionhud::i18n::Text("$FusionHUD_TakeBack", "Take Back");
+        if (key == "$RESET") return fusionhud::i18n::Text("$FusionHUD_Reset", "Reset");
+        if (key == "$YOUPAY") return fusionhud::i18n::Text("$FusionHUD_YouPay", "You pay");
+        if (key == "$VENDORPAYS") return fusionhud::i18n::Text("$FusionHUD_VendorPays", "Vendor pays");
+        if (key == "$EVENTRADE") return fusionhud::i18n::Text("$FusionHUD_EvenTrade", "Even trade");
+        if (key == "$ConfirmTrade") return fusionhud::i18n::Text("$FusionHUD_ConfirmTrade", "Accept this trade?");
+        if (key == "$CancelTradeInProgress") return fusionhud::i18n::Text("$FusionHUD_CancelTrade", "Cancel the trade in progress?");
         if (key == "$VENDOR") return fusionhud::i18n::Text("$FusionHUD_Vendor", "Vendor");
         if (key == "$VendorCapsShort") return fusionhud::i18n::Text("$FusionHUD_VendorCapsShort", "The vendor has only {1} caps");
         if (key == "$TRANSFERUNUSED") return fusionhud::i18n::Text("$FusionHUD_TransferUnused", "Transfer Unused");
@@ -248,17 +294,18 @@ namespace fusionhud::transfer {
 
     // What a press on a row does. Containers (ContainerMenu.onItemPress): transfer `count` straight away or open the
     // quantity modal. Barter trades per item: a single item goes straight to the confirm
-    // modal, a stack through the quantity modal first.
+    // modal, a stack through the quantity modal first. `offers` ([Transfer] sTrade = barter) moves it into or out of the
+    // pending offer instead, with the container's counts.
     struct Press {
         int count{};
         bool quantity{};
         bool confirm{};
     };
-    inline Press OnPress(const Entry& entry, bool barter, bool fromPlayer = false) {
+    inline Press OnPress(const Entry& entry, bool barter, bool fromPlayer = false, bool offers = false) {
         const int available = DisplayCount(entry);
         if (available <= 0 || (fromPlayer && entry.locked)) return {};
-        if (barter) return available == 1 ? Press{1, false, true} : Press{0, true, true};
-        if (entry.suppressQuantity) return {entry.count, false, false};
+        if (barter && !offers) return available == 1 ? Press{1, false, true} : Press{0, true, true};
+        if (!barter && entry.suppressQuantity) return {entry.count, false, false};
         if (available <= kMaxBeforeQuantity) return {1, false, false};
         return {0, true, false};
     }
@@ -279,6 +326,18 @@ namespace fusionhud::transfer {
         return deal;
     }
 
+    struct Offer {
+        bool pending{};
+        std::int64_t owed{};  // what the player pays; below 0 the vendor pays
+        bool affordable{true};
+        bool vendorShort{};
+        bool Acceptable() const { return pending && affordable; }
+    };
+    inline Offer MakeOffer(bool pending, std::int64_t owed, std::int64_t playerCaps, std::int64_t vendorCaps) {
+        return {pending, owed, owed <= playerCaps, -owed > vendorCaps};
+    }
+    inline std::string_view BalanceKey(const Offer& offer) { return offer.owed > 0 ? "$YOUPAY" : offer.owed < 0 ? "$VENDORPAYS" : "$EVENTRADE"; }
+
     // The barter's MAX: the stack, cut to what the payer's caps buy (the player's when buying, the vendor's when
     // selling); at least one.
     inline int MaxQuantity(int unitPrice, int count, bool buying, std::int64_t playerCaps, std::int64_t vendorCaps) {
@@ -293,7 +352,7 @@ namespace fusionhud::transfer {
         return field >= 0 && field < static_cast<int>(keys.size()) ? keys[static_cast<std::size_t>(field)] : keys[0];
     }
 
-    enum class Action { None, Transfer, TakeAll, EquipOrStore, Lock, Sort, Inspect, Exit, TransferUnused, TransferAid, ToPlayer, ToContainer, Invest };
+    enum class Action { None, Transfer, TakeAll, EquipOrStore, Lock, Sort, Inspect, Exit, TransferUnused, TransferAid, ToPlayer, ToContainer, Invest, AcceptTrade, ResetTrade };
 
     struct HintSpec {
         std::uint32_t pad;
@@ -304,7 +363,7 @@ namespace fusionhud::transfer {
     };
 
     // Words the windows show, as {translation key, English used when the game has no translation}.
-    inline constexpr std::array<std::pair<std::string_view, std::string_view>, 39> kTexts{{
+    inline constexpr std::array<std::pair<std::string_view, std::string_view>, 46> kTexts{{
         {"$TransferPlayerLabel", "Player"}, {"$INVEST", "Invest"},
         {"$STORE", "Store"}, {"$TAKE", "Take"}, {"$STEAL", "Steal"}, {"$PLACE", "Place"}, {"$LOAD", "Load"},
         {"$UNLOAD", "Unload"}, {"$TAKE ALL", "Take All"}, {"$UNLOAD ALL", "Unload All"}, {"$EQUIP", "Equip"},
@@ -316,7 +375,9 @@ namespace fusionhud::transfer {
         {"$CONFIRMSALE", "Confirm Sale"}, {"$SecureTrade_NotEnoughCaps", "Not enough caps"}, {"$VENDOR", "Vendor"},
         {"$CONTAINER", "Container"}, {"$VendorCapsShort", "The vendor has only {1} caps"},
         {"$TRANSFERUNUSED", "Transfer Unused"}, {"$TRANSFERAID", "Transfer Non-Quick Heal Aid"},
-        {"$Container_ConfirmTakeAll", "Take all items?"}}};
+        {"$Container_ConfirmTakeAll", "Take all items?"}, {"$TAKEBACK", "Take Back"}, {"$RESET", "Reset"},
+        {"$YOUPAY", "You pay"}, {"$VENDORPAYS", "Vendor pays"}, {"$EVENTRADE", "Even trade"},
+        {"$ConfirmTrade", "Accept this trade?"}, {"$CancelTradeInProgress", "Cancel the trade in progress?"}}};
 
     inline std::string HintLabel(std::string_view key, const Translate& translate) {
         auto text = translate(key);
@@ -396,18 +457,24 @@ namespace fusionhud::transfer {
         bool otherListEmpty{};
         std::string_view containerName;
         bool canInvest{};  // BarterMenu.canInvest (Cap Collector)
+        bool offers{};     // [Transfer] sTrade = barter
+        Offer offer;
+        bool offeredRow{};
     };
 
     // BarterMenu.PopulateButtonBar's order with its keys: [LT / RT], Sell / Buy, Sort, Exit, Inspect, Invest (greyed
-    // without the perk; on View, not the stock RB, which turns tabs with LB). Accept Trade and Reset stay out: each item
-    // is its own trade. Fusion HUD's Lock goes before Exit.
+    // without the perk; on View, not the stock RB, which turns tabs with LB). Accept and Reset show with `offers` only; Reset
+    // takes the pad's Y from Lock while an offer is pending. Fusion HUD's Lock goes before Exit.
     inline std::vector<HintSpec> BarterHints(const BarterState& s) {
         const bool lockedRow = !s.containerFocused && s.locked;
         std::vector<HintSpec> hints;
         if (s.gamepad) SideHints(hints, true, s.containerFocused, s.otherListEmpty, s.containerName);
-        hints.push_back({FUSIONUI_PAD_A, "E", s.containerFocused ? "$BUY" : "$SELL", !s.listEmpty && !lockedRow, Action::Transfer});
+        hints.push_back({FUSIONUI_PAD_A, "E", s.offeredRow ? "$TAKEBACK" : s.containerFocused ? "$BUY" : "$SELL", !s.listEmpty && !lockedRow, Action::Transfer});
+        if (s.offers) hints.push_back({FUSIONUI_PAD_X, "R", "$ACCEPT", s.offer.Acceptable(), Action::AcceptTrade});
+        const bool reset = s.offers && s.offer.pending;
+        if (reset) hints.push_back({FUSIONUI_PAD_Y, "T", "$RESET", true, Action::ResetTrade});
         hints.push_back({FUSIONUI_PAD_LS, "Z", SortKey(s.sortField), true, Action::Sort});
-        if (s.lockable && !s.containerFocused && !s.listEmpty)
+        if (s.lockable && !s.containerFocused && !s.listEmpty && !reset)
             hints.push_back({FUSIONUI_PAD_Y, "L", s.locked ? "$UNLOCK" : "$LOCK", true, Action::Lock});
         hints.push_back({FUSIONUI_PAD_B, "TAB", "$EXIT", true, Action::Exit});
         hints.push_back({FUSIONUI_PAD_RS, "X", "$INSPECT", !s.listEmpty, Action::Inspect});

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "workshop/Icons.h"
 #include "GameIDs.h"
+#include "core/PathText.h"
 #include "transfer/Preview.h"
 #include "workshop/Pieces.h"
 #include "workshop/core/IconRules.h"
@@ -57,6 +58,8 @@ struct Readback {
 std::mutex mutex;
 std::deque<Bake> wanted;
 std::vector<Bake> asked;
+// A big mod's category asks for tens of thousands of rows per refresh; a linear duplicate check made that quadratic.
+std::unordered_set<std::string> askedTextures;
 std::optional<Job> job;
 Readback readback;
 std::unordered_set<std::string> failed;
@@ -243,6 +246,18 @@ void Render()
     if (!readback.black || !readback.white) Fail("render target unreadable");
 }
 
+// Stock pictures an actor recipe without menu art by the first art object sharing one of the actor's keywords
+// (WorkshopMenuNode::VisitSelectedChildren).
+const RE::BGSArtObject* ArtOf(const RE::TESNPC& npc)
+{
+    auto* data = RE::TESDataHandler::GetSingleton();
+    if (!data) return nullptr;
+    for (const auto* art : data->GetFormArray<RE::BGSArtObject>())
+        for (std::uint32_t i = 0; art && i < npc.numKeywords; ++i)
+            if (npc.keywords[i] && art->HasKeyword(npc.keywords[i])) return art;
+    return nullptr;
+}
+
 bool Save(const std::vector<std::uint8_t>& dds, const std::filesystem::path& path)
 {
     return fusionframework::config::WriteFile(path, dds);
@@ -277,17 +292,22 @@ void Finish()
     // The file is written off the game thread; the row counts as baked once it is on disk.
     writing.insert(job->request.texture);
     std::thread([dds = IconDds(*icon), texture = job->request.texture, form = job->request.form] {
-        const auto path = DataPath(texture);
-        const bool saved = Save(dds, path);
-        if (saved) {
-            const std::lock_guard lock(bakedMutex);
-            bakedFiles[texture] = true;
-        } else {
-            spdlog::warn("Workshop icons: no thumbnail for {:08X}: could not write {}", form, path.string());
+        // An escape from a detached thread is std::terminate; the row then stays unbaked for the session.
+        try {
+            const auto path = DataPath(texture);
+            const bool saved = Save(dds, path);
+            if (saved) {
+                const std::lock_guard lock(bakedMutex);
+                bakedFiles[texture] = true;
+            } else {
+                spdlog::warn("Workshop icons: no thumbnail for {:08X}: could not write {}", form, pathtext::Utf8(path));
+            }
+            const std::lock_guard lock(mutex);
+            writing.erase(texture);
+            if (!saved) failed.insert(texture);
+        } catch (const std::exception& e) {
+            spdlog::warn("Workshop icons: no thumbnail for {:08X}: {}", form, e.what());
         }
-        const std::lock_guard lock(mutex);
-        writing.erase(texture);
-        if (!saved) failed.insert(texture);
     }).detach();
     spdlog::info("Workshop icons: baked {:08X} in {} ms", job->request.form,
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - job->started).count());
@@ -336,7 +356,6 @@ std::optional<Bake> Describe(const RE::TESForm* form)
     if (!object || key.plugin.empty()) return std::nullopt;
     const auto* model = RE::fallout_cast<const RE::TESModel*>(form);
     const char* path = model ? model->GetModel() : nullptr;
-    // Turrets are actors: the loader builds them from their race and template, not a model path.
     if ((!path || !*path) && !object->Is(RE::ENUM_FORM_ID::kNPC_)) return std::nullopt;
     return Bake{object->GetFormID(), BakedIconTexture(key.plugin, key.object, path ? path : "")};
 }
@@ -345,18 +364,23 @@ std::string Thumbnail(const RE::TESForm* form)
 {
     const auto bake = Describe(form);
     if (!bake) return {};
-    if (Baked(bake->texture)) return File(bake->texture).string();
+    if (Baked(bake->texture)) return pathtext::Utf8(File(bake->texture));
+    if (form->Is(RE::ENUM_FORM_ID::kNPC_)) return {};  // transfer::Preview loads no actors
     const std::lock_guard lock(mutex);
-    if (std::ranges::none_of(asked, [&](const Bake& old) { return old.texture == bake->texture; })) asked.push_back(*bake);
+    if (askedTextures.insert(bake->texture).second) asked.push_back(*bake);
     return {};
 }
 
-std::string Thumbnail(const RE::BGSConstructibleObject* recipe, const RE::TESForm* object)
+std::string Thumbnail(const RE::BGSConstructibleObject* recipe, const RE::TESForm* object) { return Thumbnail(Pictured(recipe, object)); }
+
+const RE::TESForm* Pictured(const RE::BGSConstructibleObject* recipe, const RE::TESForm* object)
 {
     // FO4's workshop bar shows the recipe's menu art instead of the object when it has one.
     static REL::Relocation<RE::BGSArtObject* (*)(const RE::BGSConstructibleObject*)> menuArt{ids::Workshop::GetMenuArt};
-    const auto* art = recipe ? menuArt(recipe) : nullptr;
-    return Thumbnail(art ? art : object ? object : recipe ? recipe->GetCreatedItem() : nullptr);
+    const RE::BGSArtObject* art = recipe ? menuArt(recipe) : nullptr;
+    const auto* made = object ? object : recipe ? recipe->GetCreatedItem() : nullptr;
+    if (const auto* npc = !art && made ? made->As<RE::TESNPC>() : nullptr) art = ArtOf(*npc);
+    return art ? art : made;
 }
 
 bool Baked(const std::string& texture)
@@ -376,6 +400,7 @@ void Tick()
     if (!asked.empty()) {
         wanted.assign(std::make_move_iterator(asked.begin()), std::make_move_iterator(asked.end()));
         asked.clear();
+        askedTextures.clear();
     }
     Step();
 }
@@ -385,6 +410,7 @@ void Stop()
     const std::lock_guard lock(mutex);
     wanted.clear();
     asked.clear();
+    askedTextures.clear();
     job.reset();
     readback.Release();
     loader.Close();

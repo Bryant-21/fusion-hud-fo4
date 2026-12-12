@@ -1,4 +1,6 @@
 #pragma once
+#include "fusionhud/HudExtras.h"
+
 #include <optional>
 #include <array>
 #include <cmath>
@@ -34,10 +36,12 @@ struct Marker {
     int relativeHeight{};
     std::string questText;
     int questCount{};
+    bool mainQuest{};
+    bool pet{};
 };
 
 struct Capture {
-    std::optional<float> hpFlashOpacity, apFlashOpacity, critFlashOpacity;
+    std::optional<float> hpFlashOpacity, radsFlashOpacity, apFlashOpacity, critFlashOpacity;
     // Each widget's own fade (HUDComponentBase steps the clip's alpha) times its group's, in Fades' order.
     struct Fades {
         float hp{1}, rads{1}, ap{1}, ammo{1}, explosives{1}, effects{1}, enemy{1}, stealth{1}, crit{1}, rollover{1};
@@ -46,7 +50,7 @@ struct Capture {
     std::vector<Marker> markers;
     double compassRadius{};  // (CompassBar_mc.width - 2) / 2 without other mods' clips in it, the x the engine pins quest markers at; 0 if unread
     bool enemyShown{}, enemySkull{}, enemyLegendary{};
-    float enemyPercent{};
+    float enemyPercent{}, enemyPreview{-1};
     std::string enemyName;
     std::string stealthText;
     float stealthSpread{1};   // the meter's eased bracket gap / 70 (0..1)
@@ -80,7 +84,8 @@ struct Explosive {
 };
 
 struct LootRow {
-    std::string text, components;
+    std::string text;
+    std::vector<fusionui::screens::hud::HoverComponent> components;
     int count{1};
     bool selected{};
     // QuickContainerItemData flags (FO4's names).
@@ -90,6 +95,12 @@ struct LootRow {
     double weight{-1}, value{-1};
     int glyph{-1};  // iconclass::Glyph (B21IconType); < 0 none
     bool locked{};
+    float damage{-1}, armor{-1};
+    std::string ammo;
+    int ammoCount{-1};
+    std::string favoriteKey;
+    std::uint32_t radBadge{};
+    std::vector<std::pair<std::string, std::string>> cardRows;  // label, value
 };
 
 struct QuickLoot {
@@ -152,10 +163,21 @@ struct Widgets {
 };
 Widgets ReadWidgets(Scaleform::GFx::Value& root);
 
+struct Found {
+    std::optional<std::vector<Scaleform::GFx::Value>> compassBar;
+    std::vector<Scaleform::GFx::Value> floating;  // FloatingQuestMarkerBase's B21 markers, shown or not
+    int floatingShown{}, floatingLeased{};
+    std::string floatingUnleased;
+};
+
 // `root` is HUDMenu's root; `powerArmorCompass` is PowerArmorHUDMenu's CompassWidget_mc while the player is in
 // power armor (HUDMenu's own compass is hidden then). nullopt when a stock clip the HUD needs is missing.
-std::optional<Capture> Read(Scaleform::GFx::Value& root, Scaleform::GFx::Value* powerArmorCompass, bool hold);
+std::optional<Capture> Read(Scaleform::GFx::Value& root, Scaleform::GFx::Value* powerArmorCompass, bool hold, Found& found);
 // hudrules::LeaseAround on a stock clip; a child from another movie than the clip's is foreign.
 bool StockParts(Scaleform::GFx::Value& clip, int levels, std::vector<Scaleform::GFx::Value>& out);
-Extras ReadExtras(Scaleform::GFx::Value& root);
+// The children of HUDCrosshair_mc's colour-quad clips (CrosshairClips_mc and the four ticks), not the clips: FO4
+// composites the HUD only inside those quads, and HUDFramework hosts its widgets under the crosshair and stretches the
+// quads over them. False when a clip is missing.
+bool CrosshairArt(Scaleform::GFx::Value& crosshair, std::vector<Scaleform::GFx::Value>& out);
+Extras ReadExtras(Scaleform::GFx::Value& root, Found& found);
 }

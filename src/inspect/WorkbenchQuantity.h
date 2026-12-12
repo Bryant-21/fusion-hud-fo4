@@ -10,6 +10,8 @@ namespace fusionhud::inspect::quantity {
     void Install();
     // Each ExamineConfirmMenu frame (main thread): true when a run answered this confirm itself, so it stays hidden.
     bool OnConfirmFrame(RE::IMenu& confirm);
+    // Main thread: the next confirm is a run's to answer (a later step, or a free build), so it never shows.
+    bool Answering();
     // The confirm panel's subtitle while the player answers a run's first step ("x 5"); empty otherwise. Main thread.
     std::string Subtitle();
 }

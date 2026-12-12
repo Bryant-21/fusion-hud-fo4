@@ -4,7 +4,9 @@
 #include "hud/Style.h"
 #include "hud/UiText.h"
 #include "pipboy/core/Keys.h"
+#include "fusionui/Keybindings.h"
 #include "fusionui/Settings.h"
+#include "fusionui/modern/SkinWidgets.h"
 #include "fusionui/modern/Theme.h"
 #include "fusionui/modern/Widgets.h"
 
@@ -61,7 +63,7 @@ namespace fusionhud::settingsview {
         }
 
         bool On(const Document& document, const config::Feature& feature) {
-            return std::ranges::any_of(feature.masters, [&](const config::Setting& row) { return Flag(document, row); });
+            return feature.masters.empty() || std::ranges::any_of(feature.masters, [&](const config::Setting& row) { return Flag(document, row); });
         }
 
         bool ForcedOff(const config::Feature& feature, config::Elements mode) {
@@ -70,6 +72,15 @@ namespace fusionhud::settingsview {
                 for (const auto& o : overrides)
                     if (o.section == row.section && o.key == row.key && !o.value) return true;
             return false;
+        }
+
+        const config::Setting* StandDownRow(const config::Feature& feature) {
+            return feature.standDown.empty() ? nullptr : config::Find(feature.section, feature.standDown);
+        }
+
+        bool StoodDown(const Document& document, const config::Feature& feature) {
+            const auto* row = StandDownRow(feature);
+            return row && Flag(document, *row);
         }
 
         bool Restarts(const config::Feature& feature) {
@@ -95,43 +106,185 @@ namespace fusionhud::settingsview {
             return true;
         }
 
+        // "turn off the crosshair" asks for "crosshair".
+        std::string WithoutFiller(std::string_view query) {
+            static constexpr std::array<std::string_view, 18> kFiller{"hide", "show", "turn", "off", "on", "disable", "enable", "remove", "change",
+                                                                      "set", "how", "to", "the", "my", "in", "of", "a", "option"};
+            std::string out;
+            for (std::size_t at = 0; at < query.size();) {
+                const auto end = std::min(query.find(' ', at), query.size());
+                const auto word = query.substr(at, end - at);
+                const bool filler = std::ranges::any_of(kFiller, [&](std::string_view f) { return word.size() == f.size() && Contains(word, f); });
+                if (!word.empty() && !filler) out += (out.empty() ? "" : " ") + std::string(word);
+                at = end + 1;
+            }
+            return out;
+        }
+
+        // The shown words, the English ones (players search what they read online) and what else players call it.
+        std::string SearchText(const config::Words& name, const config::Words& help, std::string_view words) {
+            auto text = std::format("{} {} {} {} {}", name.Shown(), help.Shown(), std::string_view(name), std::string_view(help), words);
+            if (Contains(text, "color")) text += " colour colours";
+            return text;
+        }
+
+        std::string RowText(const config::Setting& row) {
+            return SearchText(row.label, row.help, config::SearchWords(std::format("{}/{}", row.section, row.key)));
+        }
+
         std::string RowText(const config::Feature& feature, std::string_view group, const config::Setting& row) {
-            return std::format("{} {} {} {}", feature.name.Shown(), group, row.label.Shown(), row.help.Shown());
+            return std::format("{} {} {} {}", feature.name.Shown(), std::string_view(feature.name), group, RowText(row));
+        }
+
+        std::string FeatureText(const config::Feature& feature) {
+            return SearchText(feature.name, feature.summary, config::SearchWords(feature.id)) + ' ' + CategoryTitle(feature.category);
+        }
+
+        std::string EngineText(std::string_view label, std::string_view help) {
+            return std::format("{} {} {} {}", enginesettings::Shown(label), label, help.empty() ? std::string{} : enginesettings::Shown(help),
+                               config::SearchWords(label));
+        }
+
+        int CategoryIndex(std::string_view id) {
+            const auto categories = config::Categories();
+            for (std::size_t i = 0; i < categories.size(); ++i)
+                if (categories[i].id == id) return static_cast<int>(i);
+            return -1;
+        }
+
+        std::string FeatureNames(std::string_view category) {
+            std::string names;
+            for (const auto& feature : config::Features())
+                if (feature.category == category) names += (names.empty() ? "" : ", ") + feature.name.Shown();
+            return names;
+        }
+
+        // Players switch looks often, so these list every choice as a button where w::Segmented would be a dropdown.
+        bool OneClick(const config::Setting& row) { return row.section == "General" && (row.key == "sStyle" || row.key == "sColorScheme"); }
+
+        int ButtonChoice(const std::vector<const char*>& labels, int selected) {
+            namespace skin = w::skin;
+            const float gap = theme::Px(6);
+            int clicked = -1;
+            // Skinned buttons are shorter than a row's name line.
+            float top = ImGui::GetCursorPosY() + (skin::Active() ? std::max(0.0F, (ImGui::GetFrameHeight() - skin::S(22)) / 2) : 0);
+            for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+                const char* label = labels[static_cast<std::size_t>(i)];
+                const float width = skin::Active() ? skin::ButtonWidth(label) : ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
+                if (i > 0) {
+                    ImGui::SameLine(0, gap);
+                    if (ImGui::GetContentRegionAvail().x < width) {
+                        ImGui::NewLine();
+                        top = ImGui::GetCursorPosY();
+                    }
+                }
+                ImGui::SetCursorPosY(top);
+                ImGui::PushID(i);
+                if (i == selected ? w::Primary(label) : w::Button(label)) clicked = i;
+                ImGui::PopID();
+            }
+            return clicked;
+        }
+
+        // [General] rows on the overview; the others are on Look & Colors.
+        bool OnOverview(std::string_view key) { return key == "sElements" || key == "hud.layout"; }
+
+        bool Changed(const Document& document, const config::Setting& row) {
+            const std::string section(row.section), key(row.key);
+            switch (row.kind) {
+            case config::Kind::Toggle: return Flag(document, row) != (row.fallback == "1");
+            case config::Kind::Int: return document.GetInt(section, key, std::atoi(row.fallback.data())) != std::atoi(row.fallback.data());
+            case config::Kind::Float: {
+                const double fallback = std::strtod(row.fallback.data(), nullptr);
+                return std::abs(document.GetFloat(section, key, fallback) - fallback) > 0.001;
+            }
+            case config::Kind::Choice:
+                if (key.starts_with('i')) return document.GetInt(section, key, std::atoi(row.fallback.data())) != std::atoi(row.fallback.data());
+                return document.GetString(section, key, Fallback(row)) != row.fallback;
+            case config::Kind::Key:
+            case config::Kind::Text:
+            case config::Kind::ColorSet:
+            case config::Kind::IconSource:
+            case config::Kind::Highlight: return document.GetString(section, key, Fallback(row)) != row.fallback;
+            case config::Kind::Color:
+                for (int i = 0; i < 3; ++i)
+                    if (const auto value = Channel(row.fallback, i); document.GetInt(section, key + "RGB"[i], value) != value) return true;
+                return false;
+            default: return false;
+            }
+        }
+
+        // A page of the overview: icon, name and what is on it. True when pressed.
+        bool Tile(const config::Category& category, std::string what, float width) {
+            namespace sk = w::skin;
+            const float height = theme::Px(58), size = ImGui::GetFontSize(), textX = theme::Px(52);
+            const ImU32 accent = sk::Active() ? sk::P().accent : theme::Accent, dim = sk::Active() ? sk::P().dim : theme::Muted;
+            const ImU32 ink = sk::Active() ? sk::P().text : theme::Text;
+            const auto min = ImGui::GetCursorScreenPos();
+            const ImVec2 max{min.x + width, min.y + height};
+            const bool pressed = ImGui::InvisibleButton("##tile", {width, height}, ImGuiButtonFlags_EnableNav);
+            const bool hovered = ImGui::IsItemHovered();
+            const auto fits = [&](const std::string& text) { return ImGui::CalcTextSize(text.c_str()).x <= width - textX - theme::Px(34); };
+            while (!fits(what)) {
+                const auto comma = what.rfind(", ");
+                if (comma == std::string::npos) break;
+                what = what.substr(0, comma) + (fits(what.substr(0, comma) + ", ...") ? ", ..." : "");
+                if (what.ends_with("...")) break;
+            }
+            auto* list = ImGui::GetWindowDrawList();
+            list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 90));
+            list->AddRect(min, max, hovered ? accent : ImGui::ColorConvertFloat4ToU32({0.5F, 0.5F, 0.5F, 0.35F}));
+            auto* icons = theme::CurrentFonts().body;
+            list->AddText(icons, size * 1.15F, {min.x + theme::Px(16), (min.y + max.y - size * 1.15F) / 2}, accent, category.icon.data());
+            list->PushClipRect(min, {max.x - theme::Px(26), max.y}, true);
+            list->AddText({min.x + textX, min.y + height / 2 - size - theme::Px(3)}, ink, category.title.Shown().c_str());
+            list->AddText({min.x + textX, min.y + height / 2 + theme::Px(3)}, dim, what.c_str());
+            list->PopClipRect();
+            list->AddText({max.x - theme::Px(20), (min.y + max.y - size) / 2}, accent, "\xE2\x80\xBA");
+            return pressed;
         }
 
         std::string FocusId(std::string_view section, std::string_view key) { return std::format("{}/{}", section, key); }
 
-        // A row of the game's own Settings, edited in place: the INI value is the only state, so the two always agree.
+        std::optional<enginesettings::Row> GameOff(const Host& host, const config::Feature& feature) {
+            auto row = !feature.gameSwitch.empty() && host.engineRow ? host.engineRow(feature.gameSwitch) : std::nullopt;
+            return row && row->selected == 0 ? std::move(row) : std::nullopt;
+        }
+
+        // A row of the game's own Settings, edited in place: the saved value is the only state, so the two always agree.
         void EngineRow(const Host& host, std::string_view label) {
             const auto row = host.engineRow ? host.engineRow(label) : std::nullopt;
             if (!row) return;
             const auto& [definition, selected] = *row;
             ImGui::PushID(definition.label.data(), definition.label.data() + definition.label.size());
+            w::BeginRow(enginesettings::Shown(definition.label));
             if (definition.control == enginesettings::Control::Checkbox) {
                 bool on = selected == 1;
-                if (w::Switch(enginesettings::Shown(definition.label).c_str(), on)) host.engineApply(definition.choices[on ? 0 : 1]);
+                if (w::Switch("##engine", on)) host.engineApply(definition.choices[on ? 0 : 1], true);
             } else {
                 std::vector<std::string> names;
                 for (const auto& choice : definition.choices) names.push_back(enginesettings::Shown(choice.label));
                 std::vector<const char*> labels;
                 for (const auto& name : names) labels.push_back(name.c_str());
-                w::Muted(enginesettings::Shown(definition.label));
                 if (const int picked = w::Segmented("##engine", labels, static_cast<int>(selected)); picked >= 0 && static_cast<std::size_t>(picked) != selected)
-                    host.engineApply(definition.choices[static_cast<std::size_t>(picked)]);
+                    host.engineApply(definition.choices[static_cast<std::size_t>(picked)], true);
             }
-            if (!definition.help.empty()) w::Muted(enginesettings::Shown(definition.help));
+            w::EndRow(definition.help.empty() ? std::string{} : enginesettings::Shown(definition.help));
             ImGui::PopID();
         }
 
-        // A picker over an engine colour: a drag is applied once the mouse is up, then held for a second while the game
-        // thread writes it, so the picker does not snap back to the old value in between.
+        // A drag in a picker shows its color this often, in seconds.
+        constexpr double kLive = 0.1;
+
+        // A picker over an engine colour: a drag shows as it goes and is saved once the mouse is up, then held for a second while
+        // the game thread writes it, so the picker does not snap back to the old value in between.
         void EngineColorRow(const Host& host, const enginesettings::ColorTarget& target, const std::function<void()>& openScheme) {
             const auto current = host.engineColor ? host.engineColor(target) : std::nullopt;
             if (!current) return;
             struct Edit {
                 std::array<float, 3> rgb;
-                bool dragging;
-                double until;
+                bool dragging{};
+                double until{};
             };
             static std::unordered_map<std::string_view, Edit> edits;
             auto rgb = *current;
@@ -141,18 +294,28 @@ namespace fusionhud::settingsview {
             }
             const bool hud = target.label == enginesettings::kColors.front().label;
             ImGui::PushID(target.label.data(), target.label.data() + target.label.size());
-            w::Muted(enginesettings::Shown(target.label));
             if (hud && host.hudColorIgnored && host.hudColorIgnored()) {
                 w::Callout(fusionhud::i18n::Text("$FusionHUD_OptHudColorIgnored",
-                                           "Color Scheme is Fallout 76 or Starfield, so Fusion HUD draws that game's own colours and ignores this one. Set Color Scheme to HUD or Dark to use it."),
+                                           "Color Scheme is Fallout 76 or Starfield, or a Custom one with its own Main color, so Fusion HUD ignores this color. Set Color Scheme to HUD or Dark to use it."),
                            w::Tone::Warn);
                 if (w::Button((fusionhud::i18n::Text("$FusionHUD_OptSetColorScheme", "Set Color Scheme") + " \xE2\x80\xBA").c_str())) openScheme();
             }
-            if (w::ColorChooser("##engineColor", rgb, target.fallback, !hud)) edits[target.label] = {rgb, true, 0};
-            if (const auto found = edits.find(target.label);
-                found != edits.end() && found->second.dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                host.engineApply(enginesettings::ColorChoice(target, found->second.rgb));
-                found->second = {found->second.rgb, false, ImGui::GetTime() + 1.0};
+            w::BeginRow(enginesettings::Shown(target.label));
+            const bool edited = w::ColorChooser("##engineColor", rgb, target.fallback, !hud);
+            w::EndRow();
+            if (edited) {
+                auto& edit = edits[target.label];
+                edit.rgb = rgb;
+                if (!std::exchange(edit.dragging, true)) edit.until = 0;
+            }
+            if (const auto found = edits.find(target.label); found != edits.end() && found->second.dragging) {
+                auto& edit = found->second;
+                const bool released = !ImGui::IsMouseDown(ImGuiMouseButton_Left);
+                if (released || ImGui::GetTime() >= edit.until) {
+                    host.engineApply(enginesettings::ColorChoice(target, edit.rgb), released);
+                    edit.dragging = !released;
+                    edit.until = ImGui::GetTime() + (released ? 1.0 : kLive);
+                }
             }
             ImGui::PopID();
         }
@@ -175,32 +338,53 @@ namespace fusionhud::settingsview {
                 const auto byte = [](float x) { return static_cast<int>(std::lround(std::clamp(x, 0.0F, 1.0F) * 255.0F)); };
                 return std::format("{:02X}{:02X}{:02X}", byte(c[0]), byte(c[1]), byte(c[2]));
             };
-            w::Wrapped(label);
+            w::BeginRow(label, custom != 0);
             const auto automaticName = fusionhud::i18n::Text("$FusionHUD_OptAutomatic", "Automatic");
             const auto customName = fusionhud::i18n::Text("$FusionHUD_OptCustom", "Custom");
             const char* modes[] = {automaticName.c_str(), customName.c_str()};
             if (const int picked = w::Segmented("##highlightMode", modes, custom ? 1 : 0); picked >= 0 && (picked == 1) != (custom != 0))
                 Write(host, row, key, picked == 1 ? hex(toFloats(automatic)) : "auto");
             static std::optional<std::array<float, 3>> dragging;
+            static double next = 0;
             auto shown = dragging.value_or(toFloats(custom ? custom : automatic));
             if (w::ColorChooser("##highlight", shown, toFloats(automatic), false)) dragging = shown;
-            if (dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                Write(host, row, key, hex(*dragging));
-                dragging.reset();
+            const bool released = !ImGui::IsMouseDown(ImGuiMouseButton_Left);
+            if (dragging && (released || ImGui::GetTime() >= next)) {
+                if (const auto value = hex(*dragging); value != document.GetString(section, key, "")) Write(host, row, key, value);
+                next = ImGui::GetTime() + kLive;
+                if (released) dragging.reset();
             }
-            w::Muted(row.help.Shown());
+            w::EndRow(row.help.Shown());
         }
 
         void ColorSetRow(const Host& host, const Document& document, const config::Setting& row, const std::string& label) {
             const std::string key(row.key), section(row.section);
             const auto current = document.GetString(section, key, Fallback(row));
-            w::Wrapped(label);
+            w::BeginRow(label, current != Fallback(row));
             ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, theme::Px(480)));
             if (ImGui::BeginCombo("##colorset", current.c_str())) {
                 for (const auto& name : host.colorSets())
                     if (ImGui::Selectable(name.c_str(), name == current)) Write(host, row, key, name);
                 ImGui::EndCombo();
             }
+            w::EndRow(row.help.Shown());
+        }
+
+        void IconSourceRow(const Host& host, const Document& document, const config::Setting& row, const std::string& label) {
+            const std::string key(row.key), section(row.section);
+            const auto current = document.GetString(section, key, Fallback(row));
+            std::vector<std::pair<std::string, std::string>> choices{{"auto", i18n::Text("$FusionHUD_OptInstalledLibraries", "Installed Libraries")}};
+            if (host.iconLibraries)
+                for (auto& name : host.iconLibraries()) choices.emplace_back(name, name);
+            const auto shown = std::ranges::find(choices, current, &std::pair<std::string, std::string>::first);
+            w::BeginRow(label, current != Fallback(row));
+            ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, theme::Px(480)));
+            if (ImGui::BeginCombo("##iconsource", shown != choices.end() ? shown->second.c_str() : current.c_str())) {
+                for (const auto& [value, name] : choices)
+                    if (ImGui::Selectable(name.c_str(), value == current)) Write(host, row, key, value);
+                ImGui::EndCombo();
+            }
+            w::EndRow(row.help.Shown());
         }
 
         void SetFeature(const Host& host, const config::Feature& feature, bool on) {
@@ -215,29 +399,48 @@ namespace fusionhud::settingsview {
         category_ = category;
         feature_ = feature;
         query_[0] = '\0';
+        focus_.clear();
     }
 
     void View::OpenFeature(std::string_view id, std::string_view section, std::string_view key) {
         const config::Feature* found{};
         for (const auto& feature : config::Features())
             if (feature.id == id) found = &feature;
-        ShowPage(found ? category_ : -1, found);
+        ShowPage(found ? CategoryIndex(found->category) : -1, found);
         focus_ = key.empty() ? std::string{} : FocusId(section, key);
         scrollToFocus_ = true;
         flash_ = 2.0F;
     }
 
+    void View::OpenGlobal(std::string_view key) {
+        OpenFeature({}, key.find('.') == std::string_view::npos ? "General" : "", key);
+        if (!OnOverview(key)) category_ = CategoryIndex("look");
+    }
+
+    bool View::Focused(std::string_view section, std::string_view key) const { return flash_ > 0 && focus_ == FocusId(section, key); }
+
     std::vector<fusionui::SettingsEntry> SettingsIndex() {
         std::vector<fusionui::SettingsEntry> entries;
         const auto add = [&](const config::Setting& row, std::string_view where, std::string_view feature) {
             if (row.label.empty()) return;
-            entries.push_back({row.label.Shown(), std::string(where), row.help.Shown(), std::format("{}|{}|{}", feature, row.section, row.key)});
+            entries.push_back({row.label.Shown(), std::string(where), RowText(row), std::format("{}|{}|{}", feature, row.section, row.key)});
         };
-        for (const auto& row : config::Globals()) add(row, fusionhud::i18n::Text("$General", "General"), "");
-        const auto features = fusionhud::i18n::Text("$FusionHUD_OptFeatures", "Features");
+        const auto look = CategoryTitle("look");
+        for (const auto& row : config::Globals()) add(row, look, "");
+        // A game setting or color has no feature: its page is "#<category>".
+        const auto engine = [&](std::string_view label, std::string_view where, std::string_view page) {
+            entries.push_back({enginesettings::Shown(label), std::string(where), EngineText(label, {}), std::string(page)});
+        };
+        for (const auto& target : enginesettings::kColors) {
+            const auto name = std::format("{}: {}", fusionhud::i18n::Text("$FusionHUD_OptInterfaceColors", "Interface Colors"), enginesettings::Shown(target.label));
+            entries.push_back({name, look, std::format("{} color colour", target.label), "#look||"});
+        }
+        for (const auto& category : config::Categories())
+            for (const auto label : category.engineRows) engine(label, category.title.Shown(), std::format("#{}||", category.id));
         for (const auto& feature : config::Features()) {
             const auto name = feature.name.Shown();
-            entries.push_back({name, features, feature.summary.Shown(), std::format("{}||", feature.id)});
+            entries.push_back({name, CategoryTitle(feature.category), FeatureText(feature), std::format("{}||", feature.id)});
+            for (const auto label : feature.engineRows) engine(label, name, std::format("{}||", feature.id));
             for (const auto& row : feature.masters) add(row, name, feature.id);
             for (const auto& group : feature.groups)
                 for (const auto& row : group.settings) add(row, name, feature.id);
@@ -248,8 +451,11 @@ namespace fusionhud::settingsview {
     void View::OpenSearchTarget(std::string_view page) {
         const auto first = page.find('|'), second = page.find('|', first + 1);
         if (first == std::string_view::npos || second == std::string_view::npos) return;
+        const auto feature = page.substr(0, first);
         query_[0] = '\0';
-        OpenFeature(page.substr(0, first), page.substr(first + 1, second - first - 1), page.substr(second + 1));
+        if (feature.starts_with('#')) ShowPage(CategoryIndex(feature.substr(1)), nullptr);
+        else if (feature.empty()) OpenGlobal(page.substr(second + 1));
+        else OpenFeature(feature, page.substr(first + 1, second - first - 1), page.substr(second + 1));
     }
 
     void View::SetQuery(std::string_view query) {
@@ -260,14 +466,41 @@ namespace fusionhud::settingsview {
     }
 
     void View::DrawNavigation() {
+        namespace sk = w::skin;
         const bool searching = query_[0] != '\0';
-        if (w::NavigationItem("##features", fusionhud::i18n::Text("$FusionHUD_OptFeatures", "Features").c_str(), "\xEF\x87\x9E", !searching && !feature_ && category_ < 0)) ShowPage(-1, nullptr);
+        if (w::NavigationItem("##overview", fusionhud::i18n::Text("$FusionHUD_OptOverview", "Overview").c_str(), "\xEF\x80\x95", !searching && !feature_ && category_ < 0)) ShowPage(-1, nullptr);
         const auto categories = config::Categories();
         for (std::size_t i = 0; i < categories.size(); ++i) {
             const auto& category = categories[i];
-            const bool selected = !searching && (feature_ ? feature_->category == category.id : category_ == static_cast<int>(i));
-            ImGui::PushID(static_cast<int>(i));
-            if (w::NavigationItem("##category", category.title.Shown().c_str(), category.icon.data(), selected)) ShowPage(static_cast<int>(i), nullptr);
+            const int index = static_cast<int>(i);
+            // One page shows its features at a time, so every name is at most two clicks away and the list stays short.
+            const bool open = !searching && category_ == index;
+            const bool selected = open && !feature_;
+            ImGui::PushID(index);
+            if (w::NavigationItem("##category", category.title.Shown().c_str(), category.icon.data(), selected)) ShowPage(index, nullptr);
+            if (std::ranges::any_of(config::Features(), [&](const auto& feature) { return feature.category == category.id; })) {
+                const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                auto* list = ImGui::GetWindowDrawList();
+                const float y = (min.y + max.y) / 2;
+                if (sk::Active()) {
+                    sk::Caret(list, min.x + sk::S(sk::kNavCaretX), y, open, selected ? sk::P().inkOnSel : sk::P().text, false);
+                } else {
+                    const float size = theme::Px(theme::BodySize) * 0.8F;
+                    list->AddText(theme::CurrentFonts().body, size, {max.x - theme::Px(22), y - size / 2}, selected ? theme::SelectionText() : theme::Muted,
+                                  open ? fusionui::modern::icon::Down : fusionui::modern::icon::Right);
+                }
+            }
+            if (open) {
+                const float indent = sk::Active() ? theme::Px(16) : theme::Px(22);
+                ImGui::Indent(indent);
+                for (const auto& feature : config::Features()) {
+                    if (feature.category != category.id) continue;
+                    ImGui::PushID(feature.id.data(), feature.id.data() + feature.id.size());
+                    if (w::NavigationItem("##feature", feature.name.Shown().c_str(), nullptr, feature_ == &feature)) ShowPage(index, &feature);
+                    ImGui::PopID();
+                }
+                ImGui::Unindent(indent);
+            }
             ImGui::PopID();
         }
     }
@@ -280,24 +513,30 @@ namespace fusionhud::settingsview {
             if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) ShowPage((category_ + 2) % pages - 1, nullptr);
             if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) ShowPage((category_ + pages) % pages - 1, nullptr);
         }
+        activeSlider_.clear();
         ImGui::SetCursorPos({theme::Px(24), theme::Px(20)});
         ImGui::BeginChild("fusionHudSettings", {-theme::Px(24), -theme::Px(16)});
         if (std::exchange(resetScroll_, false)) ImGui::SetScrollY(0);
-        const auto document = host.load();
+        const auto shared = host.load();
+        const auto& document = *shared;
         if (query_[0]) DrawSearch(host, document);
         else if (feature_) DrawFeaturePage(host, document, *feature_);
+        else if (category_ >= 0) DrawCategory(host, document, config::Categories()[static_cast<std::size_t>(category_)]);
         else DrawOverview(host, document);
         ImGui::EndChild();
+        held_.Release(activeSlider_);
     }
 
     void View::DrawOverview(const Host& host, const Document& document) {
         const auto categories = config::Categories();
         const auto hints = Mode(document);
-        if (category_ < 0) {
-            w::Title(fusionhud::i18n::Text("$FusionHUD_OptFeatures", "Features"));
-            w::Muted(fusionhud::i18n::Text("$FusionHUD_OptFeaturesIntro", "Every Fusion HUD feature and its switch. Click a name for its options."));
-            w::Heading(fusionhud::i18n::Text("$General", "General"));
-            Rows(host, document, config::Globals(), hints);
+        const auto row = [&](std::string_view section, std::string_view key) {
+            if (const auto* found = config::Find(section, key)) Row(host, document, *found, hints);
+        };
+        {
+            w::Title("Fusion HUD");
+            w::Heading(fusionhud::i18n::Text("$FusionHUD_OptBasics", "Basics"));
+            row("General", "sElements");
             if (hints == config::Elements::Hints)
                 w::Callout(fusionhud::i18n::Text("$FusionHUD_OptHintsOnlyCallout",
                                            "Pip-Boy Hotkey Hints Only is on: every feature marked \"Off: Hints Only\" stays off until Fusion HUD Elements is On again. Its switch keeps your choice for then."),
@@ -306,27 +545,52 @@ namespace fusionhud::settingsview {
                 w::Callout(fusionhud::i18n::Text("$FusionHUD_OptHudOffCallout",
                                            "Fusion HUD is Off: it draws nothing, not even the Pip-Boy hotkey hints, and every feature marked \"Off: Fusion HUD Off\" stays off until Fusion HUD Elements is On again. Each switch keeps your choice."),
                            w::Tone::Warn);
-        } else {
-            w::Title(categories[static_cast<std::size_t>(category_)].title.Shown());
+            row("General", "sStyle");
+            row("General", "sColorScheme");
+            if (document.GetString("General", "sColorScheme", "hud") == fusionui::uicolors::kSchemeName &&
+                w::Button((fusionhud::i18n::Text("$FusionHUD_OptSetColorScheme", "Set Color Scheme") + " \xE2\x80\xBA").c_str()))
+                OpenGlobal("sColorScheme");
+            row("ContextualHUD", "bEnabled");
+            row("", "hud.layout");
         }
-        for (std::size_t i = 0; i < categories.size(); ++i) {
-            if (category_ >= 0 && static_cast<int>(i) != category_) continue;
-            if (category_ < 0) w::Heading(categories[i].title.Shown());
-            for (const auto label : categories[i].engineRows) EngineRow(host, label);
-            for (const auto& feature : config::Features())
-                if (feature.category == categories[i].id) FeatureRow(host, document, feature);
-            ImGui::Dummy({0, theme::Px(6)});
-            // Only on the category's own page: seven pickers would bury the Features overview.
-            if (categories[i].engineColors && category_ >= 0 && host.engineColor) {
-                w::Heading(fusionhud::i18n::Text("$FusionHUD_OptInterfaceColors", "Interface Colors"));
-                w::Muted(fusionhud::i18n::Text("$FusionHUD_OptInterfaceColorsIntro",
-                                         "The game's own colours. The HUD changes at once; the Pip-Boy and mod menus the next time they open."));
-                for (const auto& target : enginesettings::kColors) {
-                    EngineColorRow(host, target, [this] { OpenFeature({}, "General", "sColorScheme"); });
-                    if (&target == &enginesettings::kColors.front())
-                        if (const auto* highlight = config::Find("General", "sHighlightColor")) Row(host, document, *highlight, Mode(document));
-                }
-            }
+        const float width = ImGui::GetContentRegionAvail().x;
+        w::Heading(fusionhud::i18n::Text("$FusionHUD_OptAllSettings", "All Settings"));
+        const float gap = theme::Px(12);
+        const int columns = width > theme::Px(1150) ? 3 : width > theme::Px(760) ? 2 : 1;
+        const float tile = (width - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {gap, theme::Px(8)});
+        for (int i = 0; i < static_cast<int>(categories.size()); ++i) {
+            const auto& category = categories[static_cast<std::size_t>(i)];
+            if (i % columns) ImGui::SameLine();
+            ImGui::PushID(i);
+            auto what = FeatureNames(category.id);
+            if (what.empty())
+                for (const auto& setting : config::Globals())
+                    if (!OnOverview(setting.key)) what += (what.empty() ? "" : ", ") + setting.label.Shown();
+            if (Tile(category, std::move(what), tile)) ShowPage(i, nullptr);
+            ImGui::PopID();
+        }
+        ImGui::PopStyleVar();
+    }
+
+    void View::DrawCategory(const Host& host, const Document& document, const config::Category& category) {
+        w::Title(category.title.Shown());
+        const bool look = std::ranges::none_of(config::Features(), [&](const auto& feature) { return feature.category == category.id; });
+        if (look)
+            for (const auto& row : config::Globals())
+                if (!OnOverview(row.key)) Rows(host, document, {&row, 1}, Mode(document));
+        for (const auto label : category.engineRows) EngineRow(host, label);
+        for (const auto& feature : config::Features())
+            if (feature.category == category.id) FeatureRow(host, document, feature);
+        ImGui::Dummy({0, theme::Px(6)});
+        if (!category.engineColors || !host.engineColor) return;
+        w::Heading(fusionhud::i18n::Text("$FusionHUD_OptInterfaceColors", "Interface Colors"));
+        w::Muted(fusionhud::i18n::Text("$FusionHUD_OptInterfaceColorsIntro",
+                                 "The game's own colours. The HUD changes at once; the Pip-Boy and mod menus the next time they open."));
+        for (const auto& target : enginesettings::kColors) {
+            EngineColorRow(host, target, [this] { OpenGlobal("sColorScheme"); });
+            if (&target == &enginesettings::kColors.front())
+                if (const auto* highlight = config::Find("General", "sHighlightColor")) Row(host, document, *highlight, Mode(document));
         }
     }
 
@@ -339,9 +603,7 @@ namespace fusionhud::settingsview {
             ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, theme::Px(56));
             ImGui::TableNextRow(ImGuiTableRowFlags_None, theme::Px(44));
             ImGui::TableNextColumn();
-            ImGui::PushStyleColor(ImGuiCol_Text, theme::Text);
-            if (ImGui::Selectable(std::format("{}  \xE2\x80\xBA", feature.name.Shown()).c_str(), false)) ShowPage(category_, &feature);
-            ImGui::PopStyleColor();
+            if (ImGui::Selectable(std::format("{}  \xE2\x80\xBA", feature.name.Shown()).c_str(), false)) ShowPage(CategoryIndex(feature.category), &feature);
             if (ImGui::IsItemHovered()) w::Tooltip(fusionhud::i18n::Text("$FusionHUD_OptOpenItsOptions", "Open its options").c_str());
             w::Muted(feature.summary.Shown());
             ImGui::TableNextColumn();
@@ -350,12 +612,14 @@ namespace fusionhud::settingsview {
             if (const auto mode = Mode(document); ForcedOff(feature, mode)) {
                 const auto why = ModeName(mode);
                 w::Badge(std::vformat(fusionhud::i18n::Text("$FusionHUD_OptOffBecause", "Off: {}"), std::make_format_args(why)), w::Tone::Warn);
+            } else if (GameOff(host, feature) || StoodDown(document, feature)) {
+                w::Badge(std::vformat(fusionhud::i18n::Text("$FusionHUD_OptOffBecause", "Off: {}"), std::make_format_args("Fallout 4")), w::Tone::Warn);
             } else if (Restarts(feature)) {
                 w::Badge(fusionhud::i18n::Text("$FusionHUD_OptRestart", "Restart"), w::Tone::Neutral);
             }
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
-            if (w::Switch("##on", on)) SetFeature(host, feature, !on);
+            if (!feature.masters.empty() && w::Switch("##on", on)) SetFeature(host, feature, !on);
             if (feature.masters.size() > 1 && ImGui::IsItemHovered())
                 w::Tooltip(fusionhud::i18n::Text("$FusionHUD_OptSwitchesEveryPart", "Switches every part on or off; pick parts on its page.").c_str());
             ImGui::EndTable();
@@ -364,12 +628,10 @@ namespace fusionhud::settingsview {
     }
 
     void View::DrawFeaturePage(const Host& host, const Document& document, const config::Feature& feature) {
-        if (w::Button(("\xE2\x80\xB9 " + fusionhud::i18n::Text("$FusionHUD_OptFeatures", "Features")).c_str())) {
-            ShowPage(category_, nullptr);
+        if (w::Button(("\xE2\x80\xB9 " + CategoryTitle(feature.category)).c_str())) {
+            ShowPage(CategoryIndex(feature.category), nullptr);
             return;
         }
-        ImGui::SameLine();
-        w::Muted(CategoryTitle(feature.category));
         const auto name = feature.name.Shown();
         w::Title(name);
         w::Muted(feature.summary.Shown());
@@ -381,20 +643,32 @@ namespace fusionhud::settingsview {
                            : fusionhud::i18n::Text("$FusionHUD_OptFeatureOffHintsOnly",
                                              "Pip-Boy Hotkey Hints Only switches this feature off; these settings apply once Fusion HUD Elements is On."),
                        w::Tone::Warn);
+        if (const auto off = GameOff(host, feature)) {
+            w::Callout(fusionhud::i18n::Text("$FusionHUD_OptGameSwitchOff", "This is switched off in Fallout 4's own settings, so Fusion HUD hides it too."),
+                       w::Tone::Warn);
+            if (w::Button(fusionhud::i18n::Text("$FusionHUD_OptGameSwitchTurnOn", "Turn On in Fallout 4").c_str()))
+                host.engineApply(off->definition.choices[1], true);
+        }
         ImGui::Dummy({0, theme::Px(4)});
+        const auto* standDown = StandDownRow(feature);
+        if (standDown) {
+            Rows(host, document, {standDown, 1}, hints);
+            if (Flag(document, *standDown)) return;
+        }
         Rows(host, document, feature.masters, hints);
         const bool on = On(document, feature);
-        if (!on && !feature.groups.empty())
-            w::Callout(std::vformat(fusionhud::i18n::Text("$FusionHUD_OptFeatureIsOff", "{} is off: the settings below take effect once it is switched on."),
-                                    std::make_format_args(name)),
+        // A row that a search result opened shows even while its feature is off.
+        const auto shown = [&](const config::Group& group) {
+            return on || group.independent || std::ranges::any_of(group.settings, [&](const auto& row) { return focus_ == FocusId(row.section, row.key); });
+        };
+        const auto switched = feature.masters.size() == 1 ? feature.masters.front().label.Shown() : name;
+        if (!std::ranges::all_of(feature.groups, shown))
+            w::Callout(std::vformat(fusionhud::i18n::Text("$FusionHUD_OptSwitchOnForMore", "{} is off. Switch it on to see all of its settings."),
+                                    std::make_format_args(switched)),
                        w::Tone::Neutral);
         for (const auto& group : feature.groups) {
-            // Rows stay editable with the feature off (the callout above says so); FusionUI's widgets draw their own
-            // colours, so a style alpha would not grey them anyway.
-            const auto title = group.title.Shown();
-            w::Heading(!on && !group.independent
-                           ? std::vformat(fusionhud::i18n::Text("$FusionHUD_OptGroupFeatureOff", "{} (feature off)"), std::make_format_args(title))
-                           : title);
+            if (!shown(group) || (standDown && group.settings.data() == standDown)) continue;
+            w::Heading(group.title.Shown());
             Rows(host, document, group.settings, hints);
         }
         if (!feature.engineRows.empty()) {
@@ -405,17 +679,21 @@ namespace fusionhud::settingsview {
     }
 
     void View::DrawSearch(const Host& host, const Document& document) {
-        const std::string_view query = query_;
-        const auto hints = Mode(document);
         w::Title(fusionhud::i18n::Text("$FusionHUD_OptSearchResults", "Search Results"));
-        const auto general = fusionhud::i18n::Text("$General", "General");
+        if (DrawMatches(host, document, query_)) return;
+        if (const auto query = WithoutFiller(query_); !query.empty() && query != query_ && DrawMatches(host, document, query)) return;
+        w::EmptyState(fusionhud::i18n::Text("$FusionHUD_OptNoMatches", "No feature or setting matches. Try fewer words."));
+    }
+
+    bool View::DrawMatches(const Host& host, const Document& document, std::string_view query) {
+        const auto hints = Mode(document);
         bool any = false;
         std::vector<const config::Setting*> globals;
         for (const auto& row : config::Globals())
-            if (Matches(std::format("{} {} {}", general, row.label.Shown(), row.help.Shown()), query)) globals.push_back(&row);
+            if (Matches(CategoryTitle("look") + ' ' + RowText(row), query)) globals.push_back(&row);
         if (!globals.empty()) {
             any = true;
-            w::Heading(general);
+            w::Heading(CategoryTitle("look"));
             for (const auto* row : globals) Row(host, document, *row, hints);
         }
         for (const auto& feature : config::Features()) {
@@ -427,7 +705,7 @@ namespace fusionhud::settingsview {
                 for (const auto& row : group.settings)
                     if (row.kind != config::Kind::Link && Matches(RowText(feature, title, row), query)) hits.emplace_back(&row, title);
             }
-            const bool named = Matches(std::format("{} {} {}", feature.name.Shown(), feature.summary.Shown(), CategoryTitle(feature.category)), query);
+            const bool named = Matches(FeatureText(feature), query);
             if (!named && hits.empty()) continue;
             any = true;
             FeatureRow(host, document, feature);
@@ -444,7 +722,7 @@ namespace fusionhud::settingsview {
         }
         const auto engineHit = [&](const std::string& owner, std::string_view label) {
             const auto row = host.engineRow ? host.engineRow(label) : std::nullopt;
-            if (!row || !Matches(std::format("{} {} {}", owner, enginesettings::Shown(label), enginesettings::Shown(row->definition.help)), query))
+            if (!row || !Matches(owner + ' ' + EngineText(label, row->definition.help), query))
                 return;
             any = true;
             w::Heading(owner);
@@ -460,25 +738,36 @@ namespace fusionhud::settingsview {
             if (!host.engineColor || !Matches(std::format("{} {} color colour", colors, enginesettings::Shown(target.label)), query)) continue;
             any = true;
             if (!std::exchange(colorHeading, true)) w::Heading(colors);
-            EngineColorRow(host, target, [this] { OpenFeature({}, "General", "sColorScheme"); });
+            EngineColorRow(host, target, [this] { OpenGlobal("sColorScheme"); });
         }
-        if (!any) w::EmptyState(fusionhud::i18n::Text("$FusionHUD_OptNoMatches", "No feature or setting matches. Try fewer words."));
+        return any;
     }
 
     void View::Rows(const Host& host, const Document& document, std::span<const config::Setting> rows, config::Elements hints) {
         // Highlight rows live with the interface colour pickers, not in their table's list.
         for (const auto& row : rows)
-            if (row.kind != config::Kind::Highlight) Row(host, document, row, hints);
+            if (row.kind != config::Kind::Highlight) {
+                Row(host, document, row, hints);
+                if (row.key == "sColorScheme" && document.GetString("General", "sColorScheme", "hud") == fusionui::uicolors::kSchemeName)
+                    fusionui::uicolors::Editor();
+            }
     }
 
-    void View::Row(const Host& host, const Document& document, const config::Setting& row, config::Elements hints) {
-        ImGui::PushID(row.key.data(), row.key.data() + row.key.size());
-        const std::string label = config::DisplayLabel(row, hints), key(row.key), section(row.section);
+    void View::Row(const Host& host, const Document& document, const config::Setting& row, config::Elements hints, const std::string& name) {
+        if (row.kind == config::Kind::Link)
+            if (const auto* target = config::Find(row.section, row.key)) return Row(host, document, *target, hints, row.label.Shown());
+        // Section and key: the Item Lists page links three sections' bListEnhancements.
+        ImGui::PushID(FocusId(row.section, row.key).c_str());
+        const std::string label = name.empty() ? config::DisplayLabel(row, hints) : name, key(row.key), section(row.section);
         const auto top = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        const bool ownRow = row.kind == config::Kind::ColorSet || row.kind == config::Kind::IconSource || row.kind == config::Kind::Highlight;
+        // The layout button's name is on the button; what it does names its row.
+        if (!ownRow) w::BeginRow(row.kind == config::Kind::Action ? row.help.Shown() : label, Changed(document, row));
         switch (row.kind) {
         case config::Kind::Toggle: {
             const bool on = Flag(document, row);
-            if (w::Switch(label.c_str(), on)) Write(host, row, key, on ? "0" : "1");
+            if (w::Switch("##on", on)) Write(host, row, key, on ? "0" : "1");
             break;
         }
         case config::Kind::Choice: {
@@ -492,15 +781,14 @@ namespace fusionhud::settingsview {
                 labels.push_back(names[i].c_str());
                 if (row.choices[i].value == current) selected = static_cast<int>(i);
             }
-            w::Wrapped(label);
-            if (const int picked = w::Segmented("##choice", labels, selected); picked >= 0 && picked != selected)
+            if (const int picked = OneClick(row) ? ButtonChoice(labels, selected) : w::Segmented("##choice", labels, selected); picked >= 0 && picked != selected)
                 Write(host, row, key, std::string(row.choices[static_cast<std::size_t>(picked)].value));
             break;
         }
         case config::Kind::Color: {
-            w::Wrapped(label);
             static constexpr const char* kChannels[] = {"R", "G", "B"};
             static std::unordered_map<std::string, std::array<float, 3>> dragging;
+            static double next = 0;
             std::array<float, 3> rgb{}, fallback{};
             for (int i = 0; i < 3; ++i) {
                 fallback[i] = static_cast<float>(Channel(row.fallback, i)) / 255.0F;
@@ -509,28 +797,41 @@ namespace fusionhud::settingsview {
             const auto id = FocusId(section, key);
             if (const auto pending = dragging.find(id); pending != dragging.end()) rgb = pending->second;
             if (w::ColorChooser("##color", rgb, fallback)) dragging[id] = rgb;
-            if (const auto found = dragging.find(id); found != dragging.end() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            const bool released = !ImGui::IsMouseDown(ImGuiMouseButton_Left);
+            if (const auto found = dragging.find(id); found != dragging.end() && (released || ImGui::GetTime() >= next)) {
                 for (int i = 0; i < 3; ++i)
-                    Write(host, row, key + kChannels[i], std::to_string(std::lround(std::clamp(found->second[i], 0.0F, 1.0F) * 255.0F)));
-                dragging.erase(found);
+                    if (const auto value = std::lround(std::clamp(found->second[i], 0.0F, 1.0F) * 255.0F);
+                        value != document.GetInt(section, key + kChannels[i], -1))
+                        Write(host, row, key + kChannels[i], std::to_string(value));
+                next = ImGui::GetTime() + kLive;
+                if (released) dragging.erase(found);
             }
             break;
         }
         case config::Kind::Int: {
-            int value = static_cast<int>(document.GetInt(section, key, std::atoi(row.fallback.data())));
-            w::Wrapped(label);
-            if (w::SliderInt("##int", value, static_cast<int>(row.min), static_cast<int>(row.max))) Write(host, row, key, std::to_string(value));
+            const auto id = FocusId(section, key);
+            const auto held = held_.Held(id);
+            int value = held ? std::atoi(held->c_str()) : static_cast<int>(document.GetInt(section, key, std::atoi(row.fallback.data())));
+            if (w::SliderInt("##int", value, static_cast<int>(row.min), static_cast<int>(row.max)))
+                held_.Hold(id, std::to_string(value), [&host, row, key](const std::string& v) { Write(host, row, key, v); });
+            if (ImGui::IsItemActive()) activeSlider_ = id;
             break;
         }
         case config::Kind::Float: {
-            auto value = static_cast<float>(document.GetFloat(section, key, std::strtod(row.fallback.data(), nullptr)));
-            w::Wrapped(label);
+            const auto id = FocusId(section, key);
+            const auto held = held_.Held(id);
+            auto value = held ? std::strtof(held->c_str(), nullptr)
+                              : static_cast<float>(document.GetFloat(section, key, std::strtod(row.fallback.data(), nullptr)));
             if (w::SliderFloat("##float", value, static_cast<float>(row.min), static_cast<float>(row.max), "%.2f"))
-                Write(host, row, key, std::format("{:.2f}", value));
+                held_.Hold(id, std::format("{:.2f}", value), [&host, row, key](const std::string& v) { Write(host, row, key, v); });
+            if (ImGui::IsItemActive()) activeSlider_ = id;
             break;
         }
         case config::Kind::ColorSet:
             ColorSetRow(host, document, row, label);
+            break;
+        case config::Kind::IconSource:
+            IconSourceRow(host, document, row, label);
             break;
         case config::Kind::Highlight:
             HighlightRow(host, document, row, label);
@@ -538,11 +839,11 @@ namespace fusionhud::settingsview {
         case config::Kind::Key: {
             if (!row.modifiers) {
                 // shortcut: shows the stored "<virtual key>,0" binding read-only; rebinding is BACUP's dialog or the TOML.
-                w::Muted(std::format("{}: {}", label, document.GetString(section, key, Fallback(row))));
+                ImGui::AlignTextToFramePadding();
+                w::Muted(fusionui::keys::KeyName(fusionui::keys::FromVirtualKey(pipboy::keys::ParseChord(document.GetString(section, key, Fallback(row))).vk)));
                 break;
             }
             auto chord = pipboy::keys::ParseChord(document.GetString(section, key, Fallback(row)));
-            w::Wrapped(label);
             if (w::Hotkey("##chord", chord.vk)) Write(host, row, key, pipboy::keys::FormatChord(chord));
             constexpr std::array<std::pair<int, const char*>, 3> modifiers{{{2, "Ctrl"}, {1, "Shift"}, {4, "Alt"}}};
             for (const auto& [bit, name] : modifiers) {
@@ -555,7 +856,6 @@ namespace fusionhud::settingsview {
             std::array<char, 256> buffer{};
             const auto value = document.GetString(section, key, Fallback(row));
             value.copy(buffer.data(), buffer.size() - 1);
-            w::Wrapped(label);
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (ImGui::InputText("##text", buffer.data(), buffer.size())) Write(host, row, key, buffer.data());
             break;
@@ -565,33 +865,23 @@ namespace fusionhud::settingsview {
             // has already closed.
             const bool blocked = row.key == "hud.layout" && host.layoutBlocked();
             ImGui::BeginDisabled(blocked);
-            if (w::Button(label.c_str()) && row.key == "hud.layout") host.openLayout();
+            if (w::Button(label.c_str())) {
+                if (row.key == "hud.layout") host.openLayout();
+                else if (row.key == "icons.rebuild" && host.rebuildIcons) host.rebuildIcons();
+            }
             ImGui::EndDisabled();
             if (blocked) w::Muted(fusionhud::i18n::Text("$FusionHUD_OptLoadSaveForLayout", "Load a save to edit the layout."));
-            break;
-        }
-        case config::Kind::Link: {
-            const auto* home = config::HomeOf(row.section, row.key);
-            const auto* target = config::Find(row.section, row.key);
-            w::Wrapped(label);
-            ImGui::SameLine();
-            const auto where = home ? home->name.Shown() : fusionhud::i18n::Text("$FusionHUD_OptFeatures", "Features");
-            if (w::Button((std::vformat(fusionhud::i18n::Text("$FusionHUD_OptSetOn", "Set on {}"), std::make_format_args(where)) + " \xE2\x80\xBA").c_str()))
-                OpenFeature(home ? home->id : std::string_view{}, row.section, row.key);
-            if (target && ImGui::IsItemHovered()) w::Tooltip(target->help.Shown().c_str());
             break;
         }
         default:
             break;
         }
-        if (row.kind != config::Kind::Link && !row.help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            w::Tooltip(row.help.Shown().c_str());
-        if (row.kind != config::Kind::Link && flash_ > 0 && focus_ == FocusId(section, key)) {
+        if (!ownRow) w::EndRow(row.kind == config::Kind::Action ? std::string{} : row.help.Shown());
+        if (Focused(section, key)) {
             if (std::exchange(scrollToFocus_, false)) ImGui::SetScrollHereY(0.25F);
             const auto end = ImGui::GetCursorScreenPos();
-            ImGui::GetWindowDrawList()->AddRect({top.x - theme::Px(6), top.y - theme::Px(3)},
-                                                {top.x + ImGui::GetContentRegionAvail().x, end.y},
-                                                theme::Accent, theme::Round(4), 0, theme::Px(2));
+            ImGui::GetWindowDrawList()->AddRect({top.x, top.y - theme::Px(3)}, {top.x + width, end.y - theme::Px(2)}, theme::Accent, theme::Round(4), 0,
+                                                theme::Px(2));
         }
         ImGui::PopID();
     }

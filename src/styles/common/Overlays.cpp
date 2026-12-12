@@ -4,18 +4,22 @@
 #include "core/HintBarMirror.h"
 #include "core/OverlayStyles.h"
 #include "core/NoticeTimings.h"
+#include "fusionui/fo76/Markers.h"
 #include "fusionui/screens/Style.h"
 #include "styles/fo76/HudExtras.h"
 #include "hud/UiText.h"
 #include "styles/starfield/Palette.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <format>
 #include <vector>
 
 namespace fusionui::styles::overlays {
     namespace {
+        std::atomic_bool g_subtitleBackground{};
         using namespace hudDraw;
         using namespace frames;
         using modern::theme::Family;
@@ -25,28 +29,11 @@ namespace fusionui::styles::overlays {
         float Alpha(float age, float life, float alpha) { return alpha * core::hud::styles::OverlayAlpha(age, life, FamilyNow()); }
         bool Classic() { return FamilyNow() == Family::Fallout3 || FamilyNow() == Family::NewVegas; }
         ImU32 Ink(float alpha) { return Fade(fo76::theme::MenuInk(), alpha); }
-        ImU32 Hostile(const Palette& palette, float alpha) { return Fade(palette.hostile, alpha); }
+        ImU32 Hostile(const Palette& palette, float alpha) { return Fade(WarningInk(palette), alpha); }
 
         std::vector<std::string_view> WrapLines(float size, float width, std::string_view text, bool bold) {
             std::vector<std::string_view> lines;
-            auto* font = Font(bold);
-            const float pixels = Px(size * core::styles::FontEm(FamilyNow(), bold));
-            const char* begin = text.data();
-            const char* end = begin + text.size();
-            while (begin < end) {
-                const auto newline = std::find(begin, end, '\n');
-                const char* next = font->CalcWordWrapPosition(pixels, begin, newline, Px(width));
-                if (next == begin && next != newline) {
-                    ++next;
-                    while (next < newline && (static_cast<unsigned char>(*next) & 0xC0) == 0x80) ++next;
-                }
-                std::string_view line{begin, static_cast<std::size_t>(next - begin)};
-                while (!line.empty() && line.back() == ' ') line.remove_suffix(1);
-                lines.push_back(line);
-                begin = next;
-                while (begin < end && (*begin == ' ' || *begin == '\t' || *begin == '\r')) ++begin;
-                if (begin == newline && begin < end) ++begin;
-            }
+            hudDraw::WrapLines(size, width, text, bold, [&](std::string_view line) { lines.push_back(line); });
             return lines;
         }
 
@@ -63,12 +50,18 @@ namespace fusionui::styles::overlays {
             const float a = alpha * subtitle.alpha;
             const std::string full = subtitle.speaker.empty() ? subtitle.text : subtitle.speaker + ": " + subtitle.text;
             const auto lines = WrapLines(kSize, kWrap, full, false);
-            float top = kBottom - kPlate - kPitch * static_cast<float>(lines.size() - 1);
+            if (lines.empty()) return;  // a plate for no lines would be lines.size() - 1 = SIZE_MAX pitches tall
             const auto body = Fade(sf::Ink(sf::kSubtitle, palette.hud), a);
+            float widest = 0;
+            for (const auto line : lines) widest = std::max(widest, TextWidth(kSize, line, false));
+            const float height = kPlate + kPitch * static_cast<float>(lines.size() - 1);
+            const float bottom = SubtitleBottom(kBottom, height, widest / 2 + kPad);
+            float top = bottom - height;
+            SubtitleBacking(widest, top, bottom, palette, a);
             for (std::size_t i = 0; i < lines.size(); ++i) {
                 const auto line = lines[i];
                 const float width = TextWidth(kSize, line, false), left = 640 - width / 2;
-                Box(left - kPad, top, width + 2 * kPad, kPlate, Fade(IM_COL32_BLACK, a * 0.6F));
+                if (!g_subtitleBackground) Box(left - kPad, top, width + 2 * kPad, kPlate, Fade(fusionui::modern::theme::SchemeFill(IM_COL32_BLACK), a * 0.6F));
                 const float y = CentredText(top, kPlate, kSize, false);
                 const std::size_t name = i == 0 && !subtitle.speaker.empty() ? std::min(subtitle.speaker.size(), line.size()) : 0;
                 Text(left, y, kSize, line.substr(0, name), Fade(sf::kSpeaker, a), Align::Left, false);
@@ -89,10 +82,11 @@ namespace fusionui::styles::overlays {
                 const float a = alpha * message.alpha;
                 const auto text = sf::Upper(message.text);
                 const auto lines = WrapLines(kSize, kWrap, text, true);
+                if (lines.empty()) continue;
                 float width = 0;
                 for (const auto line : lines) width = std::max(width, TextWidth(kSize, line, true));
                 const float height = kPlate + kPitch * static_cast<float>(lines.size() - 1);
-                Box(kTextRight - width - 20, top, width + 26, height, Fade(sf::kBacker, a));
+                Box(kTextRight - width - 20, top, width + 26, height, Fade(fusionui::modern::theme::SchemeFill(sf::kBacker), a));
                 float y = CentredText(top, kPlate, kSize, true);
                 for (const auto line : lines) {
                     Text(kTextRight, y, kSize, line, Fade(sf::Ink(sf::kWhite, palette.hud), a), Align::Right, true);
@@ -109,9 +103,10 @@ namespace fusionui::styles::overlays {
                 const float indent = objective.completed ? 22.5F : 11.3F;
                 const auto text = sf::Upper(objective.text);
                 const auto lines = WrapLines(12, kWidth - indent - 8, text, true);
+                if (lines.empty()) continue;
                 const float height = kRow + kPitch * static_cast<float>(lines.size() - 1);
                 const auto ink = Fade(objective.completed ? sf::kInkOnLight : sf::Ink(sf::kWhite, palette.hud), a);
-                Box(kX, y, kWidth, height, objective.completed ? Fade(sf::Ink(sf::kGrey, palette.hud), a * 0.92F) : Fade(sf::kBacker, a));
+                Box(kX, y, kWidth, height, objective.completed ? Fade(sf::Ink(sf::kGrey, palette.hud), a * 0.92F) : Fade(fusionui::modern::theme::SchemeFill(sf::kBacker), a));
                 if (objective.completed) {
                     const float cy = y + kRow / 2;
                     const ImVec2 check[]{At(kX + 7, cy), At(kX + 10.5F, cy + 3.5F), At(kX + 17.5F, cy - 4)};
@@ -164,7 +159,7 @@ namespace fusionui::styles::overlays {
                 Anchor(Edge::Center);
                 const float titleAlpha = alpha * NoticeAlpha(StarfieldLocationTitle, reward.age, 30, 2);
                 const float subtitleAlpha = alpha * NoticeAlpha(StarfieldLocationDiscovered, reward.age, 30, 2);
-                Box(320, 360 - 117.5F / 1.5F, 640, 48.5F / 1.5F, Fade(IM_COL32(16, 16, 16, 255), titleAlpha));
+                Box(320, 360 - 117.5F / 1.5F, 640, 48.5F / 1.5F, Fade(fusionui::modern::theme::SchemeFill(IM_COL32(16, 16, 16, 255)), titleAlpha));
                 Box(320, 360 - 70.25F / 1.5F, 640, 25.0F / 1.5F, Fade(IM_COL32(212, 212, 212, 255), subtitleAlpha));
                 Text(640, 287, 24, reward.title, Fade(palette.hud, titleAlpha), Align::Center, false, 620, 4.0F / 1.5F);
                 Text(640, 360 - 65.5F / 1.5F, 12, reward.header, Fade(palette.hud, subtitleAlpha), Align::Center, true, 620);
@@ -197,7 +192,7 @@ namespace fusionui::styles::overlays {
                 x = 42.5F / 1.5F; y = NoticeTop(Anchors().quest); width = 380.0F / 1.5F;
                 if (const auto card = NoticeCardNow()) {
                     x = (*card)[1] + 16;
-                    y = (*card)[0];
+                    y = BesideNoticeCard(*card, std::max(58.0F / 1.5F, 28.0F / 1.5F + 5 + WrappedHeight(22.0F / 1.5F, width - 14, reward.title, true)));
                 }
                 auto* list = kit::Canvas();
                 list->ChannelsSplit(2);
@@ -207,7 +202,7 @@ namespace fusionui::styles::overlays {
                 Icon("hud.quest", x + 29.0F / 1.5F, y + 29.0F / 1.5F, 25, ink);
                 list->ChannelsSetCurrent(0);
                 const float a = static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255;
-                const auto back = Fade(IM_COL32_BLACK, a * 154.0F / 256);
+                const auto back = Fade(fusionui::modern::theme::SchemeFill(IM_COL32_BLACK), a * 154.0F / 256);
                 const float height = std::max(58.0F / 1.5F, bottom - y + 5);
                 Box(x, y, 58.0F / 1.5F, height, back);
                 Box(x + 59.0F / 1.5F, y, width, height, back);
@@ -220,11 +215,11 @@ namespace fusionui::styles::overlays {
                 // quest's Vault Boy (stacked under all the rows it ran down onto the HP meter).
                 const auto anchors = Anchors();
                 y = anchors.questGroup == NoticeGroup::Quest ? anchors.quest : NoticeTop(anchors.quest, anchors.questGroup);
+                width = FamilyNow() == Family::Fallout4 ? 500.0F : 460.0F;
                 if (const auto card = NoticeCardNow(); card && Classic()) {
                     x = (*card)[1] + 16;
-                    y = (*card)[0];
+                    y = BesideNoticeCard(*card, 25 + WrappedHeight(24, width, reward.title, true));
                 }
-                width = FamilyNow() == Family::Fallout4 ? 500.0F : 460.0F;
                 Text(x, y, FamilyNow() == Family::Fallout4 ? 20.0F : 17.0F, reward.header, ink, Align::Left, false, width);
                 y = Wrapped(x, y + (FamilyNow() == Family::Fallout4 ? 19 : 25), FamilyNow() == Family::Fallout4 ? 35.0F : 24.0F,
                             width, reward.title, ink, true, Align::Left);
@@ -262,10 +257,17 @@ namespace fusionui::styles::overlays {
                 const float s = plate.scale, width = Layout().nameplateWidth * s;
                 const float lift = !plate.expanded ? 0.0F : FamilyNow() == Family::Starfield ? 16.0F : 40.0F;
                 const float x = plate.at.x / Scale(), y = plate.at.y / Scale() - lift * s;
-                const auto color = plate.color ? plate.color : plate.disposition == Disposition::Hostile ? palette.hostile :
-                                   plate.disposition == Disposition::Friendly ? palette.friendly : palette.hud;
+                const auto color = plate.color ? plate.color : plate.disposition == Disposition::Hostile ? EnemyInk(palette) :
+                                   plate.disposition == Disposition::Friendly ? FriendlyInk(palette) : palette.hud;
                 const auto ink = Fade(color, alpha);
                 Text(x, y - 35 * s, 15 * s, plate.name, ink, Align::Center, true, width);
+                if (plate.pet) {
+                    const float cap = 0.7F * 15 * s, named = std::min(TextWidth(15 * s, plate.name), width);
+                    const float px = x - named / 2 - 6 * s - cap / 2, py = y - 35 * s - TextTop(0, 0, 15 * s);
+                    TextShadowed(ink, [&](float dx, float dy, ImU32 c) {
+                        fo76::markers::Draw(kit::Canvas(), fo76::markers::Shape::Paw, At(px + dx, py + dy), Px(cap / 7.2F), {c, c, c, c});
+                    });
+                }
                 if (plate.level >= 0) Text(x - width / 2 - 8 * s, y - 35 * s, 13 * s, std::to_string(plate.level), ink, Align::Right);
                 for (int i = 0; i < plate.stars; ++i) Icon("legendary.star", x + width / 2 + (12 + 14 * i) * s, y - 24 * s, 12 * s, ink);
                 if (plate.legendary) Icon("hud.enemy.legendary", x, y - 48 * s, 17 * s, ink);
@@ -349,9 +351,13 @@ namespace fusionui::styles::overlays {
             const auto ink = Fade(palette.hud, Alpha(reward.age, fo76::hud::RewardLife(reward), alpha));
             float x = lane.x, y = lane.y, width = lane.width;
             if (reward.kind == RewardKind::Legendary) {
-                // Tales reserves the left region for its separate 3D item preview.
+                // Tales reserves the left region for its separate 3D item preview. The box fits its text, up to 500.
                 Anchor(Edge::Left);
-                x = 280; y = NoticeTop(244, NoticeGroup::Quest); width = 500;
+                x = 280; y = NoticeTop(244, NoticeGroup::Quest);
+                width = std::max({TextWidth(15, reward.header) + 24, TextWidth(22, reward.title, true), 20.0F * reward.stars});
+                for (const auto& line : reward.lines) width = std::max(width, TextWidth(15, line));
+                width = std::max(width, TextWidth(14, reward.description));
+                width = std::clamp(width + 8, 260.0F, 500.0F);
             }
             const float top = y - 8;
             auto* list = kit::Canvas();
@@ -429,7 +435,7 @@ namespace fusionui::styles::overlays {
             for (std::size_t i = 0; i < team.size(); ++i) {
                 const auto& member = team[i];
                 const float y = bottom - side - row * static_cast<float>(team.size() - i - 1);
-                const auto ink = Fade(member.downed ? palette.hostile : palette.hud, alpha);
+                const auto ink = Fade(member.downed ? WarningInk(palette) : uicolors::Color(uicolors::Role::Friendly, palette.hud), alpha);
                 const float rounding = look.shape == TeamLook::Shape::Circle ? side / 2 : look.shape == TeamLook::Shape::Rounded ? 5.0F : 0;
                 if (look.shadow) kit::Canvas()->AddRectFilled(At(x + 2, y + 2), At(x + side + 2, y + side + 2), Fade(IM_COL32_BLACK, alpha * 0.7F), Px(rounding));
                 if (look.background) kit::Canvas()->AddRectFilled(At(x, y), At(x + side, y + side), Fade(look.background, alpha), Px(rounding));
@@ -452,10 +458,10 @@ namespace fusionui::styles::overlays {
                     };
                     arc(0, 1, Fade(ink, 0.2F));
                     arc(0, health, ink);
-                    arc(1 - rads, 1, Hostile(palette, alpha));
+                    arc(1 - rads, 1, Fade(RadsInk(palette), alpha));
                 } else {
                     Bar(tx, y + (look.compact ? side / 2 : 34), width, 4, health, ink);
-                    if (rads > 0) Box(tx + width * (1 - rads), y + (look.compact ? side / 2 : 34), width * rads, 4, Hostile(palette, alpha));
+                    if (rads > 0) Box(tx + width * (1 - rads), y + (look.compact ? side / 2 : 34), width * rads, 4, Fade(RadsInk(palette), alpha));
                 }
                 if (member.leader) Icon("hud.team.leader", x + 5, y - 4, 15, ink);
                 if (member.levelUp) Icon("hud.levelup", tx + width + 15, y + 5, 18, ink);
@@ -569,6 +575,12 @@ namespace fusionui::styles::overlays {
                 Box(lane.x + 62 + i * 8, lane.y + 48 - height / 2, 3, height, ink);
             }
             Anchor(Edge::Center);
+            float widest = 0, bottom = 570;
+            hudDraw::WrapLines(16, 740, radio.subtitle, false, [&](std::string_view line) {
+                widest = std::max(widest, TextWidth(16, line, false));
+                bottom += 21;
+            });
+            if (widest > 0) SubtitleBacking(widest, 570, bottom, palette, alpha * fade);
             Wrapped(640, 570, 16, 740, radio.subtitle, ink, false, Align::Center);
         });
     }
@@ -580,7 +592,7 @@ namespace fusionui::styles::overlays {
             Panel(lane.x, lane.y, lane.width, 112, ink);
             const bool reveal = result.age >= (result.game == CasinoResult::Game::Roulette ? 200.0F : 160.0F) / 30;
             Text(lane.x + lane.width / 2, lane.y + 5, 18, reveal ? result.verdict : std::string{}, ink, Align::Center, true, lane.width - 24);
-            const auto color = result.color == CasinoResult::Color::Red ? Hostile(palette, static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255) : ink;
+            const auto color = result.color == CasinoResult::Color::Red ? Fade(palette.hostile, static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255) : ink;
             Text(lane.x + 30, lane.y + 32, 31, reveal ? std::to_string(result.number) : "...", color, Align::Left, true, 85);
             Text(lane.x + 115, lane.y + 43, 16, reveal ? result.colorName : std::string{}, ink, Align::Left, false, lane.width - 130);
             if (reveal && result.game == CasinoResult::Game::Roulette && result.color != CasinoResult::Color::None) {
@@ -695,6 +707,40 @@ namespace fusionui::styles::overlays {
         if (!list.messages.empty() || (!fo4 && !list.objectives.empty())) ReserveNotice(y);
     }
 
+    float SubtitleBottom(float bottom, float height, float halfWidth) {
+        using Id = kit::hud::LayoutId;
+        constexpr std::array kBottomHud{Id::Health, Id::Radiation, Id::Ap, Id::Magicka, Id::Weapon, Id::Grenades, Id::Needs, Id::Effects,
+                                        Id::FusionCore, Id::Compass, Id::Experience, Id::Crit, Id::Encounter, Id::Fatigue, Id::Flashlight,
+                                        Id::PowerArmorWarning};
+        constexpr float kGap = 8;
+        // Raising the lines past one part can take them into another above it.
+        for (bool moved = true; moved;) {
+            moved = false;
+            for (const auto id : kBottomHud) {
+                const auto box = kit::hud::layout::Box(id);
+                if (box.Empty()) continue;
+                const auto low = kit::hud::ScreenToStage({box.x0, box.y0}), high = kit::hud::ScreenToStage({box.x1, box.y1});
+                const float x0 = low.x / Scale(), y0 = low.y / Scale(), x1 = high.x / Scale(), y1 = high.y / Scale();
+                // A part the player moved to the top half is no bottom HUD.
+                if (y0 < 360 || x1 <= 640 - halfWidth || x0 >= 640 + halfWidth || y1 <= bottom - height || y0 - kGap >= bottom) continue;
+                bottom = y0 - kGap;
+                moved = true;
+            }
+        }
+        return bottom;
+    }
+
+    void SubtitleBacking(float textWidth, float top, float bottom, const Palette& palette, float alpha) {
+        if (!g_subtitleBackground || CurrentHaloPass() == HaloPass::Halo) return;
+        // Starfield's dialogue options are plates of their own, not a Panel; Fallout 4's have nothing behind them, and its
+        // shaded background (the HUD colour, dimmed) leaves text of that colour hard to read over bright ground.
+        const auto fill = FamilyNow() == Family::Starfield  ? Fade(modern::theme::SchemeFill(starfield::kGlassRow), alpha)
+                          : FamilyNow() == Family::Fallout4 ? Fade(modern::theme::Backdrop(fo76::theme::MenuPanel), alpha)
+                                                            : PanelFill(Fade(palette.hud, alpha));
+        constexpr float kPadX = 12, kPadY = 4;
+        core::framebacking::ClassicBacking(kit::Canvas(), At(640 - textWidth / 2 - kPadX, top - kPadY), At(640 + textWidth / 2 + kPadX, bottom + kPadY), fill, Px(1));
+    }
+
     void SubtitleText(const Subtitle& subtitle, const Palette& palette, float alpha) {
         if (FamilyNow() == Family::Starfield) return StarfieldSubtitle(subtitle, palette, alpha);
         Shadowed([&] {
@@ -704,7 +750,11 @@ namespace fusionui::styles::overlays {
             const float size = FamilyNow() == Family::Fallout4 ? 18.0F : 16.0F, width = 760;
             const auto text = ownLine || subtitle.speaker.empty() ? subtitle.text : subtitle.speaker + ": " + subtitle.text;
             const float height = WrappedHeight(size, width, text, false) + (ownLine && !subtitle.speaker.empty() ? size + 6 : 0);
-            float y = 640 - height;
+            float widest = ownLine ? std::min(TextWidth(size, subtitle.speaker, true), width) : 0;
+            hudDraw::WrapLines(size, width, text, false, [&](std::string_view line) { widest = std::max(widest, TextWidth(size, line, false)); });
+            const float bottom = SubtitleBottom(640, height, widest / 2);
+            float y = bottom - height;
+            SubtitleBacking(widest, y, bottom, palette, alpha * subtitle.alpha);
             if (ownLine && !subtitle.speaker.empty()) {
                 Text(640, y, size, subtitle.speaker, ink, Align::Center, true, width);
                 y += size + 6;
@@ -734,10 +784,10 @@ namespace fusionui::styles::overlays {
         } else {
             Box(x, y, width, height, IM_COL32(0, 0, 0, 1));  // all but invisible; it records the slot's box
         }
-        if (left && (slot.playing || slot.preview)) {
-            ReserveNotice(y + height + 8, anchors.questGroup);
-            NoticeCard(y, x + width);
-        }
+        if (left && (slot.playing || slot.preview)) ReserveNotice(y + height + 8, anchors.questGroup);
+        // The game puts its movie in this box on any frame it lays the box out, playing or not; a classic notice keyed
+        // to `playing` drew its text where the movie then landed.
+        if (left && (slot.playing || slot.preview || Classic())) NoticeCard(y, x + width, y + height);
         if (skyrim && (slot.playing || slot.preview)) ReserveNotice(y + height + 8, NoticeGroup::Center);
     }
 
@@ -769,3 +819,5 @@ namespace fusionui::styles::overlays {
         });
     }
 }
+
+void fusionui::screens::hud::SetSubtitleBackground(bool on) { styles::overlays::g_subtitleBackground = on; }

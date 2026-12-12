@@ -67,17 +67,25 @@ namespace fusionhud::menus {
         std::mutex mutex;
         Screen screen{};
         bool titleMenu{};
-        // A load accepted from the title: its images hide the stock movie's spinner, so they draw the style's own until
+        // A game started or loaded from the title: its images hide the stock movie's spinner, so they draw the style's own until
         // LoadingMenu covers them.
         std::optional<std::chrono::steady_clock::time_point> loadingSince;
         mm::List list;
         mm::SettingsPage settingsPage;
         std::optional<Action> pending;
+        // The native page is a FusionUI overlay: it gets the pointer's position but no buttons or wheel (those go to a focused
+        // modal), and the stock lists under it stop taking the mouse. The movie's stage hands them to its ImGui input instead.
+        struct StageMouse {
+            bool button{}, down{};
+            float wheel{};
+        };
+        std::vector<StageMouse> stageMouse;
         Image shot;
         bool newShot{};
         std::vector<pull::MenuArt> titleArt;
         bool newTitleArt{};
         std::string titleBackground, titleLogo;  // a conversion's title images, paths under Data
+        bool titleShade{};
         bool newTitleImages{};
         std::atomic_int hovered{-1};
         std::atomic_uint hoverMoves{};
@@ -90,10 +98,11 @@ namespace fusionhud::menus {
         // The stock bar's hints under a settings / save page, drawn by the page below its list (the mirror's place is inside
         // the tall lists); `stock` indexes the session's pageHintClips.
         std::vector<hintbar::Hint> pageHints;
-        std::atomic_int pageHintPressed{-1};
+        std::atomic<hintbar::StockPress> pageHintPressed{};
         // The menu's hints show the pad's glyphs once the pad was used since the menu opened, until a real key or a mouse button:
         // a moving mouse, a screenshot / F-key or a modifier never takes them away (FusionUI's device does on mouse travel).
         std::atomic_bool menuPad{};
+        std::atomic<ImU32> logoInk{};  // the native menu's ink, read by the game thread for the stock logo
 
         std::string Translate(std::string_view key) { return fusionframework::translations::Translate(key); }
 
@@ -120,6 +129,7 @@ namespace fusionhud::menus {
                 };
                 load(titleBackground, background_);
                 load(titleLogo, logo_);
+                shade_ = titleShade;
             }
 
             void Draw(const mm::List& rows) {
@@ -135,10 +145,10 @@ namespace fusionhud::menus {
                                                                              static_cast<float>(background_.height))) {
                         canvas->AddImage(background_.Id(), {fit->x, fit->y},
                                          {fit->x + static_cast<float>(background_.width) * fit->scale, fit->y + static_cast<float>(background_.height) * fit->scale});
-                        // FO3's background is mostly white: a dark side behind the rows keeps them readable.
+                        // FO3's background is mostly white: a dark side keeps the rows readable. On a near-black one it only bands.
                         const auto dark = IM_COL32(0, 0, 0, 170), clear = IM_COL32(0, 0, 0, 0);
-                        if (rowsRight) canvas->AddRectFilledMultiColor({display.x * 0.45F, 0}, display, clear, dark, dark, clear);
-                        else canvas->AddRectFilledMultiColor({0, 0}, {display.x * 0.55F, display.y}, dark, clear, clear, dark);
+                        if (shade_ && rowsRight) canvas->AddRectFilledMultiColor({display.x * 0.45F, 0}, display, clear, dark, dark, clear);
+                        else if (shade_) canvas->AddRectFilledMultiColor({0, 0}, {display.x * 0.55F, display.y}, dark, clear, clear, dark);
                     }
                 if (!logo_) return;
                 const auto width = static_cast<float>(logo_.width), height = static_cast<float>(logo_.height);
@@ -149,11 +159,11 @@ namespace fusionhud::menus {
 
         private:
             fusionui::Texture background_, logo_;
+            bool shade_{};
         } titleImages;
 
-        // The title menu's images, under its rows (Overlay) and alone while they step aside. Its own client, as FusionUI
-        // stops drawing other overlays once a load starts: the title then showed FO4's video and news until the loading
-        // screen drew. Registered ahead of the rows and the load screen, so it draws under both.
+        // The title images draw in their own client: FusionUI stops drawing other overlays once a load starts, which showed
+        // FO4's video and news until the loading screen drew. Registered first, so it draws under the rows and load screen.
         class Backdrop final : public Client {
         public:
             void OnContextCreated(const fusionui::FrameContext&) override { fusionui::fo4::InitContext(); }
@@ -200,6 +210,7 @@ namespace fusionhud::menus {
             }
             void Draw(const fusionui::FrameContext& frame) override {
                 fusionui::icons::Load(frame.d3d);
+                logoInk = fusionui::fo76::theme::MenuInk() | IM_COL32_A_MASK;
                 Screen shown;
                 bool title{};
                 mm::List rows;
@@ -217,6 +228,16 @@ namespace fusionhud::menus {
                     box = confirmBox;
                     if (shown == Screen::Settings) page = settingsPage;
                     hints = pageHints;
+                    // Queued input applies at ImGui's next frame, so a click lands where the pointer was when it happened.
+                    // A press that closed the menu (Resume, Load) never sees its mouseUp; release it before the next press.
+                    auto& io = ImGui::GetIO();
+                    for (const auto& event : std::exchange(stageMouse, {})) {
+                        if (!event.button) io.AddMouseWheelEvent(0.0F, event.wheel);
+                        else {
+                            if (event.down && io.MouseDown[ImGuiMouseButton_Left]) io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                            io.AddMouseButtonEvent(ImGuiMouseButton_Left, event.down);
+                        }
+                    }
                     if (shown == Screen::Topics) topics = topicsPage;
                     if (shown == Screen::Credits) credits = creditsPage;
                     if (std::exchange(newTitleArt, false)) artToLoad = titleArt;
@@ -257,7 +278,7 @@ namespace fusionhud::menus {
                         for (const auto& hint : hints) page.hints.push_back({hint.pad, hint.key.c_str(), hint.label.c_str(), hint.enabled, hint.flashing});
                     // No nav: the stock list keeps the keyboard and pad; the native page only reports the mouse.
                     const auto result = mm::DrawSettings(page, {});
-                    if (result.hint >= 0 && static_cast<std::size_t>(result.hint) < hints.size()) pageHintPressed = hints[result.hint].stock;
+                    if (result.hint >= 0 && static_cast<std::size_t>(result.hint) < hints.size()) pageHintPressed = hints[result.hint].Press();
                     if (result.selected != page.selected) {
                         hovered = result.selected;
                         ++hoverMoves;
@@ -283,13 +304,12 @@ namespace fusionhud::menus {
                 for (const auto& hint : hints) bar.push_back({hint.pad, hint.key.c_str(), hint.label.c_str(), hint.enabled, hint.flashing});
                 const auto drawBar = [&] {
                     if (const int clicked = bar.empty() ? -1 : fusionui::styles::controls::ScreenHints(bar, fusionui::fo76::theme::MenuInk()); clicked >= 0 && static_cast<std::size_t>(clicked) < hints.size())
-                        pageHintPressed = hints[static_cast<std::size_t>(clicked)].stock;
+                        pageHintPressed = hints[static_cast<std::size_t>(clicked)].Press();
                 };
                 if (box.body.empty() && shown != Screen::Settings && shown != Screen::Credits) drawBar();
                 fusionui::fo4::EndMenu();
-                // The box gets its own later window over a dim, so the page under it (the save list's rows and details, its
-                // hints) never draws over it. The stock movie answers it; the pointer's button and the pad's A / B / D-pad
-                // reach it through ConfirmInput and StageClick. Unarmed, so this draw never presses anything itself.
+                // The box gets its own later window over a dim so the page under it never draws over it. Unarmed: this draw
+                // never presses anything itself; the pointer and the pad reach the stock movie through ConfirmInput and StageClick.
                 int under = -1;
                 if (!box.body.empty()) {
                     fusionui::fo4::BeginMenu("##fusionhud-mainmenu-confirm", 0.6F, fusionui::fo4::kFo76Stage);
@@ -488,9 +508,9 @@ namespace fusionhud::menus {
             return file;
         }
 
-        // Per open MainMenu / PauseMenu movie; reset when either closes.
         struct Session {
             Scaleform::GFx::Movie* movie{};
+        // Per open MainMenu / PauseMenu movie; reset when either closes.
             bool enabled{};  // [MainMenu] / [PauseMenu] bEnabled, read when the movie opens
             bool native{};   // the stock list is hidden and the native list draws
             bool warned{};
@@ -869,16 +889,37 @@ namespace fusionhud::menus {
             void Call(const Params&) override {
                 if (!session.native || !session.movie) return;
                 if (PressConfirm(confirmHovered.load())) return;
-                // Settings and save rows report their own clicks (DrawSettings); only the plain lists press on mouse down.
-                if (session.confirming || (session.page != Page::Main && session.page != Page::SettingsCategories)) return;
-                const int row = hovered.load();
-                bool enabled;
-                {
-                    const std::lock_guard lock(mutex);
-                    enabled = row >= 0 && static_cast<std::size_t>(row) < list.rows.size() && !list.rows[static_cast<std::size_t>(row)].disabled;
+                // Settings and save rows, scroll arrows and the hint bar take the press from ImGui (DrawSettings) a frame later;
+                // only the plain lists press on mouse down. A press handled here never reaches ImGui, or it would land on
+                // whatever is under the pointer once the box or list it answered has gone.
+                if (!session.confirming && (session.page == Page::Main || session.page == Page::SettingsCategories)) {
+                    const int row = hovered.load();
+                    bool enabled;
+                    {
+                        const std::lock_guard lock(mutex);
+                        enabled = row >= 0 && static_cast<std::size_t>(row) < list.rows.size() && !list.rows[static_cast<std::size_t>(row)].disabled;
+                    }
+                    if (enabled) return Press(*session.movie, session.list, row);
                 }
-                if (enabled) Press(*session.movie, session.list, row);
+                const std::lock_guard lock(mutex);
+                stageMouse.push_back({.button = true, .down = true});
             }
+        };
+
+        class StageMouseInput final : public Scaleform::GFx::FunctionHandler {
+        public:
+            explicit StageMouseInput(bool wheel) : wheel_(wheel) {}
+            void Call(const Params& params) override {
+                if (!session.native) return;
+                const int delta = wheel_ && params.argCount > 0 ? Int(params.args[0], "delta", 0) : 0;
+                if (wheel_ && delta == 0) return;
+                const std::lock_guard lock(mutex);
+                if (wheel_) stageMouse.push_back({.wheel = delta > 0 ? 1.0F : -1.0F});
+                else stageMouse.push_back({.button = true, .down = false});
+            }
+
+        private:
+            bool wheel_;
         };
 
         // Set at kGameDataReady (Install); the title menu runs ~20 s before it, while TESDataHandler is still null.
@@ -886,9 +927,31 @@ namespace fusionhud::menus {
 
         // Gated on the stock entries themselves, so the stock keys, its mouse and the native rows' presses all meet
         // MainMenu.as's disabled check; the native rows read the flags back and draw the wait spinner.
+        // A task that stopped moving lapses for the session (BusyLapsed); the warning names it for the player's log.
+        bool BusyHolds(const std::optional<fusionframework::busy::Task>& task) {
+            using Clock = std::chrono::steady_clock;
+            static std::optional<Clock::time_point> since;
+            static Clock::time_point movedAt;
+            static std::tuple<std::string, std::string, std::uint32_t, std::uint32_t> last;
+            static bool lapsed{};
+            if (!task || lapsed) return since.reset(), false;
+            const auto now = Clock::now();
+            if (auto seen = std::tuple{task->owner, task->label, task->done, task->total}; !since || seen != last) {
+                if (!since) since = now;
+                last = std::move(seen);
+                movedAt = now;
+            }
+            const auto seconds = [&](Clock::time_point from) { return std::chrono::duration<double>(now - from).count(); };
+            if (!BusyLapsed(seconds(*since), seconds(movedAt))) return true;
+            lapsed = true;
+            spdlog::warn("main menu: {} has been busy ({}, {}/{}) for {:.0f} s, {:.0f} s without progress; CONTINUE, NEW and LOAD no longer wait",
+                         task->owner, task->label, task->done, task->total, seconds(*since), seconds(movedAt));
+            return false;
+        }
+
         void GateStartRows(const Movie& found) {
             const auto task = fusionframework::busy::Active();
-            const bool busy = task.has_value(), loading = !dataReady.load(), gating = busy || loading;
+            const bool busy = BusyHolds(task), loading = !dataReady.load(), gating = busy || loading;
             if (!gating && !std::exchange(session.gated, false)) return;
             session.gated = gating;
             if (busy != std::exchange(session.busyLogged, busy)) {
@@ -1106,6 +1169,9 @@ namespace fusionhud::menus {
                 session.hidConfirm = true;
                 return StepAside(kind, true);
             }
+            // New and Continue end in MainMenu::ShowLoading's SetToLoading: the panel hides under the stock spinner and the state
+            // stays MAIN_STATE until LoadingMenu opens, which waits for kGameDataReady when pressed before it.
+            if (listFound && Flag(Child(found.main, {"Spinner_mc"}), "visible")) return StepAside(kind, true);
             {
                 const std::lock_guard lock(mutex);
                 loadingSince.reset();
@@ -1193,9 +1259,9 @@ namespace fusionhud::menus {
             const bool asking = confirming || !box.body.empty();
             if (confirming && !session.confirming) confirmSelected = 0;
             session.confirming = confirming;
-            if (const int pressed = pageHintPressed.exchange(-1); pressed >= 0 && static_cast<std::size_t>(pressed) < session.pageHintClips.size()) {
+            if (const auto pressed = pageHintPressed.exchange({}); pressed.stock >= 0 && static_cast<std::size_t>(pressed.stock) < session.pageHintClips.size()) {
                 const Value none;
-                session.pageHintClips[static_cast<std::size_t>(pressed)].Invoke("onTextClick", nullptr, &none, 1);
+                session.pageHintClips[static_cast<std::size_t>(pressed.stock)].Invoke(pressed.Method(), nullptr, &none, 1);
             }
             std::vector<hintbar::Hint> barHints;
             session.pageHintClips.clear();
@@ -1271,6 +1337,13 @@ namespace fusionhud::menus {
                     movie->CreateFunction(&callback, handler.get());
                     const std::array args{Value("mouseDown"), callback};
                     stage.Invoke("addEventListener", nullptr, args);
+                    for (const bool wheel : {false, true}) {
+                        Scaleform::Ptr<StageMouseInput> input{new StageMouseInput(wheel)};
+                        Value inputCallback;
+                        movie->CreateFunction(&inputCallback, input.get());
+                        const std::array inputArgs{Value(wheel ? "mouseWheel" : "mouseUp"), inputCallback};
+                        stage.Invoke("addEventListener", nullptr, inputArgs);
+                    }
                 }
             }
             if (++session.advances > kDrawGrace && draws == session.drawsAtShow) {
@@ -1340,9 +1413,47 @@ namespace fusionhud::menus {
 
         REL::Relocation<void (*)(RE::IMenu*, float, std::uint64_t)> advanceMain, advancePause, advanceCredits;
 
+        Scaleform::GFx::Movie* newsHiddenIn{};
+
+        // The stock movie draws the news whether or not the native menu is on. Alpha, as the message comes off the network
+        // after the menu opens and SetMotd then shows its clip.
+        void SyncNews(RE::IMenu& menu) {
+            auto* movie = menu.uiMovie.get();
+            const bool hide = settings::Effective()->GetBool("MainMenu", "bHideNews", true);
+            if (!movie || hide == (newsHiddenIn == movie)) return;
+            Movie found;
+            FindMovie(menu, found);
+            Value clip;
+            if (!found.main.IsObject() || !found.main.GetMember("MessageOfTheDay_mc", &clip) || !clip.IsDisplayObject()) return;
+            clip.SetMember("alpha", Value(hide ? 0.0 : 1.0));
+            movie->Capture();
+            newsHiddenIn = hide ? movie : nullptr;
+        }
+
+        // The stock Bethesda logo stays in the movie; the engine tints it the HUD colour, so it takes the style's ink as the rows do.
+        void TintLogo(RE::MainMenu& menu) {
+            static Scaleform::GFx::Movie* tinted{};
+            static ImU32 applied{};
+            const ImU32 ink = logoInk;
+            if (!ink || (tinted == menu.uiMovie.get() && applied == ink)) return;
+            for (auto* target : menu.shaderFXObjects) {
+                Value name;
+                if (!target || !target->IsDisplayObject() || !target->GetMember("name", &name) || !name.IsString() ||
+                    std::string_view(name.GetString()) != "BethesdaLogo_mc")
+                    continue;
+                target->CreateAndSetFiltersToColor(RE::NiColor{(ink & 0xFF) / 255.0F, (ink >> 8 & 0xFF) / 255.0F, (ink >> 16 & 0xFF) / 255.0F}, 1.0F);
+                tinted = menu.uiMovie.get();
+                applied = ink;
+                return;
+            }
+        }
+
         void AdvanceMain(RE::IMenu* menu, float delta, std::uint64_t time) {
             advanceMain(menu, delta, time);
-            if (menu) Sync(*menu, mm::Kind::Title);
+            if (!menu) return;
+            SyncNews(*menu);
+            if (session.native) TintLogo(static_cast<RE::MainMenu&>(*menu));
+            Sync(*menu, mm::Kind::Title);
         }
 
         void AdvancePause(RE::IMenu* menu, float delta, std::uint64_t time) {
@@ -1483,7 +1594,8 @@ namespace fusionhud::menus {
             if (!media.video.empty()) HookBink();
             {
                 const std::lock_guard lock(videoMutex);
-                video = media.video.empty() ? std::string{} : DataPath(media.video).string();
+                // Bink opens ANSI paths: a game folder the code page cannot hold plays the stock video.
+                video = media.video.empty() ? std::string{} : fusionframework::paths::AnsiName(DataPath(media.video));
             }
             const std::lock_guard lock(mutex);
             if (media.art != titleArt) {
@@ -1493,6 +1605,7 @@ namespace fusionhud::menus {
             if (media.background != titleBackground || media.logo != titleLogo) {
                 titleBackground = media.background;
                 titleLogo = media.logo;
+                titleShade = media.shadeRows;
                 newTitleImages = true;
             }
         }
@@ -1507,6 +1620,8 @@ namespace fusionhud::menus {
             const bool loaded = loadMovie(manager, menu, movie, name, objectPath, scaleMode, backgroundAlpha, clampTo16x9);
             if (loaded && name && std::strcmp(name, "MainMenu") == 0) {
                 ApplyMedia();
+                newsHiddenIn = nullptr;
+                SyncNews(menu);
                 HideAtLoad(menu, mm::Kind::Title);
             }
             if (loaded && name && std::strcmp(name, "PauseMenu") == 0) HideAtLoad(menu, mm::Kind::Pause);

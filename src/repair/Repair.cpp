@@ -33,7 +33,7 @@ namespace fusionhud::repair {
             F4SE::GetTaskInterface()->AddTask([owner = std::move(owner), revision, action = std::move(action), row] {
                 for (const auto& entry : providers::Snapshot())
                     if (entry.name == owner && FUSIONHUD_HAS(FUSIONHUD_Provider, &entry.provider, repairAction) && entry.provider.repairAction) {
-                        entry.provider.repairAction(entry.provider.user, revision, action.c_str(), row);
+                        providers::Call<&FUSIONHUD_Provider::repairAction>(entry, "repairAction", revision, action.c_str(), row);
                         return;
                     }
             });
@@ -136,15 +136,15 @@ namespace fusionhud::repair {
                 frame.before = c.before;
                 frame.kitCount = c.kitCount;
             }
-            for (std::uint32_t i = 0; c.rows && i < c.rowCount; ++i) {
-                const auto& row = c.rows[i];
+            for (std::uint32_t i = 0; codec::Readable(c.rows) && i < c.rowCount; ++i) {
+                const auto& row = codec::At(c.rows, i);
                 if (!codec::Readable(&row)) continue;
                 Row copy{.name = codec::Text(row.name), .condition = row.condition, .repairable = row.repairable != 0,
                          .value = FUSIONHUD_HAS(FUSIONHUD_RepairRow, &row, value) ? codec::Text(row.value) : std::string{}};
-                if (const auto* way = confirm && c.ways ? &c.ways[i] : nullptr; codec::Readable(way)) {
+                if (const auto* way = confirm && codec::Readable(c.ways) ? &codec::At(c.ways, i) : nullptr; codec::Readable(way)) {
                     copy.after = way->after;
-                    for (std::uint32_t k = 0; way->costs && k < way->costCount; ++k)
-                        if (const auto& cost = way->costs[k]; codec::Readable(&cost))
+                    for (std::uint32_t k = 0; codec::Readable(way->costs) && k < way->costCount; ++k)
+                        if (const auto& cost = codec::At(way->costs, k); codec::Readable(&cost))
                             copy.costs.push_back({.name = codec::Text(cost.name), .need = cost.need, .have = cost.have});
                 }
                 frame.rows.push_back(std::move(copy));

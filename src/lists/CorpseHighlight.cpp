@@ -4,6 +4,7 @@
 #include "lists/Corpses.h"
 #include "hud/Pull.h"
 #include "hud/Style.h"
+#include "fusionui/UiColors.h"
 #include "fusionframework/Task.h"
 #include "RE/H/HUDMenuUtils.h"
 
@@ -65,7 +66,9 @@ namespace {
         // Not fusionui::common::HudColor(): on the game thread ImGui's current context is whichever one the render thread
         // holds right then, so it gave the default green or the real colour by turns and every poll re-tuned.
         const auto color = RE::HUDMenuUtils::GetGameplayHUDColor();
-        const auto hud = FromUnit(color.r, color.g, color.b);
+        const ImU32 main = fusionui::uicolors::Picked(fusionui::uicolors::Role::Main);
+        const auto channel = [&](int shift) { return static_cast<float>(main >> shift & 0xFF) / 255.0F; };
+        const auto hud = main ? FromUnit(channel(IM_COL32_R_SHIFT), channel(IM_COL32_G_SHIFT), channel(IM_COL32_B_SHIFT)) : FromUnit(color.r, color.g, color.b);
         if (g_normal && look == g_look && hud == g_hud) return true;
         auto* source = RE::TESForm::GetFormByID<RE::TESEffectShader>(TemplateFor(look));
         if (!source) {

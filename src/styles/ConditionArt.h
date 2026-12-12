@@ -16,12 +16,13 @@ namespace fusionhud::conditionart {
         namespace hud = fusionui::screens::hud;
         const auto fit = hud::FitConditionArt(runs, x0, y0, x1, y1);
         if (!fit) return;
-        const ImVec2 origin = to(0.0F, 0.0F), unit = to(1.0F, 1.0F);
-        const float sx = unit.x - origin.x, sy = unit.y - origin.y;
-        const auto cover = fusionui::core::iconruns::Rasterize(runs, fit->x0, fit->y0, origin.x + sx * fit->left, origin.y + sy * fit->top,
+        // Scaled from the box's own corners: the fo76 stage maps points near the origin to (0, 0).
+        const ImVec2 a = to(x0, y0), b = to(x1, y1);
+        const float sx = (b.x - a.x) / (x1 - x0), sy = (b.y - a.y) / (y1 - y0);
+        const auto cover = fusionui::core::iconruns::Rasterize(runs, fit->x0, fit->y0, a.x + sx * (fit->left - x0), a.y + sy * (fit->top - y0),
                                                                sx * fit->unit, sy * fit->unit);
-        if (lit == drained) return fusionui::core::iconruns::DrawCoverage(list, cover, lit);
-        const float split = std::round(origin.x + sx * hud::ConditionSplit(fit->left, fit->right, condition));
+        if (lit == drained || condition >= 1) return fusionui::core::iconruns::DrawCoverage(list, cover, lit);
+        const float split = std::round(a.x + sx * (hud::ConditionSplit(fit->left, fit->right, condition) - x0));
         const ImVec2 top{static_cast<float>(cover.x0), static_cast<float>(cover.y0)};
         const ImVec2 bottom{static_cast<float>(cover.x0 + cover.width), static_cast<float>(cover.y0 + cover.height)};
         list->PushClipRect(top, {split, bottom.y}, true);

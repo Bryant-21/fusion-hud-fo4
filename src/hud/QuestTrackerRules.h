@@ -63,6 +63,32 @@ inline std::pair<float, float> MeterSpan(float progress, bool twoWay)
     return {std::min(value, 0.5F), std::max(value, 0.5F)};
 }
 
+// A tracked objective's target reference and the handle its compass marker sits on: the first door on its path for a
+// target in another cell (TESQuestTarget::REF_DATA::GetTrackingRef), else the reference. 0 is none.
+struct TargetHandles {
+    std::uint32_t reference{}, compass{};
+};
+
+// One objective's targets, objectives in FO4's order: a compass row takes the first objective's text and counts the
+// objectives sharing it; a floating label shared by two objectives shows none.
+template <class CompassRow>
+void MarkTargets(const std::string& text, const std::vector<TargetHandles>& targets, std::map<std::uint32_t, std::string>& floating,
+                 std::map<std::uint32_t, CompassRow>& compass)
+{
+    std::vector<std::uint32_t> marked, labelled;
+    for (const auto& [reference, at] : targets) {
+        if (at && std::find(marked.begin(), marked.end(), at) == marked.end()) {
+            marked.push_back(at);
+            auto& row = compass[at];
+            if (row.text.empty()) row.text = text;
+            ++row.count;
+        }
+        if (!reference || std::find(labelled.begin(), labelled.end(), reference) != labelled.end()) continue;
+        labelled.push_back(reference);
+        if (auto [label, unique] = floating.emplace(reference, text); !unique) label->second.clear();
+    }
+}
+
 class Tracker
 {
 public:

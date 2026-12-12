@@ -5,7 +5,19 @@
 namespace fusionhud::providers {
     namespace {
         std::mutex mutex;
-        std::vector<Entry> entries;
+        std::shared_ptr<const std::vector<Entry>> entries;  // null reads as empty: constant-initialized before any Register
+
+        const std::shared_ptr<const std::vector<Entry>>& Empty() {
+            static const auto empty = std::make_shared<const std::vector<Entry>>();
+            return empty;
+        }
+
+        // Under `mutex`. Rows, quests and markers each take a snapshot, so a copy per snapshot cost more than the callbacks.
+        void Publish(std::vector<Entry> next) {
+            auto published = std::make_shared<std::vector<Entry>>(std::move(next));
+            for (auto& kept : *published) kept.provider.name = kept.name.c_str();
+            entries = std::move(published);
+        }
     }
 
     bool Register(const FUSIONHUD_Provider* provider) {
@@ -17,31 +29,31 @@ namespace fusionhud::providers {
         entry.name = provider->name;
         entry.provider.name = nullptr;
         std::scoped_lock lock(mutex);
-        std::erase_if(entries, [&](const Entry& old) { return old.name == entry.name; });
-        entries.push_back(std::move(entry));
-        std::ranges::stable_sort(entries, [](const Entry& a, const Entry& b) {
+        auto next = entries ? *entries : std::vector<Entry>{};
+        std::erase_if(next, [&](const Entry& old) { return old.name == entry.name; });
+        next.push_back(std::move(entry));
+        std::ranges::stable_sort(next, [](const Entry& a, const Entry& b) {
             return a.provider.priority != b.provider.priority ? a.provider.priority > b.provider.priority : a.name < b.name;
         });
-        for (auto& kept : entries) kept.provider.name = kept.name.c_str();
+        Publish(std::move(next));
         return true;
     }
 
     void Unregister(const char* name) {
         if (!name) return;
         std::scoped_lock lock(mutex);
-        std::erase_if(entries, [&](const Entry& entry) { return entry.name == name; });
-        for (auto& kept : entries) kept.provider.name = kept.name.c_str();
+        auto next = entries ? *entries : std::vector<Entry>{};
+        std::erase_if(next, [&](const Entry& entry) { return entry.name == name; });
+        Publish(std::move(next));
     }
 
-    std::vector<Entry> Snapshot() {
+    Entries Snapshot() {
         std::scoped_lock lock(mutex);
-        auto copy = entries;
-        for (auto& kept : copy) kept.provider.name = kept.name.c_str();
-        return copy;
+        return Entries{entries ? entries : Empty()};
     }
 
     void Clear() {
         std::scoped_lock lock(mutex);
-        entries.clear();
+        entries.reset();
     }
 }

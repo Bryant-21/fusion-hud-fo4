@@ -1,11 +1,15 @@
 #pragma once
 
-// Address Library IDs missing from upstream commonlibf4. OG IDs were bridged from the 1.10.155 PDB.
+// Address Library IDs missing from upstream commonlibf4.
 namespace fusionhud::ids {
     namespace ViewCaster {
         // ViewCasterBase::QActivatePickRef is what ActivateHandler::HandleEvent reads first.
         inline constexpr REL::VariantID Singleton{ 1261078, 4797738 };
         inline constexpr REL::VariantID QActivatePickRef{ 345895, 2219544 };
+    }
+    namespace PlayerCharacter {
+        // The take both ActivateHandler::HandleNormalActivate and ReadyWeaponHandler's holotape play call.
+        inline constexpr REL::VariantID ActivatePickRef{ 547089, 2233037 };
     }
     namespace Markers {
         // HUDFloatingQuestMarkers::UpdateFloatingQuestMarkers; AE inlines QuestMarker::SetCompassMarkerData (2220478) into it.
@@ -21,10 +25,9 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID FactionFightReaction{ 1417088, 2230089 };
     }
     namespace PipboyMenu {
-        // s_CurrentTab[5]; OG located as s_CurrentPage+8 from PipboyMenu code, .data is unshifted 155->163.
+        // s_CurrentTab[5]; OG located as s_CurrentPage+8 from PipboyMenu code.
         inline constexpr REL::VariantID CurrentTabPerPage{ 1506721, 4804317 };
-        // PipboyMenu::Call (VTABLE::PipboyMenu[0] slot 1). OG from the 1.10.155 dev PDB, bridged to 1.10.163 by
-        // .pdata index; cross-checked against an OG163 RTTI vtable dump of the same slot.
+        // PipboyMenu::Call (VTABLE::PipboyMenu[0] slot 1); OG checked against an OG163 RTTI vtable dump.
         inline constexpr REL::VariantID Call{ 160867, 4483005 };
         // s_StoredSelections int[7] and s_SortModePerTab uint32[7] (OG `StoredSelections` / `StoredSortMethods`).
         inline constexpr REL::VariantID StoredSelections{ 1126732, 2663704 };
@@ -88,18 +91,6 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID ConstructHandle{ 948534, 2194008 };
         inline constexpr REL::VariantID ReleaseHandle{ 1214840, 2194007 };
     }
-    namespace InventoryPreview {
-        // Inventory3DManager's constructor/destructor.
-        inline constexpr REL::VariantID Construct{ 544927, 2249082 };
-        inline constexpr REL::VariantID Destroy{ 1035292, 2249083 };
-        // Inventory3DManager::RotateModel(const NiPoint2&).
-        inline constexpr REL::VariantID RotateModel{ 1210026, 2249111 };
-        // nsInventory3DManager::CalcWorldBound(NiAVObject*, NiBound&).
-        inline constexpr REL::VariantID CalcWorldBound{ 780608, 2249129 };
-        // Inventory3DManager::SetupItemForDisplay's bound pass: the lambda it hands BSVisit::TraverseScenegraphGeometries
-        // (OG 1.10.163 0x128F200, AE 1.11.240 0x1062410).
-        inline constexpr REL::VariantID SetupBoundGeometry{ 591076, 2249154 };
-    }
     namespace PipboyInventoryData {
         inline constexpr REL::VariantID GetItemIconID{ 1423768, 2225248 };
     }
@@ -110,6 +101,8 @@ namespace fusionhud::ids {
         // Item projection only.
         inline constexpr REL::VariantID DrawModel{ 917134, 2222570 };
         inline constexpr REL::VariantID GetWorldPointFromScreenPoint{ 1329675, 2222554 };
+        // Interface3D::Renderer::DrawPostFX: runs a renderer's post effect after its menus.
+        inline constexpr REL::VariantID DrawPostFX{ 878870, 2222569 };
         // CommonLib's OG 662519 is DisablePipboyShader (1.10.163 0xC21420; Enable is 0xC21240). Hooking it left Enable
         // live on OG: scanlines and the small target.
         inline constexpr REL::VariantID EnablePipboyShader{ 157921, 2225484 };
@@ -125,17 +118,29 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID CreateNewReference{ 1042671, 2195118 };
         // CommonLib's AE id for Workshop::ToggleEditMode (2195130) is the workshop shader-colour helper beside it, so
         // it never left edit mode on AE. 2195138 flips bEditMode and destroys or creates the ghost on 1.11.221 and
-        // 1.11.240, matching 155 20B090; OG 163 is 20B0A0.
+        // 1.11.240; OG 163 is 20B0A0.
         inline constexpr REL::VariantID ToggleEditMode{ 1243386, 2195138 };
         inline constexpr REL::VariantID GetBudgetFraction{ 1282871, 2194881 };
         inline constexpr REL::VariantID CancelActiveEdit{ 1160715, 2195151 };
         // Workshop::UpdateItemPositions(): MakeReferenceStatic on what CancelActiveEdit queued. JobListManager::
-        // ActorAndCellUpdates runs it only while Workshop::QEnabled (155 1EEF70, OG 163 1EEF80, AE 240 37DF60).
+        // ActorAndCellUpdates runs it only while Workshop::QEnabled (OG 163 1EEF80, AE 240 37DF60).
         inline constexpr REL::VariantID UpdateItemPositions{ 920562, 2194901 };
         inline constexpr REL::VariantID ResetWorkshopInput{ 1078490, 2224988 };
         inline constexpr REL::VariantID GetWorkshopPickRef{ 706207, 2225011 };
         inline constexpr REL::VariantID HasActiveEditItem{ 549397, 2195149 };
         inline constexpr REL::VariantID NewItemMode{ 1206052, 2195218 };
+        // The stock adjustment mode (OG 163 20B410 / 1EF200, AE 240 396F20 / 37E3C0): the left stick, the wheel and the
+        // mouse move the held object while its menu flag is set.
+        inline constexpr REL::VariantID SetAdjustmentMode{ 58338, 2195143 };
+        inline constexpr REL::VariantID SetWorkshopAdjustInputMode{ 1065788, 2194904 };
+        // Workshop::PlacementItemTranslLS (OG 163 58DFE40, AE 240 30F76E0): the held object's offset from the camera; y is
+        // the distance UpdateItemHoldDistance moves and caps at fMaxPushAwayDistance.
+        inline constexpr REL::VariantID PlacementItemTranslLS{ 401486, 0, 4797253 };
+        // UpdateItemHoldDistance(const ContextData&, bool pushAway, float gain), the wheel's and the adjusting stick's step
+        // (OG 163 20B290, AE 240 396DA0), and CheckFreeMovePosition(const ContextData&), which makes it and the pan and
+        // height steps undo themselves under the ground or outside the build area (21AB90, 3A3B60).
+        inline constexpr REL::VariantID UpdateItemHoldDistance{ 604282, 2195139 };
+        inline constexpr REL::VariantID CheckFreeMovePosition{ 1340163, 2195217 };
         inline constexpr REL::VariantID RequestStorePlacementItem{ 494312, 4477212 };
         inline constexpr REL::VariantID IsPlacementItemWire{ 1285369, 2195221 };
         // While a wire is held, Workshop::Update snaps its end to hCurrentPowerConnection (the connector in view) when it
@@ -150,27 +155,41 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID DemandTexture{ 1118864, 2274877 };
         // BSTextureDB::ExistsIn(const char*): PrepareName(path, "textures\\"), then the texture archives
         // (BSTextureStreamer::ExistsIn), the texture cache and SDirectory2 (loose files and other archives). OG 1.10.163
-        // 0x1C97190 (redb name, PDB 155 0x1C97180); AE 1.11.240 0x17A46D0, the same three calls, called from
+        // 0x1C97190; AE 1.11.240 0x17A46D0, the same three calls, called from
         // TESWaterSystem::AddWater on the water's environment map as OG's.
         inline constexpr REL::VariantID TextureExists{ 421736, 2274881 };
-        // BGSConstructibleObject::GetMenuArt, the RecipeMenuArtMap lookup (155 2E7E20, OG 163 2E7E30; AE 240 42BAA0 picks
+        // BGSConstructibleObject::GetMenuArt, the RecipeMenuArtMap lookup (OG 163 2E7E30; AE 240 42BAA0 picks
         // each workshop bar model with it).
         inline constexpr REL::VariantID GetMenuArt{ 1025891, 2197315 };
         // Workshop::WorkshopCanScrapRef(const TESObjectREFR&, bool aIgnoreInventory).
         inline constexpr REL::VariantID WorkshopCanScrapRef{ 431436, 2194959 };
         // Workshop::CollectScrapRewards(const TESObjectREFR&, BSScrapArray<BSTTuple<TESBoundObject*, uint32_t>>&): what
-        // ScrapReference gives for a ref (ForEachScrapRewardItem); nothing under FreeBuild. Read-only (155
-        // 1F4B80, OG 163 1F4B90, AE 240 384A40).
+        // ScrapReference gives for a ref (ForEachScrapRewardItem); nothing under FreeBuild. Read-only (OG 163
+        // 1F4B90, AE 240 384A40).
         inline constexpr REL::VariantID CollectScrapRewards{ 1583041, 2194960 };
         // PlayerCharacter::bGodMode: CreateNewReference skips its material check for it (a provider's failing ghost).
         inline constexpr REL::VariantID GodMode{ 806706, 2698645 };
-        // Each body read on 155, OG 163, AE 221 and AE 240. Workshop::UpdatePlacementItemTransl(const NiPoint3&,
+        // Each body read on OG 163, AE 221 and AE 240. Workshop::UpdatePlacementItemTransl(const NiPoint3&,
         // const ContextData&), MakeReferenceStatic(TESObjectREFR&), fItemZRotation and ExternalPlacementStatus (byte; 1 is
         // VALID_PLACEMENT).
         inline constexpr REL::VariantID UpdatePlacementItemTransl{ 1087215, 2195136 };
         inline constexpr REL::VariantID MakeReferenceStatic{ 641794, 2195055 };
         inline constexpr REL::VariantID ItemZRotation{ 348358, 0, 4797155 };
         inline constexpr REL::VariantID ExternalPlacementStatus{ 365920, 0, 4797146 };
+        // The placement modes, each body read on OG 163 and AE 240. IsLocationValid(TESObjectREFR*): the cell, build area
+        // and terrain / water rules, asked by Update and again by PlaceCurrentReference. The internal status byte Update
+        // computes before it copies it to ExternalPlacementStatus; the `anonymous namespace'::SetVATShaderColor(VS_COLOR)
+        // tint (1 valid, 3 refused), Update's last call before that copy; IsReferenceWithinBuildableArea(const
+        // TESObjectREFR& workshop, const TESObjectREFR&), the whole reference.
+        inline constexpr REL::VariantID IsLocationValid{ 978467, 2195129 };
+        inline constexpr REL::VariantID InternalPlacementStatus{ 140777, 0, 4797145 };
+        inline constexpr REL::VariantID SetVatsShaderColor{ 1565251, 2195650 };
+        inline constexpr REL::VariantID IsReferenceWithinBuildableArea{ 1322808, 2194957 };
+        // bAllAttachedSplinesValid (OG 163 36DBA82, AE 240 2EDEF39): the wires on the held object still fit; IsLocationValid
+        // reads it beside the floating and intersecting flags. hCurrentSettledRef (58DFDA8, 30F7684): what the held object
+        // rests on, which PlaceCurrentReference hands to CheckStackItem as the new object's parent.
+        inline constexpr REL::VariantID AllAttachedSplinesValid{ 882411, 2661519 };
+        inline constexpr REL::VariantID CurrentSettledRef{ 980093, 0, 4797236 };
         // TESObjectREFR::AddLock() returns the new zeroed REFR_LOCK; RemoveLock() also marks the save change.
         inline constexpr REL::VariantID AddLock{ 1303717, 2202646 };
         inline constexpr REL::VariantID RemoveLock{ 944514, 2202647 };
@@ -184,14 +203,14 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID RemoveItemFromWorkshopContainers{ 804418, 2195117 };
         inline constexpr REL::VariantID RefillSharedWorkshopContainer{ 957664, 2194977 };
         inline constexpr REL::VariantID SharedWorkshopContainer{ 1083072, 0, 4797256 };
-        // The workshop highlight, as `anonymous namespace'::SetHightlightedItem (155 1FC6E0) builds it:
+        // The workshop highlight, as `anonymous namespace'::SetHightlightedItem builds it:
         // VatsEffectControl::Enable(bool debug, bool depthTestMask), AddTarget(const BSTSmartPointer<VatsEffectTarget>&),
         // ClearTargets(), and VatsEffectTarget(NiAVObject*) and its destructor on a 0xA8 game-heap block. redb names AE
         // 2194796 the destructor; AE SetHightlightedItem calls it as the constructor. Targets is a BSTArray.
         inline constexpr REL::VariantID VatsEnable{ 499745, 2194803 };
         inline constexpr REL::VariantID VatsAddTarget{ 126855, 2194806 };
         inline constexpr REL::VariantID VatsClearTargets{ 1415367, 2194809 };
-        // VatsEffectControl::Disable(bool clearTargets) (155 1E8290, OG 163 1E82A0, AE 240 378DE0): what
+        // VatsEffectControl::Disable(bool clearTargets) (OG 163 1E82A0, AE 240 378DE0): what
         // SetSelectedEditItem runs when the pick changes and ToggleEditMode when it enters edit mode.
         inline constexpr REL::VariantID VatsDisable{ 845361, 2194804 };
         inline constexpr REL::VariantID VatsTargetConstruct{ 820921, 2194796 };
@@ -204,7 +223,7 @@ namespace fusionhud::ids {
     namespace Dialogue {
         inline constexpr REL::VariantID EvaluateSpeechChallengeText{ 1351129, 2196828 };
 
-        // DialogueMenuUtils::DialogueMessageData (1.10.155 PDB, 0x40): every dialogue UI message's data. "DialogueSetButtonText"
+        // DialogueMenuUtils::DialogueMessageData (0x40): every dialogue UI message's data. "DialogueSetButtonText"
         // carries the button, its text, the check difficulty (0-7) and whether it was said (DialogueMenu::ProcessMessage
         // reads these offsets on OG and AE alike).
         struct MessageData {
@@ -227,7 +246,7 @@ namespace fusionhud::ids {
     namespace Book {
         inline constexpr REL::VariantID OnButtonEventRelease{ 523667, 2248506 };
         inline constexpr REL::VariantID AnimatePageFlip{ 1370308, 2248513 };
-        // BookMenu members after GameMenuBase (0xE0): spBookModel and bNote (1.10.155 PDB; AE AnimatePageFlip reads +0x12B).
+        // BookMenu members after GameMenuBase (0xE0): spBookModel and bNote (AE AnimatePageFlip reads +0x12B).
         inline constexpr std::ptrdiff_t kBookModel = 0x118;
         inline constexpr std::ptrdiff_t kNote = 0x12B;
     }
@@ -266,16 +285,17 @@ namespace fusionhud::ids::ItemLocks {
     inline constexpr REL::VariantID UniqueIDChangeSource{ 43761, 2201881 };
     // PipboyInventoryData::RepopulateItem(const BGSInventoryItem*): rebuilds one item's Pip-Boy rows.
     inline constexpr REL::VariantID RepopulateItem{ 1262242, 2225280 };
+    // ExamineMenu::ScrapCurrentItem(uint32 index): credits scrappingArray, then removes the item.
+    inline constexpr REL::VariantID ScrapCurrentItem{ 1016080, 2223003 };
 }
 
-// OG bridged from 1.10.155 by .pdata index, NG/AE from 1.11.221; the model offsets verified on 1.10.155 and 1.11.221.
+// The model offsets were checked on AE 1.11.221.
 namespace fusionhud::ids::QuickLoot {
     inline constexpr REL::VariantID UpdateInventoryInterface{ 1259532, 2221646 };
     inline constexpr REL::VariantID TakeSelectedItem{ 1401485, 2221653 };
     inline constexpr REL::VariantID OnActivate{ 1283890, 2221649 };
-    // HUDQuickContainerDataModel::PopulateItemList(BSTSmallArray<InventoryItemDisplayData, 5>&) and the per-row Flash data.
+    // HUDQuickContainerDataModel::PopulateItemList(BSTSmallArray<InventoryItemDisplayData, 5>&).
     inline constexpr REL::VariantID PopulateItemList{ 793418, 2221647 };
-    inline constexpr REL::VariantID PopulateFlashData{ 651629, 2222614 };
     // InventoryUserUIInterfaceEntry's displayed count (merged stacks).
     inline constexpr REL::VariantID EntryCount{ 495310, 2222601 };
 }
@@ -287,6 +307,10 @@ namespace fusionhud::ids::AreaLoot {
     inline constexpr REL::VariantID InventoryHandle_ctor{ 1494676, 2194003 };
     inline constexpr REL::VariantID ExtraDataList_CompareForUI{ 744864, 2190100 };
     inline constexpr REL::VariantID InventoryUserUIUtils_IsValidItem{ 1567424, 2222621 };
+    // ExtraDataList::ForEachDroppedItem with quick loot's AddTempDroppedItems functor {TESObjectREFR* container, bool* added}:
+    // puts the playable dropped weapons back into the container as temporary items.
+    inline constexpr REL::VariantID AddTempDroppedItems{ 1151157, 2221667 };
+    inline constexpr REL::VariantID TESObjectREFR_RemoveTemporaryInventoryItems{ 193158, 2200950 };
 }
 
 // OG 1.10.163 / AE ids from redb; "AE inferred" ids come from sequential id order plus a matching decomp signature:
@@ -302,6 +326,7 @@ namespace fusionhud::ids::LooksMenu {
     inline constexpr REL::VariantID EditMode{ 1372328, 4803939 };          // uint32: 0 Chargen, 1 Remake, 2 Haircut, 3 BodyMod
     inline constexpr REL::VariantID Target1{ 56248, 4803940 };             // Actor*: the edited actor
     inline constexpr REL::VariantID Target2{ 275717, 4803941 };            // Actor*: the V111 spouse
+    inline constexpr REL::VariantID SwapTarget{ 494921, 4803942 };         // the V111 man the player's face goes to if she is chosen
     inline constexpr REL::VariantID PickFaceType{ 1129753, 4803951 };      // uint32: 0 none, 1 hair, 2 face, 3 eyes
     inline constexpr REL::VariantID PickedRegionMask{ 1376745, 2663654 };  // uint32, -1 = none
     inline constexpr REL::VariantID CursorLocation{ 210316, 2663658 };     // NiPoint2, back-buffer px
@@ -312,6 +337,58 @@ namespace fusionhud::ids::ChargenUtils {
     inline constexpr REL::VariantID ConvertWeightToTriangleCoord{ 1345474, 2227275 };
     inline constexpr REL::VariantID SetComplexion{ 319852, 2227285 };  // Chargen / Remake only
 }
+// The edited character's body. Offsets are of a `call rel32` in the function before them, OG 1.10.163 / AE 1.11.240.
+namespace fusionhud::ids::Body {
+    inline constexpr REL::VariantID Reset3D{ 302888, 2229913 };  // Actor::Reset3D(reloadAll, addFlags, queue, excludeFlags)
+    // BGSInventoryItem::ForEachStack<InitWornFunctor> adds each worn armour to a BipedAnim with TESObjectARMO::AddToBiped.
+    inline constexpr REL::VariantID InitWornStacks{ 655338, 2201344 };
+    inline constexpr std::ptrdiff_t kAddToBipedCallOg = 0x128, kAddToBipedCallAe = 0x229;
+    inline constexpr REL::VariantID AddToBiped{ 724793, 2198529 };
+    // BipedAnim::InitNaked(race, TESObjectARMO* skin, sex), which TESNPC::InitParts calls.
+    inline constexpr REL::VariantID InitNaked{ 1011067, 2194346 };
+    inline constexpr REL::VariantID InitParts{ 1336090, 2207452 };
+    inline constexpr std::ptrdiff_t kInitNakedCallOg = 0x144, kInitNakedCallAe = 0x146;
+    inline constexpr REL::VariantID UseModel{ 976291, 2198456 };           // TESObjectARMA::UseModel(race) -> bool
+    inline constexpr REL::VariantID SetFaceDetails{ 1533486, 2207429 };    // TESNPC::SetFaceDetails(BGSTextureSet*)
+    // TESNPC::AddHeadPart(part, ensureUnique, ignoreIfRaceDefault, addExtraParts)
+    inline constexpr REL::VariantID AddHeadPart{ 735660, 2207430 };
+    // TESNPC::GetBodyTextureSet(), for the head parts that use it; BSFaceGenUtils::PrepareHeadPart calls it.
+    inline constexpr REL::VariantID GetBodyTextureSet{ 891341, 2207436 };
+    inline constexpr REL::VariantID PrepareHeadPart{ 840416, 2209534 };
+    inline constexpr std::ptrdiff_t kBodyTextureCallOg = 0x327, kBodyTextureCallAe = 0x328;
+    // TESNPC::FillBoneScaleMap(root, BSTHashMap<BSFixedString, NiPoint3>*&, const NiPoint3* weight) and its two callers,
+    // AIProcess::GetBoneScaleMap(actor, recreate, root) and TESNPC::ScaleSkinBones(actor handle, root, weight) for a new head.
+    inline constexpr REL::VariantID FillBoneScaleMap{ 1091278, 2207360 };
+    inline constexpr REL::VariantID GetBoneScaleMap{ 628510, 2231575 };
+    inline constexpr std::ptrdiff_t kFillBonesCallOg = 0xAE, kFillBonesCallAe = 0xA5;
+    inline constexpr REL::VariantID ScaleHeadBones{ 9976, 2207362 };
+    inline constexpr std::ptrdiff_t kFillHeadCallOg = 0xB4, kFillHeadCallAe = 0xAD;
+    inline constexpr REL::VariantID SetBodyMorphRegionValue{ 40147, 2207498 };  // (TESNPC*, uint32, float)
+    // BipedAnim::LoadBipedParts(), which TESNPC::ReplaceRefModel calls.
+    inline constexpr REL::VariantID LoadBipedParts{ 1115125, 2194348 };
+    // BipedAnim::ApplySkinnedObjects(NiNode* part, BIPED_OBJECT, bool firstPerson), which LoadBipedParts calls for each part it clones.
+    inline constexpr REL::VariantID ApplySkinnedObjects{ 224320, 2194381 };
+    inline constexpr std::ptrdiff_t kApplySkinnedCallOg = 0x9F4, kApplySkinnedCallAe = 0x919;
+    inline constexpr REL::VariantID ReplaceRefModel{ 203719, 2207456 };
+    inline constexpr std::ptrdiff_t kLoadPartsCallOg = 0x249, kLoadPartsCallAe = 0x211;
+    // BGSDismembermentManager::QueueDismemberment(const DISMEMBERMENT_CREATION_DATA&), which a lambda of Actor::DismemberLimbs
+    // calls; the data's NiPointer<NiNode> model root is at 0x48.
+    inline constexpr REL::VariantID QueueDismemberment{ 102565, 2196643 };
+    inline constexpr REL::VariantID DismemberBodyPart{ 1138100, 2230700 };
+    inline constexpr std::ptrdiff_t kQueueDismemberCallOg = 0x7E7, kQueueDismemberCallAe = 0x77B;
+    inline constexpr REL::VariantID GetDismembered{ 957917, 2201105 };  // TESObjectREFR::GetDismembered(limb) -> bool; limb 26: any
+}
+namespace fusionhud::ids::Face {
+    inline constexpr REL::VariantID PrepareHeadPartForShaders{ 1434907, 2209538 };  // (BSFaceGenNiNode*, BGSHeadPart*, TESNPC*, BSFaceGenPendingHeadData*)
+    // (TESNPC*, NiPointer<BSFaceGenNiNode>*, model handle*, bool chargen, bool prepareForShaders, BSFaceGenPendingHeadData*)
+    inline constexpr REL::VariantID CreateHead{ 159356, 2209355 };
+    inline constexpr REL::VariantID StartFace{ 1436335, 2209525 };  // BSFaceGenUtils::StartFaceCustomizationGenerationForNPC
+    inline constexpr REL::VariantID InitializeChargen{ 891619, 2227262 };  // BGSChargenUtils::Initialize(vendor, edit mode)
+    inline constexpr REL::VariantID GetHairColor{ 1294745, 2207425 };      // TESNPC::GetHairColor()
+    // BSTextureDB::Request(name, handle*, search, cube, load level, priority, replicate, srgb, allow degrade)
+    inline constexpr REL::VariantID RequestTexture{ 721878, 2274874 };
+    inline constexpr REL::VariantID GetTextureDesc{ 160403, 2275469 };  // BSTextureStreamer: (const BSResource::ID*, NativeDesc*) -> bool
+}
 // SPECIALMenuEvent::NameChangedEvent's source.
 namespace fusionhud::ids::CharacterCreation {
     inline constexpr REL::VariantID NameEvents{ 1479302, 2224489 };
@@ -321,10 +398,16 @@ namespace fusionhud::ids::PowerArmorGeometry {
 }
 
 // The Pip-Boy inventory's static PipboyInventoryMenu::ReadItem(TESBoundObject*, handle, stack, bool& consumed) and
-// ::PlayHolotape(TESBoundObject*). OG from the 1.10.155 PDB names matched in 1.10.163; OG 1.10.163 and AE 1.11.240 from
-// redb (decompiled: the same members, AE inlines HidePowerArmorGeometry; AE checked against OG by decompile, same body,
+// ::PlayHolotape(TESBoundObject*). OG 1.10.163 and AE 1.11.240 from redb
+// (decompiled: the same members, AE inlines HidePowerArmorGeometry; AE checked against OG by decompile, same body,
 // adjacent ids).
 namespace fusionhud::ids::ReadMarks {
     inline constexpr REL::VariantID ReadItem{ 1273528, 2224168 };
     inline constexpr REL::VariantID PlayHolotape{ 634650, 2224169 };
+}
+
+// InventoryUserUIUtils::GetItemHPGain(const InventoryUserUIInterfaceEntry&, Scaleform::GFx::Value& dataObj): OG 1.10.163 from
+// redb; AE 1.11.240 is the other function that names "SelectedItemHPGain" (decompiled: the same Stimpak-only loop).
+namespace fusionhud::ids::HealPreview {
+    inline constexpr REL::VariantID GetItemHPGain{ 1483577, 2222629 };
 }

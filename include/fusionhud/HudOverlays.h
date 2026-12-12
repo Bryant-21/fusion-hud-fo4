@@ -11,9 +11,7 @@
 #include <vector>
 
 namespace fusionui::screens::hud {
-    // ---- Reputation (hudreputationmeter.swf, HUDReputationUpdatesWidget) ----
-
-    // FO76's tiers, 0 hostile .. 6 ally; the status graphics are `reputation.<faction>.<tier name>`.
+    // Tiers 0 hostile .. 6 ally; the status graphics are `reputation.<faction>.<tier name>`.
     inline constexpr std::string_view kReputationTiers[] = {"hostile", "cautious", "neutral", "cooperative", "friendly", "neighborly", "ally"};
 
     struct ReputationUpdate {
@@ -42,8 +40,7 @@ namespace fusionui::screens::hud {
     inline std::string ReputationFace(std::string_view faction, int tier) {
         return std::string("reputation.") + std::string(faction) + "." + std::string(kReputationTiers[std::clamp(tier, 0, 6)]);
     }
-    // RepLevelUpAnimation (sprite 99), by its frame (rollOn = 2). Glows and arrows ease in, hold, and ease
-    // out over frames 41..50; the rays fade in over 16 frames, the arrows (sprite 90) over 9.
+    // Level-up glow by frame (30 fps): the rays fade in over 16 frames and the arrows over 9; both hold, then ease out over frames 41..50.
     inline float LevelUpGlow(float frame, bool arrows) {
         const float in = std::clamp((frame - 2.0F) / (arrows ? 9.0F : 16.0F), 0.0F, 1.0F);
         const float out = std::clamp((frame - 41.0F) / 9.0F, 0.0F, 1.0F);
@@ -53,8 +50,7 @@ namespace fusionui::screens::hud {
     struct LevelUpArrow {
         float x = 0, y = 0, width = 0, alpha = 0;
     };
-    // Sprite 90 places 13 arrows (frame, position, scale, alpha); each rises 3.04 of its units a frame and
-    // fades in over 29 (sprite 89).
+    // 13 arrows seeded by (frame, position, scale, alpha); each rises 3.04 of its units a frame and fades in over 29.
     inline std::array<LevelUpArrow, 13> LevelUpArrows(float frame, float cx, float cy) {
         struct Seed {
             float frame, x, y, scale, alpha;
@@ -64,7 +60,6 @@ namespace fusionui::screens::hud {
                                           {15, 71.15F, 200.75F, 0.178F, 172}, {18, 235.35F, 40.8F, 0.220F, 212}, {23, 230.7F, 259.35F, 0.172F, 156},
                                           {25, 345.8F, 72.2F, 0.172F, 169}, {27, 162.3F, 102.3F, 0.172F, 172}, {29, 162.3F, 102.3F, 0.172F, 177},
                                           {32, 15.75F, 92.6F, 0.220F, 225}};
-        // Sprite 99's origin from the rays' centre (424.85, 224.55 in it), plus sprite 90's (233.1, 105.2).
         const float ox = cx - 424.85F + 233.1F, oy = cy - 224.55F + 105.2F;
         std::array<LevelUpArrow, 13> arrows{};
         for (std::size_t i = 0; i < arrows.size(); ++i) {
@@ -78,12 +73,10 @@ namespace fusionui::screens::hud {
     }
     void ReputationMeter(const ReputationUpdate& update, const Palette& palette, float alpha);
 
-    // ---- Daily Ops radio (hudmenu.swf VOFlyoutManager, DOVOFlyoutGraphic_mc) ----
-
     struct RadioFlyout {
         std::string speaker;                    // "DODGE"
         std::string portrait = "vo.dodge";      // full-colour portrait art
-        std::string subtitle;                   // the line, in FO76's HUD subtitle slot (empty hides it)
+        std::string subtitle;                   // the line (empty hides it)
         bool speaking = true;                   // the waveform moves
         float age = 0.0F;                       // since the roll on started
         float offAge = -1.0F;                   // since the roll off started (< 0: on)
@@ -104,8 +97,6 @@ namespace fusionui::screens::hud {
     }
     void RadioFlyoutPanel(const RadioFlyout& radio, const Palette& palette, float alpha);
 
-    // ---- Casino (casinohudwidget.swf, casinofanfare.swf) ----
-
     // The HUD widget: roulette and Lucky Dice. Tales fades it out after 8 s.
     struct CasinoResult {
         enum class Game { Roulette, Dice } game = Game::Roulette;
@@ -117,8 +108,7 @@ namespace fusionui::screens::hud {
         float age = 0.0F;
     };
     inline constexpr float kCasinoFadeOut = 8.0F, kCasinoLife = kCasinoFadeOut + 26.0F / 30;
-    // The wheel spins 200 frames and the dice throw 160 before the number box reveals the result.
-    // Sprite 108: the wheel turns 3 times clockwise over frames 1..154, cubic ease in and out; radians.
+    // The wheel turns 3 times clockwise over 154 frames, cubic ease in and out; radians.
     inline float RouletteSpin(float age) {
         const float t = std::clamp(age * 30.0F / 153.0F, 0.0F, 1.0F);
         const float eased = t < 0.5F ? 4.0F * t * t * t : 1.0F - 4.0F * (1.0F - t) * (1.0F - t) * (1.0F - t);
@@ -140,10 +130,7 @@ namespace fusionui::screens::hud {
         if (frame < 12) return 0.96F + (0.997F - 0.96F) * (frame - 7) / 5;
         return frame < 20 ? 0.997F + 0.003F * (frame - 12) / 8 : 1.0F;
     }
-    // One slot reel (casinofanfare sprite 213), `frame` frames after the machine placed it: the Nuka cap
-    // winds up, drops out, six caps stream down at 42.65 units a frame, the last overshoots and settles at
-    // frame 39, then the window glows (colour add +23 a frame to 207, back down 16 a frame). Cap centres
-    // are in the reel's units (window +-49 x +-56).
+    // One slot reel `frame` frames after the machine placed it. Cap centres are in the reel's units (window +-49 x +-56).
     struct SlotReel {
         std::array<float, 4> caps{};
         int count = 0;
@@ -172,8 +159,6 @@ namespace fusionui::screens::hud {
     }
     void CasinoFanfareBurst(const CasinoFanfare& fanfare, const Palette& palette, float alpha);
 
-    // ---- Real-time VATS (vatsmenu.swf PartInfo + button hints) ----
-
     struct VatsPart {
         ImVec2 at;            // stage point of the limb
         std::string name;     // shown upper case while selected
@@ -186,10 +171,10 @@ namespace fusionui::screens::hud {
         int selected = -1;
         bool critical = false;  // the CRITICAL hint
         float age = 0.0F;       // drives the selected label's pulse
-        bool hintBar = true;    // FO76's real-time VATS hints; FO4's VATSMenu draws its own bindings instead
+        bool hintBar = true;    // the real-time VATS hints; FO4's VATSMenu draws its own bindings instead
     };
-    // UpdatePartPositions: two passes push each visible part after the first away from the others' points
-    // (radius 120), the push capped at 75. Returns each part's label anchor.
+    // Two passes push each visible part after the first away from the others' points (radius 120), capped at 75.
+    // Returns each part's label anchor.
     inline std::vector<ImVec2> VatsLayout(std::span<const VatsPart> parts) {
         constexpr float kRadius = 120.0F, kCap = 75.0F;
         std::vector<ImVec2> offsets(parts.size(), ImVec2{0, 0});

@@ -168,7 +168,7 @@ namespace fusionhud::perks {
         void ClassicList(Frame& f) {
             const auto ink = f.ink;
             const auto& view = f.view;
-            f.Backdrop(IM_COL32(0, 0, 0, 215));
+            f.Backdrop(fusionui::modern::theme::SchemeFill(IM_COL32(0, 0, 0, 215)));
             frames::TitledPanel(40, 40, 1200, 600, fusionhud::i18n::Text("$PipboyPerksCategory", "PERKS"), ink);
             Text(1210, TextTop(40, 52, 20, false), 20, std::vformat(fusionhud::i18n::Text("$FusionHUD_PerkListHeader", "{} {}   Perks: {}"), std::make_format_args(view.texts.level, view.level, view.points)), ink, Align::Right, false);
             Line(60, 100, 1220, 100, Fade(ink, 0.6F));

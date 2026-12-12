@@ -115,7 +115,7 @@ double CompassBearing(double fromX, double fromY, double toX, double toY)
 
 const RE::HUDMarkerData& CompassData(void* marker)
 {
-    // Both the OG PDB and AE 1.11.221 vtable getters read heading at D0 and type at DC.
+    // The OG and AE 1.11.221 vtable getters read heading at D0 and type at DC.
     return *reinterpret_cast<const RE::HUDMarkerData*>(static_cast<const std::byte*>(marker) + 0xB8);
 }
 
@@ -184,6 +184,7 @@ void CompassSetData(RE::BSGFxShaderFXTarget* marker, const RE::HUDMarkerData& da
         originalCompassData(marker, data);
         const std::string_view look = compass::MarkerLook(Handle(data.marketTarget));
         marker->SetMember("name", Scaleform::GFx::Value{look.data()});
+        marker->SetMember("B21Pet", Scaleform::GFx::Value{compass::Pet(Handle(data.marketTarget))});
         if (statushud::CompassEnemyLabels()) StampActor(marker, data);
         else if (look == "B21:Corpse") StampDistance(marker, data);
         return;
@@ -194,6 +195,7 @@ void CompassSetData(RE::BSGFxShaderFXTarget* marker, const RE::HUDMarkerData& da
     marker->SetMember("B21Undiscovered", Scaleform::GFx::Value{Undiscovered(data)});
     marker->SetMember("B21LocationName", Scaleform::GFx::Value{LocationName(data).c_str()});
     StampObjective(marker, data, quest);
+    marker->SetMember("B21MainQuest", Scaleform::GFx::Value{quest && statushud::MainQuestTarget(Handle(data.marketTarget))});
     if (quest) marker->SetMember("name", Scaleform::GFx::Value{QuestDoor(data) ? "B21:QuestDoor" : ""});
     const auto area = Area(data);
     const auto* player = RE::PlayerCharacter::GetSingleton();
@@ -218,15 +220,15 @@ void CompassSetData(RE::BSGFxShaderFXTarget* marker, const RE::HUDMarkerData& da
     if (quest || stampDistance) StampDistance(marker, adjusted);
 }
 
-// The status HUD draws every in-world marker named here in place of FO4's: "B21:<floating frame>[:<inner frame>]",
-// or "B21:<FO4 type>" for the player-set, companion, location and enemy markers with no floating art
-// (hudrules::FloatingMarker).
+// The status HUD draws every in-world marker named here in place of FO4's: "B21:ActiveQuest[Door]:Main|Side" for quest
+// targets, or "B21:<FO4 type>" for the player-set, companion, location and enemy markers (hudrules::FloatingMarker).
 const char* FloatingLook(const RE::HUDMarkerData& data)
 {
     using enum RE::MarkerIconTypes;
+    const auto main = [&] { return statushud::MainQuestTarget(Handle(data.marketTarget)); };
     switch (data.markerIconType) {
-    case kQuest: return "B21:ActiveQuest:Side";
-    case kQuestDoor: return "B21:ActiveQuest:Main";
+    case kQuest: return main() ? "B21:ActiveQuest:Main" : "B21:ActiveQuest:Side";
+    case kQuestDoor: return main() ? "B21:ActiveQuestDoor:Main" : "B21:ActiveQuestDoor:Side";
     case kRecon: return "B21:Recon";
     case kEnemyTargeted: return "B21:EnemyTargeted";
     case kPowerArmor: return "B21:PowerArmorLocMarker";
@@ -257,12 +259,25 @@ void Stamp(RE::BSGFxShaderFXTarget* marker, const RE::HUDMarkerData& data)
     marker->SetMember("B21WorldZ", Scaleform::GFx::Value{double(data.markerLocation.z)});
 }
 
+// FO4 hides a quest marker past this distance and fades it on the way there. Raised only while the markers update, so
+// another mod's value is left alone, and never below that value.
+void UpdateFloatingAtDistance(void* floatingMarkers)
+{
+    auto* collection = RE::GameSettingCollection::GetSingleton();
+    static RE::Setting* const limit = collection ? collection->GetSetting("fFloatQuestMarkerMaxDistance") : nullptr;
+    const float own = limit ? limit->GetFloat() : 0.0F, wanted = statushud::QuestMarkerDistance();
+    const bool raise = limit && wanted > own && !settings::Standby();
+    if (raise) limit->SetFloat(wanted);
+    originalUpdateFloating(floatingMarkers);
+    if (raise) limit->SetFloat(own);
+}
+
 // The markers are stamped once the update has set them all: AE inlines the per-marker setter, so hooking it never ran
 // there and every floating marker stayed FO4's. Same layout on OG and AE: the QuestMarker array at +0xF8 (count at
 // +0x108), each marker's HUDMarkerData at +0xB0; a marker unused this frame is left with no icon type.
 void UpdateFloating(void* floatingMarkers)
 {
-    originalUpdateFloating(floatingMarkers);
+    UpdateFloatingAtDistance(floatingMarkers);
     if (settings::Standby()) return;
     const auto* base = static_cast<const std::byte*>(floatingMarkers);
     auto* const* markers = *reinterpret_cast<RE::BSGFxShaderFXTarget* const* const*>(base + 0xF8);

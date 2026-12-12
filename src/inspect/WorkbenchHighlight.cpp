@@ -4,6 +4,8 @@
 #include "inspect/core/WorkbenchHighlight.h"
 #include <RE/B/BSVisit.h>
 #include "GameIDs.h"
+#include "fusionui/UiColors.h"
+#include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/fo76/Theme.h"
 #include "hud/Settings.h"
 
@@ -21,9 +23,9 @@ namespace fusionhud::inspect {
             static std::atomic<Highlight> value{Highlight::Stencil};
             const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
             if (now >= next.load(std::memory_order_relaxed)) {
-                value = settings::Standby()
+                value = settings::Standby() || settings::Effective()->GetBool("Workbench", "bUseOriginalMenus", false)
                             ? Highlight::Vanilla
-                            : core::ParseHighlight(settings::Load().GetString("Workbench", "sHighlight", "stencil"));
+                            : core::ParseHighlight(settings::Effective()->GetString("Workbench", "sHighlight", "stencil"));
                 next = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(1)).count();
             }
             return value;
@@ -31,15 +33,13 @@ namespace fusionhud::inspect {
 
         // Every station whose UpdateMenu is WorkbenchMenuBase's (its WorkbenchItem3D renderer); `closing` is a menu on its way out.
         bool WorkbenchOpen(std::string_view closing = {}) {
-            auto* ui = RE::UI::GetSingleton();
-            if (!ui) return false;
             for (const auto name : workbenches::kMenuNames)
-                if (name != closing && ui->GetMenuOpen(RE::BSFixedString{name})) return true;
+                if (name != closing && fusionui::fo4::menurefs::IsOpen(RE::BSFixedString{name})) return true;
             return false;
         }
 
         // The game thread has no FusionUI frame, so common::HudColor() is unset here: the HUD colour comes from the INI,
-        // the scheme and highlight override from the process-wide theme (the Fallout 76 scheme's cream ink).
+        // the scheme and highlight override from the process-wide theme (the fo76 style's cream ink).
         ImU32 OutlineColor() {
             const auto channel = [](const char* name, int fallback) {
                 const auto* setting = RE::GetINISetting(name);
@@ -48,7 +48,7 @@ namespace fusionhud::inspect {
             const ImU32 hud = IM_COL32(channel("iHUDColorR:Interface", 18), channel("iHUDColorG:Interface", 255),
                                        channel("iHUDColorB:Interface", 21), 255);
             namespace theme = fusionui::fo76::theme;
-            return theme::SchemeInk(theme::Scheme(), theme::Ink, hud, theme::Highlight());
+            return theme::SchemeInk(theme::Scheme(), theme::Ink, fusionui::uicolors::Color(fusionui::uicolors::Role::Main, hud), theme::Highlight());
         }
 
         // examinemenu.swf's shouldHighlight (eMode != INVENTORY_MODE): HighlightWeaponPart only marks parts then, so

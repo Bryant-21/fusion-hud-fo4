@@ -13,13 +13,14 @@ namespace fusionhud::special {
     inline bool CanLower(int value) { return value > 1; }
     inline bool CanRaise(int value, int pointsLeft) { return value < kMaxValue && pointsLeft > 0; }
 
-    // SPECIALMenu loads with SM_NoBorder: its 1280 x 720 stage scales evenly to cover the screen and crops what spills over.
+    // SPECIALMenu loads with SM_NoBorder into a viewport inset 5% of the screen on each side: its 1280 x 720 stage scales
+    // evenly to cover that and crops what spills over.
     // Where a stage point lands in the HUD's 720-tall units on a screen `width` of them wide: x + stageX * scale.
     struct Placement {
         float scale, x, y;
     };
     inline Placement NoBorder(float width) {
-        const float scale = std::max(width / 1280.0F, 1.0F);
+        const float scale = std::max(width / 1280.0F, 1.0F) * 0.9F;
         return {scale, (width - 1280.0F * scale) / 2, (720.0F - 720.0F * scale) / 2};
     }
 

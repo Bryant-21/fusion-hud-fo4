@@ -9,6 +9,7 @@ namespace fusionhud::messagebox {
     bool Showing();
 
     void InstallExamineConfirm();
+    // Main thread: the stock ExamineConfirmMenu is not on screen (the native box stands in, or is about to).
     bool ExamineConfirmShowing();
 
     // The stock hints stay at alpha 0 as the input layer: the arrow / number keys, the pad's face buttons and the

@@ -18,6 +18,8 @@ bool DrawsMessages();
 // subtitles stay up. Any thread.
 bool NoticesOverMenu();
 std::string FloatingObjectiveText(std::uint32_t handle);
+// Any thread.
+bool MainQuestTarget(std::uint32_t handle);
 // The first tracked objective on a quest target (or a door on the path to it) and how many tracked objectives share it.
 struct CompassObjective {
     std::string text;
@@ -40,4 +42,6 @@ float HintBarAlpha();
 float ShadowOpacity();
 // [DamageNumbers] sColor = "red": damage numbers in the game's warning colour instead of the HUD colour. Any thread.
 bool RedDamageNumbers();
+// [WorldMarkers] fQuestDistance in game units; 0 = the game's own. Any thread.
+float QuestMarkerDistance();
 }
