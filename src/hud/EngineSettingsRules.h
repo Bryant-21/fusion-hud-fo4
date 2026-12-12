@@ -35,6 +35,8 @@ namespace fusionhud::enginesettings {
     };
     // FusionHUD.toml's, unlike every other row's: its default replaces the game's bPipboyDisableFX without touching the ini.
     inline constexpr std::string_view kNoPipboyEffects = "bDisableScreenEffects:QuickBoy";
+    // FusionHUD.toml's too: the game has no ini setting for the field of view it draws the gun and hands with. 0 = the view's.
+    inline constexpr std::string_view kGunFov = "fGunFOV:Camera";
     using Reader = std::function<std::optional<std::string>(std::string_view)>;
     struct Name {
         std::string_view key, section;
@@ -77,6 +79,11 @@ namespace fusionhud::enginesettings {
             for (int degrees = 60; degrees <= 130; degrees += 5) definition.choices.push_back(FovChoice(setting, degrees));
             return definition;
         }
+        inline Definition GunFov() {
+            auto definition = Fov("Gun and Hands Field of View", kGunFov);
+            definition.choices.insert(definition.choices.begin(), {"Same as First Person", {{kGunFov, "0.0000"}}});
+            return definition;
+        }
         inline Definition Toggle(std::string_view label, std::string_view setting, Category category = Category::Display) {
             return {label, Control::Checkbox, category, {{"OFF", {{setting, "0"}}}, {"ON", {{setting, "1"}}}}};
         }
@@ -115,8 +122,10 @@ namespace fusionhud::enginesettings {
                   {{"Low", {"3000.0000", "3000.0000"}}, {"Medium", {"10000.0000", "10000.0000"}},
                    {"High", {"14000.0000", "14000.0000"}}, {"Ultra", {"20000.0000", "20000.0000"}}}),
             Toggle("Depth of Field", "bDoDepthOfField:ImageSpace"),
-            Fov("Field of View", "fDefaultWorldFOV:Display"),
+            // FirstPersonState::Update sets the whole view to fDefault1stPersonFOV; fDefaultWorldFOV is the third-person view's.
+            Fov("Third-Person Field of View", "fDefaultWorldFOV:Display"),
             Fov("First-Person Field of View", "fDefault1stPersonFOV:Display"),
+            GunFov(),
             Toggle("Motion Blur", "bMBEnable:ImageSpace"),
             Toggle("Lens Flare", "bLensFlare:ImageSpace"),
             Toggle("Ambient Occlusion", "bSAOEnable:Display"),
@@ -246,7 +255,9 @@ namespace fusionhud::enginesettings {
         if (english == "Shadow Quality (Restart)") return fusionhud::i18n::Text("$FusionHUD_EngShadowQualityRestart", "Shadow Quality (Restart)");
         if (english == "Shadow Distance") return fusionhud::i18n::Text("$Shadow Distance", "Shadow Distance");
         if (english == "Depth of Field") return fusionhud::i18n::Text("$FusionHUD_EngDepthOfField", "Depth of Field");
-        if (english == "Field of View") return fusionhud::i18n::Text("$FusionHUD_EngFieldOfView", "Field of View");
+        if (english == "Third-Person Field of View") return fusionhud::i18n::Text("$FusionHUD_EngThirdPersonFieldOfView", "Third-Person Field of View");
+        if (english == "Gun and Hands Field of View") return fusionhud::i18n::Text("$FusionHUD_EngGunFieldOfView", "Gun and Hands Field of View");
+        if (english == "Same as First Person") return fusionhud::i18n::Text("$FusionHUD_EngSameAsFirstPerson", "Same as First Person");
         if (english == "First-Person Field of View") return fusionhud::i18n::Text("$FusionHUD_EngFirstPersonFieldOfView", "First-Person Field of View");
         if (english == "Motion Blur") return fusionhud::i18n::Text("$FusionHUD_EngMotionBlur", "Motion Blur");
         if (english == "Lens Flare") return fusionhud::i18n::Text("$FusionHUD_EngLensFlare", "Lens Flare");

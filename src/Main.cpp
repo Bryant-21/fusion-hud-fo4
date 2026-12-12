@@ -162,6 +162,7 @@ namespace {
                 fusionhud::statushud::AfterLoad();
                 fusionhud::currency::AfterLoad();
             }
+            fusionhud::enginesettings::AfterLoad();
             fusionhud::pipboy::AfterLoad();
             fusionhud::corpses::highlight::AfterLoad();
             fusionhud::heal::AfterLoad();

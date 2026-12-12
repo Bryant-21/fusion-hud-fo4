@@ -53,6 +53,7 @@ RE::NiAVObject* screenBackdrop{};
 RE::NiTransform backdropBase;
 RE::NiAVObject* screenShade{};
 RE::NiTransform shadeBase;
+RE::NiAVObject* screenSolid{};
 
 using ManagerFn = void (*)(Manager*);
 ManagerFn originalShader{}, originalInit{}, originalRefresh{}, originalRaise{}, originalOpenEvent{}, originalCloseEvent{};
@@ -230,11 +231,12 @@ void PlaceScreen()
         }
     }
     if (screenShade) {
-        screenShade->SetAppCulled(!fullscreen || !options.blackBackground);
+        screenShade->SetAppCulled(!fullscreen || !options.blackBackground || options.solidBlack);
         screenShade->local = shadeBase;
         screenShade->local.scale *= placement.scale;
         screenShade->local.translate = pivot + (shadeBase.translate - pivot) * placement.scale;
     }
+    if (screenSolid) screenSolid->SetAppCulled(!options.solidBlack);
     RE::NiUpdateData update;
     screen->Update(update);
 }
@@ -320,9 +322,10 @@ bool PrepareRenderer()
         surfaceBase = screenSurface->local;
         screenBackdrop = screen->GetObjectByName("Backdrop:0");
         if (screenBackdrop) backdropBase = screenBackdrop->local;
-        // Only Fusion HUD's own mesh has it: a provider's screen gets no Black Background.
+        // Only Fusion HUD's own mesh has these: a provider's screen gets no Black Background.
         screenShade = screen->GetObjectByName("Shade:0");
         if (screenShade) shadeBase = screenShade->local;
+        screenSolid = screen->GetObjectByName("Solid:0");
     }
     PlaceScreen();
     auto* renderer = Renderer::Create(kRenderer, RE::UI_DEPTH_PRIORITY::kPipboy, 0.0F, true);
@@ -628,6 +631,7 @@ void FinishArm()
     manager->StartAnimationGraphListening();
     if (auto* renderer = FlatRenderer()) renderer->Disable();
     originalShader(manager);
+    RE::ImageSpaceModifierInstanceForm::Stop("PipboyMenuImod");  // Quick-Boy's own blur may still be on
     if (!RE::PowerArmor::PlayerInPowerArmor()) originalBlur("PipboyMenuImod");
     RestoreView();
     originalCursor(manager, true);
@@ -647,6 +651,7 @@ void EnterQuick()
     manager->StopAnimationGraphListening();
     state.quick = true;
     RE::ImageSpaceModifierInstanceForm::Stop("PipboyMenuImod");
+    if (options.blur) originalBlur("PipboyMenuImod");
     if (auto* controls = RE::PlayerControls::GetSingleton())
         originalAction(controls, RE::DEFAULT_OBJECT::kActionPipboyClose, RE::ActionInput::ACTIONPRIORITY::kTry);
     if (auto* player = RE::PlayerCharacter::GetSingleton()) {
@@ -825,7 +830,7 @@ void Lower(Manager* manager, Manager::LOWER_REASON reason)
 
 RE::ImageSpaceModifierInstanceForm* Blur(const RE::BSFixedString& name)
 {
-    return state.quick && name == "PipboyMenuImod" ? nullptr : originalBlur(name);
+    return state.quick && !options.blur && name == "PipboyMenuImod" ? nullptr : originalBlur(name);
 }
 
 void StartCamera(RE::PlayerCamera* camera, bool force) { if (!state.quick) originalStartCamera(camera, force); }

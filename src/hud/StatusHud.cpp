@@ -2149,6 +2149,8 @@ void SyncPromptMenu(bool hide)
         !panel.IsDisplayObject())
         return;
     if (const double alpha = hide ? 0.0 : 1.0; Number(panel, "alpha", 1.0) != alpha) panel.SetMember("alpha", Value{alpha});
+    // FO4 hides the panel under the menus PromptMenu lists (the Pip-Boy, containers, dialogue); its line stays in the field.
+    if (!menu->menuCanBeVisible) return;
     if (panel.GetMember("MessageHolder_mc", &holder) && Boolean(holder, "visible") && holder.GetMember("textField", &field) &&
         field.IsDisplayObject())
         if (Value line; field.GetMember("text", &line) && line.IsString()) prompt = line.GetString();

@@ -17,6 +17,9 @@ namespace fusionhud::enginesettings {
     // [QuickBoy] bDisableScreenEffects into the game's setting, this session only.
     void ApplyPipboyEffects();
 
+    // [Camera] fGunFOV, once a save or new game has set the camera's own.
+    void AfterLoad();
+
     // Also persists to the ini the engine reads them from. Game thread.
     void Apply(const Choice& choice, bool save = true);
 }

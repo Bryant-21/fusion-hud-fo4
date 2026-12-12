@@ -549,6 +549,8 @@ namespace fusionhud::config {
             Pick("QuickBoy", "iStyle", Text("$FusionHUD_OptQuickBoyStyle", "Quick-Boy Style"), Text("$FusionHUD_OptQuickBoy_iStyle_Help", "Offset sits to one side at Quick-Boy Size. Fullscreen centres it, as large as the screen allows."), "0",
                  quickBoyStyles),
             Toggle("QuickBoy", "bBlackBackground", Text("$FusionHUD_OptQuickBoyBlackBackground", "Black Background"), Text("$FusionHUD_OptQuickBoy_bBlackBackground_Help", "Fullscreen style only: a mostly solid dark shadow behind Quick-Boy, with a faint hint of the world at the edges."), false),
+            Toggle("QuickBoy", "bSolidBlackBackground", Text("$FusionHUD_OptQuickBoySolidBlackBackground", "Solid Black Background"), Text("$FusionHUD_OptQuickBoy_bSolidBlackBackground_Help", "Solid black behind Quick-Boy in either style, hiding the world, instead of the dark shadow."), false),
+            Toggle("QuickBoy", "bBlurBackground", Text("$FusionHUD_OptQuickBoyBlurBackground", "Blur Background"), Text("$FusionHUD_OptQuickBoy_bBlurBackground_Help", "Blur the world behind Quick-Boy, as behind the arm Pip-Boy."), false, Applies::NextUse),
             Float("QuickBoy", "fOpacity", Text("$FusionHUD_OptQuickBoyOpacity", "Quick-Boy Opacity"), Text("$FusionHUD_OptQuickBoy_fOpacity_Help", "1.0 is solid; lower lets the world show through the whole Quick-Boy, down to 0.3."), "1.0", 0.3, 1.0, 0.05, Applies::NextUse),
             Float("QuickBoy", "fScale", Text("$FusionHUD_OptQuickBoySize", "Quick-Boy Size"), Text("$FusionHUD_OptQuickBoy_fScale_Help", "1.0 is the screen's own size, up to 1.5. Check the edges for clipping."), "1.0",
                   0.75, 1.5, 0.05, Applies::NextUse),
@@ -562,7 +564,7 @@ namespace fusionhud::config {
                  quickBoyColors),
             Color("QuickBoy", "iColor", Text("$FusionHUD_OptOwnColor", "Own Color"), Text("$FusionHUD_OptQuickBoy_iColor_Help", "Used when Quick-Boy Color is Own Color; picking a color selects it."), "FFB542",
                   "iColorMode=1"),
-            Toggle("QuickBoy", "bCrtEffect", Text("$FusionHUD_OptQuickBoyCrtEffect", "Quick-Boy CRT Effect"), Text("$FusionHUD_OptQuickBoy_bCrtEffect_Help", "The arm Pip-Boy's scanlines, glow, flicker and picture rolls on Quick-Boy, whatever Pip-Boy Screen Effects is set to."), false, Applies::NextUse),
+            Toggle("QuickBoy", "bCrtEffect", Text("$FusionHUD_OptQuickBoyCrtEffect", "Quick-Boy Pip-Boy Effects"), Text("$FusionHUD_OptQuickBoy_bCrtEffect_Help", "The arm Pip-Boy's scanlines, glow, flicker and picture rolls on Quick-Boy, whatever Pip-Boy Screen Effects is set to."), false, Applies::NextUse),
         };
         constexpr std::array quickBoyGroups{Group{Text("$FusionHUD_OptView", "View"), quickBoyView}, Group{Text("$FusionHUD_OptLook", "Look"), quickBoyLook}};
 
@@ -760,7 +762,8 @@ namespace fusionhud::config {
             std::string_view{"Window Mode (Restart)"}, std::string_view{"Resolution (Restart)"}, std::string_view{"VSync (Restart)"},
             std::string_view{"Texture Quality (Restart)"}, std::string_view{"Water Quality (Restart)"}, std::string_view{"God Rays"},
             std::string_view{"Shadow Quality (Restart)"}, std::string_view{"Shadow Distance"}, std::string_view{"Depth of Field"},
-            std::string_view{"Field of View"}, std::string_view{"First-Person Field of View"}, std::string_view{"Motion Blur"},
+            std::string_view{"Third-Person Field of View"}, std::string_view{"First-Person Field of View"},
+            std::string_view{"Gun and Hands Field of View"}, std::string_view{"Motion Blur"},
             std::string_view{"Lens Flare"}, std::string_view{"Ambient Occlusion"}, std::string_view{"Anti-Aliasing (Restart)"},
             std::string_view{"Anisotropic Filtering (Restart)"}, std::string_view{"Decal Quality (Restart)"},
             std::string_view{"Grass Density (Restart)"}, std::string_view{"Screen Space Reflections"}, std::string_view{"Wetness"},
@@ -941,8 +944,9 @@ namespace fusionhud::config {
             std::pair<std::string_view, std::string_view>{"subtitles", "captions"},
             std::pair<std::string_view, std::string_view>{"main-menu", "title start"},
             std::pair<std::string_view, std::string_view>{"game-options", "fov graphics mouse sensitivity"},
-            std::pair<std::string_view, std::string_view>{"Field of View", "fov"},
+            std::pair<std::string_view, std::string_view>{"Third-Person Field of View", "fov"},
             std::pair<std::string_view, std::string_view>{"First-Person Field of View", "fov"},
+            std::pair<std::string_view, std::string_view>{"Gun and Hands Field of View", "fov viewmodel weapon arms"},
             std::pair<std::string_view, std::string_view>{"Pip-Boy Screen Effects", "pipboy scanlines flicker crt"},
         };
 

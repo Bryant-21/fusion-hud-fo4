@@ -98,6 +98,8 @@ struct Settings {
     bool crt{};
     bool blackBackground{};
     float opacity{1.0F};
+    bool solidBlack{};
+    bool blur{};
 
     static Settings FromConfig(const fusionframework::config::Document& ini)
     {
@@ -116,7 +118,8 @@ struct Settings {
                 std::clamp(finite("fScale", 1.0), kMinScale, kMaxScale),
                 std::clamp(finite("fBrightness", 1.0), 0.5F, 3.0F),
                 StyleFrom(ini.GetInt("QuickBoy", "iStyle", 0)), ini.GetBool("QuickBoy", "bCrtEffect", false),
-                ini.GetBool("QuickBoy", "bBlackBackground", false), std::clamp(finite("fOpacity", 1.0), 0.3F, 1.0F)};
+                ini.GetBool("QuickBoy", "bBlackBackground", false), std::clamp(finite("fOpacity", 1.0), 0.3F, 1.0F),
+                ini.GetBool("QuickBoy", "bSolidBlackBackground", false), ini.GetBool("QuickBoy", "bBlurBackground", false)};
     }
 };
 

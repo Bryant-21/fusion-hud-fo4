@@ -470,6 +470,11 @@ bEnabled = true
 # Rename a weapon or armor while inspecting it in the Pip-Boy (V, or Y on a gamepad), as at a workbench.
 bEnabled = true
 
+# Camera.
+[Camera]
+# Field of view the gun and hands are drawn with in first person, in degrees; 0 = the same as the first-person view.
+fGunFOV = 0.0
+
 # Quick-Boy.
 [QuickBoy]
 # Quick-Boy: the Pip-Boy drawn flat in front of you. Baka Fullscreen Pip-Boy keeps ownership when loaded.
@@ -480,6 +485,10 @@ bOpenInQuickBoy = true
 iStyle = 0
 # Fullscreen style only: a mostly solid dark shadow behind Quick-Boy, with a faint hint of the world at the edges.
 bBlackBackground = false
+# Solid black behind Quick-Boy in either style, hiding the world completely, instead of the dark shadow.
+bSolidBlackBackground = false
+# Blur the world behind Quick-Boy, as behind the arm Pip-Boy.
+bBlurBackground = false
 # Opacity of the whole Quick-Boy: 1.0 = solid, down to 0.3. The game's HUD Opacity slider does not change it.
 fOpacity = 1.0
 # Quick-Boy screen scale: 1.0 = its own size; range 0.75 to 1.5.

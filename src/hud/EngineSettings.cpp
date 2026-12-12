@@ -32,8 +32,14 @@ namespace fusionhud::enginesettings {
             return {};
         }
 
+        double GunFov() {
+            const double degrees = settings::Effective()->GetFloat("Camera", "fGunFOV", 0.0);
+            return degrees >= 1 && degrees <= 179 ? degrees : 0;
+        }
+
         std::optional<std::string> Read(std::string_view name) {
             if (name == kNoPipboyEffects) return settings::Effective()->GetBool("QuickBoy", "bDisableScreenEffects", true) ? "1" : "0";
+            if (name == kGunFov) return detail::Format("%.4f", GunFov());
             const auto* setting = Find(name).setting;
             if (!setting) return std::nullopt;
             using Type = RE::Setting::SETTING_TYPE;
@@ -60,6 +66,11 @@ namespace fusionhud::enginesettings {
                 if (!settings::Update([&](fusionframework::config::Document& doc) { doc.Set("QuickBoy", "bDisableScreenEffects", write.value == "1"); }))
                     spdlog::warn("engine settings: could not write {} to {}", write.setting, pathtext::Utf8(settings::Path()));
                 return ApplyPipboyEffects();
+            }
+            if (write.setting == kGunFov) {
+                if (!settings::Update([&](fusionframework::config::Document& doc) { doc.Set("Camera", "fGunFOV", detail::Number(write.value).value_or(0)); }))
+                    spdlog::warn("engine settings: could not write {} to {}", write.setting, pathtext::Utf8(settings::Path()));
+                return;
             }
             const auto [setting, collection] = Find(write.setting);
             const auto name = SplitName(write.setting);
@@ -90,17 +101,20 @@ namespace fusionhud::enginesettings {
         }
 
         void ApplyLive(const Write& write) {
-            const bool world = write.setting == "fDefaultWorldFOV:Display";
-            if (!world && write.setting != "fDefault1stPersonFOV:Display") return;
+            const bool first = write.setting == "fDefault1stPersonFOV:Display";
+            if (!first && write.setting != "fDefaultWorldFOV:Display" && write.setting != kGunFov) return;
             auto* camera = RE::PlayerCamera::GetSingleton();
             const auto degrees = detail::Number(write.value);
             if (!camera || !degrees) return;
-            if (world) {
-                camera->worldFOV = static_cast<float>(*degrees);
-                if (auto* main = RE::Main::GetSingleton()) main->SetCameraFOV(static_cast<float>(*degrees));
-            } else {
-                camera->firstPersonFOV = static_cast<float>(*degrees);
+            if (first || write.setting == kGunFov) {
+                const auto gun = GunFov() > 0 ? std::optional(GunFov()) : detail::Number(Read("fDefault1stPersonFOV:Display").value_or(""));
+                if (gun) camera->firstPersonFOV = static_cast<float>(*gun);
             }
+            if (write.setting == kGunFov) return;
+            const bool inFirst = camera->currentState == camera->cameraStates[RE::CameraState::kFirstPerson];
+            if (first != inFirst) return;
+            camera->worldFOV = static_cast<float>(*degrees);
+            if (auto* main = RE::Main::GetSingleton()) main->SetCameraFOV(static_cast<float>(*degrees));
         }
     }
 
@@ -132,6 +146,12 @@ namespace fusionhud::enginesettings {
     void ApplyPipboyEffects() {
         if (settings::Standby()) return;
         if (auto* setting = Find("bPipboyDisableFX:Pipboy").setting) setting->SetBinary(Read(kNoPipboyEffects) == "1");
+    }
+
+    void AfterLoad() {
+        auto* camera = RE::PlayerCamera::GetSingleton();
+        if (settings::Standby() || !camera || GunFov() <= 0) return;
+        camera->firstPersonFOV = static_cast<float>(GunFov());
     }
 
     void Apply(const Choice& choice, bool save) {
