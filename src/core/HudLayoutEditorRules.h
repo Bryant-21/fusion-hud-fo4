@@ -1,65 +1,125 @@
 #pragma once
 // The layout editor's own hide lives only in the editor; the layout it saves keeps every piece where and as it was.
 #include "core/HudLayout.h"
+#include "fusionui/HudElements.h"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
+#include <functional>
+#include <set>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace fusionhud::layouteditor {
     namespace hl = fusionui::core::hudlayout;
 
+    // The HUD's own pieces by hudlayout::Info::key and other mods' elements by "<Mod>.<element>", whose dot no key of
+    // ours has: the editor treats both alike. It also holds the places of elements whose mod is not installed.
+    using Layout = hl::ExtLayout;
+    using Keys = std::set<std::string, std::less<>>;
+
+    inline Layout Joined(const hl::Layout& own, const hl::ExtLayout& elements) {
+        Layout layout = elements;
+        for (const auto& info : hl::kComponents) layout[std::string(info.key)] = own[info.id];
+        return layout;
+    }
+    inline hl::Layout Own(const Layout& layout) {
+        hl::Layout own;
+        for (const auto& info : hl::kComponents)
+            if (const auto found = layout.find(info.key); found != layout.end()) own[info.id] = found->second;
+        return own;
+    }
+    inline hl::ExtLayout Elements(Layout layout) {
+        for (const auto& info : hl::kComponents) layout.erase(std::string(info.key));
+        return layout;
+    }
+
     // shortcut: the HUD draw has one hidden alpha (the in-game hide's 25%), so a piece hidden while editing is drawn
     // far off the stage instead; give the layout draw a per-piece skip if the editor ever needs it on screen.
     inline constexpr float kOffStage = 100000.0F;
 
-    inline hl::Layout Shown(hl::Layout layout, const std::array<bool, hl::kCount>& hidden) {
-        for (std::size_t i = 0; i < hl::kCount; ++i)
-            if (hidden[i]) layout.parts[i].x += kOffStage;
-        return layout;
+    inline hl::Layout Shown(const Layout& layout, const Keys& hidden) {
+        auto own = Own(layout);
+        for (const auto& info : hl::kComponents)
+            if (hidden.contains(info.key)) own[info.id].x += kOffStage;
+        return own;
     }
 
     // Named presets stay: they are the player's saves, not settings.
     inline void ResetLayouts(hl::cfg::Document& document) {
-        for (std::size_t family = 0; family < hl::kFamilyCount; ++family) hl::Write(document, static_cast<hl::Family>(family), hl::Layout{});
+        for (std::size_t family = 0; family < hl::kFamilyCount; ++family) {
+            hl::Write(document, static_cast<hl::Family>(family), hl::Layout{});
+            hl::ClearExt(document, static_cast<hl::Family>(family));
+        }
+    }
+
+    struct Piece {
+        std::string key, name;
+        bool world = false;  // follows a point in the world: shown or hidden only
+        bool hideable = true;
+        hl::Rect defaults{};             // stage units; empty for one this style does not draw
+        hl::Rect box{};                  // display pixels; empty while it is not on the screen
+        FUSIONUI_HudElementId element{};  // another mod's, 0 for the HUD's own
+    };
+
+    // A whole layout taken up (a preset, a reset): a listed piece it does not name goes to `rest`, and an element whose
+    // mod is not installed keeps its place.
+    inline void Take(Layout& layout, std::span<const Piece> pieces, const hl::Layout& own, const hl::ExtLayout& elements, const hl::Transform& rest) {
+        for (const auto& piece : pieces) layout[piece.key] = rest;
+        for (const auto& [key, transform] : Joined(own, elements)) layout[key] = transform;
     }
 
     // By where the current style puts each piece, so a piece's area differs between styles.
     enum class Area : std::uint8_t { TopLeft, Top, TopRight, Left, Centre, Right, BottomLeft, Bottom, BottomRight, World, Count };
     inline constexpr std::size_t kAreaCount = static_cast<std::size_t>(Area::Count);
 
-    inline Area AreaOf(hl::Id id, const hl::Rect& box, float stageWidth, float stageHeight) {
-        if (hl::InfoOf(id).group == hl::Group::World) return Area::World;
+    inline Area AreaOf(const Piece& piece, float stageWidth, float stageHeight) {
+        if (piece.world) return Area::World;
         const auto third = [](float centre, float size) { return std::clamp(static_cast<int>(centre * 3 / size), 0, 2); };
+        const auto& box = piece.defaults;
         return static_cast<Area>(third((box.y0 + box.y1) / 2, stageHeight) * 3 + third((box.x0 + box.x1) / 2, stageWidth));
     }
 
     struct Row {
-        hl::Id id;
+        const Piece* piece;
         Area area;
     };
-    inline std::vector<Row> Rows(std::span<const hl::Rect, hl::kCount> defaults, float stageWidth, float stageHeight) {
+    inline std::vector<Row> Rows(std::span<const Piece> pieces, float stageWidth, float stageHeight) {
         std::vector<Row> rows;
-        for (const auto& info : hl::kComponents) {
-            const auto& box = defaults[static_cast<std::size_t>(info.id)];
-            if (info.group != hl::Group::World && box.Empty()) continue;
-            rows.push_back({info.id, AreaOf(info.id, box, stageWidth, stageHeight)});
-        }
+        for (const auto& piece : pieces)
+            if (piece.world || !piece.defaults.Empty()) rows.push_back({&piece, AreaOf(piece, stageWidth, stageHeight)});
         std::ranges::stable_sort(rows, [&](const Row& a, const Row& b) {
             if (a.area != b.area) return a.area < b.area;
-            const auto& p = defaults[static_cast<std::size_t>(a.id)];
-            const auto& q = defaults[static_cast<std::size_t>(b.id)];
+            const auto &p = a.piece->defaults, &q = b.piece->defaults;
             return p.y0 != q.y0 ? p.y0 < q.y0 : p.x0 < q.x0;
         });
         return rows;
     }
 
-    inline void ToggleArea(hl::Layout& layout, std::span<const Row> rows, Area area) {
-        const auto in = [&](const Row& row) { return row.area == area && hl::Hideable(row.id); };
-        const bool show = std::ranges::none_of(rows, [&](const Row& row) { return in(row) && layout[row.id].visible; });
+    inline void ToggleArea(Layout& layout, std::span<const Row> rows, Area area) {
+        const auto in = [&](const Row& row) { return row.area == area && row.piece->hideable; };
+        const bool show = std::ranges::none_of(rows, [&](const Row& row) { return in(row) && layout[row.piece->key].visible; });
         for (const auto& row : rows)
-            if (in(row)) layout[row.id].visible = show;
+            if (in(row)) layout[row.piece->key].visible = show;
     }
+
+    class History {
+    public:
+        void Reset(const Layout& layout) { states_ = {layout}; at_ = 0; }
+        void Push(const Layout& layout) {
+            if (states_[at_] == layout) return;
+            states_.resize(at_ + 1);
+            states_.push_back(layout);
+            at_ = states_.size() - 1;
+        }
+        const Layout* Undo() { return at_ > 0 ? &states_[--at_] : nullptr; }
+        const Layout* Redo() { return at_ + 1 < states_.size() ? &states_[++at_] : nullptr; }
+        bool CanUndo() const { return at_ > 0; }
+        bool CanRedo() const { return at_ + 1 < states_.size(); }
+
+    private:
+        std::vector<Layout> states_{Layout{}};
+        std::size_t at_ = 0;
+    };
 }

@@ -18,7 +18,7 @@ inline constexpr int kIconSize = 128;
 inline constexpr int kIconFit = 112;
 
 // Bump when the camera, lighting or composition changes so existing installs bake again.
-inline constexpr int kIconBakeVersion = 1;
+inline constexpr int kIconBakeVersion = 2;
 
 // One folder per plugin under Data/Textures. The model path's hash in the name makes a mod that swaps the mesh
 // bake a new picture instead of reusing the old one.

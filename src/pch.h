@@ -26,6 +26,13 @@
 #include <ShlObj.h>
 #include <combaseapi.h>
 
+// CommonLib gives RE::Actor no TYPE_ID, so it inherits ObjectReference's and the VM rejects natives whose scripts
+// declare Actor ("does not match existing signature").
+namespace RE::BSScript {
+    template <>
+    [[nodiscard]] constexpr std::uint32_t GetVMTypeID<Actor>() noexcept { return static_cast<std::uint32_t>(ENUM_TYPE_ID::kActor); }
+}
+
 namespace fusionhud {
     // write_vfunc publishes the slot before it returns the original, and the main thread keeps running input and menus
     // while hooks install at kGameDataReady, so the original is stored from the slot first (crash: null call under

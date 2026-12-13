@@ -95,6 +95,8 @@ namespace {
                              "crosshair, quick loot, favorites wheel, Quick-Boy view, Pip-Boy tabs, menus and all other Fusion HUD "
                              "elements are OFF; only the Pip-Boy hotkey hint bar runs. To turn them back on set sElements = \"on\" "
                              "in FusionHUD.toml, or FUSION SETTINGS > Hud > Fusion HUD Elements > On.");
+            else if (fusionhud::settings::Elements() == fusionhud::config::Elements::Hud)
+                spdlog::info("Fusion HUD is in HUD-ONLY mode ([General] sElements = \"hud\"): menus and the Pip-Boy are the game's own");
             else if (fusionhud::settings::Elements() == fusionhud::config::Elements::Off)
                 spdlog::warn("Fusion HUD is OFF ([General] sElements = \"off\"): it draws nothing and every menu, the HUD and the "
                              "Pip-Boy (its hotkey hint bar included) are the game's own. To turn it back on set sElements = \"on\" "

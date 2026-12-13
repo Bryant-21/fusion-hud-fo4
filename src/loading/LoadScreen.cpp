@@ -223,6 +223,8 @@ namespace fusionhud::loading {
             auto tip = session.tip.empty() ? FieldText(text, "LoadScreenText_tf") : session.tip;
             auto slide = FieldText(text, "VDSGText_tf");
             const auto level = levelShown ? ParseLevel(FieldText(text, "LevelText_tf")) : Level{};
+            Value safeX, safeY;
+            const bool safeArea = root.GetMember("SafeX", &safeX) && safeX.IsNumber() && root.GetMember("SafeY", &safeY) && safeY.IsNumber();
             const float progress = MeterFill(Flag(fill, "visible"), static_cast<float>(Number(fill, "width")),
                                              static_cast<float>(Number(meter, "width")), static_cast<float>(Number(meter, "scaleX")));
             {
@@ -233,6 +235,10 @@ namespace fusionhud::loading {
                 view.slide = std::move(slide);
                 view.level = level;
                 view.progress = progress;
+                if (safeArea) {
+                    view.safeX = static_cast<float>(safeX.GetNumber());
+                    view.safeY = static_cast<float>(safeY.GetNumber());
+                }
             }
             // Before the stock advance, so the advance captures the hide.
             if (!std::exchange(session.hidden, true)) root.SetMember("visible", Value(false));

@@ -11,6 +11,10 @@ namespace fusionhud::ids {
         // The take both ActivateHandler::HandleNormalActivate and ReadyWeaponHandler's holotape play call.
         inline constexpr REL::VariantID ActivatePickRef{ 547089, 2233037 };
     }
+    namespace Stealth {
+        // The sneak mode PlayerCharacter::ShowStealthMeter last sent the HUD: 0 hidden, 1 detected, 2 caution, 3 danger.
+        inline constexpr REL::VariantID LastKnownSneakMode{ 511130, 2698995 };
+    }
     namespace Markers {
         // HUDFloatingQuestMarkers::UpdateFloatingQuestMarkers; AE inlines QuestMarker::SetCompassMarkerData (2220478) into it.
         inline constexpr REL::VariantID UpdateFloatingQuestMarkers{ 1041846, 2220476 };

@@ -265,9 +265,15 @@ namespace fusionui::screens::hud {
     void RewardBanner(const Reward& reward, const Palette& palette, float alpha) {
         if (reward.movieAlpha >= 0) alpha *= reward.movieAlpha;
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Notifications);
-        if (NativeGameStyle()) return styles::overlays::RewardBanner(reward, palette, alpha);
-        Fallback("Rewards");
+        const bool found = reward.kind == RewardKind::Legendary;  // one compact card, dressed for each style
+        if (NativeGameStyle() && !found) return styles::overlays::RewardBanner(reward, palette, alpha);
+        if (!found) Fallback("Rewards");
         fusionui::fo76::hud::RewardBanner(reward, palette, alpha);
+    }
+
+    std::optional<std::array<float, 4>> RewardModelBox() {
+        const auto& slot = fusionui::common::ContextSlot<core::hud::styles::FoundItemSlot>();
+        return slot.frame == ImGui::GetFrameCount() ? std::optional{slot.box} : std::nullopt;
     }
 
     void CurrencyFlyout(const CurrencyUpdate& update, float alpha) {

@@ -1252,7 +1252,12 @@ namespace fusionhud::looks {
             view.loading = loading;
             view.enableControls = Flag(menuObj, "enableControls", true);
             view.dirty = Flag(menuObj, "dirty");
-            if (const auto* devices = RE::BSInputDeviceManager::GetSingleton()) view.gamepadConnected = devices->IsGamepadConnected();
+            if (const auto* devices = RE::BSInputDeviceManager::GetSingleton()) {
+                // By id, as LooksMenu::ShouldHandleEvent asks it: an input swapper mod redirects the engine's function.
+                using Fn = bool (*)(const RE::BSInputDeviceManager*);
+                static REL::Relocation<Fn> usingGamepad{RE::ID::BSInputDeviceManager::QUsingGamepad};
+                view.gamepadConnected = usingGamepad(devices);
+            }
             if (auto* chargen = Chargen(); chargen && chargen->targetNPC) {
                 auto* npc = chargen->targetNPC;
                 view.female = npc->GetSex() == RE::SEX::kFemale;

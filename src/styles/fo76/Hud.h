@@ -39,8 +39,10 @@ namespace fusionui::fo76::hud {
     void CompassGroup(const Compass& compass, const Palette& palette, float alpha, bool insideArea = false, bool powerArmor = false,
                       float areaAge = -1.0F);
     void QuestTracker(const std::vector<Quest>& quests, const Palette& palette, float alpha);
-    void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha);
-    void StealthBrackets(const Stealth& stealth, const Palette& palette, float alpha);
+    // `stealth`: the stealth brackets show under the meter, so the details go below them.
+    void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha, bool stealth = false);
+    // `drop` moves it down, under the target's vehicle bar.
+    void StealthBrackets(const Stealth& stealth, const Palette& palette, float alpha, float drop = 0);
     void MagickaBar(const Magicka& magicka, const Palette& palette, float alpha);
     void CritMeter(const Crit& crit, const Palette& palette, float alpha);
     void EncounterBar(const Encounter& encounter, const Palette& palette, float alpha, int row = 0);

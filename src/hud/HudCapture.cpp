@@ -4,6 +4,7 @@
 #include "core/Fo4HudGeometry.h"
 #include "core/HintBarMirror.h"
 #include "lists/Parts.h"
+#include "lockterm/Stock.h"
 
 #include <algorithm>
 #include <format>
@@ -130,8 +131,9 @@ void Details(Value& marker, Marker& row)
         }
 }
 
-// HUD advance thread only. A marker's full read costs ~15 Scaleform lookups per frame, hundreds with a city's markers.
-void Markers(Value& holder, std::vector<Marker>& markers, std::uint64_t frame)
+// HUD advance thread only. A marker's full read costs ~15 Scaleform lookups per frame, hundreds with a city's markers,
+// so one past `reach` is skipped: markers::ReachPastView leaves those behind the player shown too.
+void Markers(Value& holder, std::vector<Marker>& markers, std::uint64_t frame, double reach)
 {
     constexpr std::uint64_t kDetailFrames = 6;
     struct Cached {
@@ -146,7 +148,9 @@ void Markers(Value& holder, std::vector<Marker>& markers, std::uint64_t frame)
     for (std::uint32_t i = 0, count = Children(holder); i < count; ++i) {
         Value marker;
         if (!ChildAt(holder, i, marker) || !Boolean(marker, "visible") || Number(marker, "alpha", 1) <= 0) continue;
-        Marker row{String(marker, "currentLabel"), String(marker, "name"), Number(marker, "x")};
+        const double x = Number(marker, "x");
+        if (std::abs(x) > reach) continue;
+        Marker row{String(marker, "currentLabel"), String(marker, "name"), x};
         row.distance = Number(marker, "B21Distance", -1);
         auto id = Number(marker, "B21Clip", 0);
         if (id == 0 && !marker.SetMember("B21Clip", Value{id = ++clips})) id = 0;
@@ -179,12 +183,13 @@ std::vector<Hint> Hints(Value& bar)
         if (!ChildAt(bar, i, holder)) continue;
         for (std::uint32_t j = 0, count = Children(holder); j < count; ++j) {
             Value hint, label, icon, anim, glyph;
-            if (!ChildAt(holder, j, hint) || !Boolean(hint, "visible") || !Named(hint, "textField_tf", label) ||
+            if (!ChildAt(holder, j, hint) || !Boolean(hint, "visible") || !Boolean(hint, "ButtonVisible") || !Named(hint, "textField_tf", label) ||
                 !Named(hint, "IconHolderInstance", icon) || !Named(icon, "IconAnimInstance", anim) || !Named(anim, "Icon_tf", glyph)) continue;
             // On a pad Icon_tf holds the $Controller_buttons font letter ("C" is X); BSButtonHint's getters tell it from a key.
             const hintbar::StockHint stock{.text = String(hint, "ButtonText"), .pcKey = String(hint, "PCKey"),
-                                           .controller = String(hint, "ControllerButton")};
-            hints.push_back({String(glyph, "text"), String(label, "text"), hintbar::Pad(stock)});
+                                           .controller = lockterm::stock::PadNames(hint).first};
+            const auto pad = hintbar::Pad(stock);
+            hints.push_back({pad == hintbar::kNoPad || stock.pcKey.empty() ? String(glyph, "text") : stock.pcKey, String(label, "text"), pad});
         }
     }
     return hints;
@@ -354,7 +359,8 @@ std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold, Fo
     for (const char* name : {"OtherMarkerHolder_mc", "QuestMarkerHolder_mc"}) {
         Value markerHolder;
         if (!Member(markers, name, markerHolder)) return std::nullopt;
-        Markers(markerHolder, capture.markers, frame);
+        const bool parks = std::string_view{name} == "QuestMarkerHolder_mc" || capture.compassRadius <= 0;
+        Markers(markerHolder, capture.markers, frame, parks ? std::numeric_limits<double>::max() : capture.compassRadius * 1.25);
     }
     Value bar;
     capture.enemyShown = Shown(enemy) && Member(enemy, "MeterBar_mc", bar);
@@ -369,7 +375,8 @@ std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold, Fo
         capture.enemySkull = Member(enemy, "SkullIcon_mc", icon) && Boolean(icon, "visible");
         capture.enemyLegendary = Member(enemy, "LegendaryIcon_mc", icon) && Boolean(icon, "visible");
     }
-    if (Shown(stealth)) {
+    capture.stealthShown = Shown(stealth);
+    if (capture.stealthShown) {
         capture.stealthText = Text(stealth, "StealthTextInstance");
         // FlashStealth::SetStealthMeterValues passes clamp(afPercent, 0, 100) * 0.7 and StealthMeter.as eases each bracket
         // that far off the text; its LastPercent is internal, so read the gap back off the right bracket.

@@ -1,10 +1,14 @@
 # Fusion HUD settings, one table per MOD SETTINGS feature page. Edit in game from the pause menu: MOD SETTINGS, Hud.
 # Booleans are true/false. A feature's own switch is bEnabled.
-# Every feature: on|hints|off, the style and item icon colours.
+# Every feature: on|hud|hints|off, the style and item icon colours.
 [General]
-# on|hints|off. hints keeps only the Pip-Boy hotkey hint bar and leaves the HUD and Pip-Boy to the game or another
+# on|hud|hints|off. hud draws the HUD and leaves every menu and the Pip-Boy to Fallout 4;
+# hints keeps only the Pip-Boy hotkey hint bar and leaves the HUD and Pip-Boy to the game or another
 # mod (FallUI); off leaves everything to the game, hint bar included. The settings below are kept for when you switch back.
 sElements = "on"
+# Hides what Fallout 76 does not have: item list columns (condition stays), item icons, search, folders, junk components,
+# extra card rows, the target details panel and the advanced compass. The settings below are kept for when you turn it off.
+bFallout76Only = false
 # The style, colour scheme and highlight colour are FusionUI.toml [Style], shared with Fusion Map: set them on
 # this page, Fusion Settings > Style or Map Options.
 # 0-100: fo4 style drop shadow strength in percent; 100 matches the game's own, 0 draws none.
@@ -332,6 +336,8 @@ bVendorListEnhancements = true
 # How vendors trade: instant buys or sells each item at once; barter gathers items from both sides into one offer, and
 # only the difference in caps changes hands when you accept it. Other mods' currency vendors always trade instantly.
 sTrade = "instant"
+# The focused item's 3D model large, behind the stats card; false keeps it small, above the card.
+bLargePreview = true
 
 # Item List Enhancements: icons, columns, sorting and search in every item list.
 [ItemLists]

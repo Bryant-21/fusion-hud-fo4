@@ -26,13 +26,15 @@ extern "C" {
 
 /* ---- Sample thread (F4SE task, about every 100 ms) ---- */
 
-/* An actor the HUD shows (enemy meter, nameplates). `actor` is RE::Actor*. */
-enum { FUSIONHUD_ACTOR_STARS = 1u, FUSIONHUD_ACTOR_BOSS = 2u, FUSIONHUD_ACTOR_TEAMMATE = 4u };
+/* An actor the HUD shows (enemy meter, nameplates), and the player. `actor` is RE::Actor*. */
+enum { FUSIONHUD_ACTOR_STARS = 1u, FUSIONHUD_ACTOR_BOSS = 2u, FUSIONHUD_ACTOR_TEAMMATE = 4u, FUSIONHUD_ACTOR_VEHICLE = 8u };
 typedef struct FUSIONHUD_Actor {
     uint32_t size, set;
     int32_t stars;     /* legendary rank 0..5 */
     int32_t boss;      /* a boss: the hardest encounter icon */
     int32_t teammate;  /* counts as the player's team (ally standing, team colour) */
+    float vehicleHealth;  /* the vehicle the actor drives or rides: its health over its maximum, 0..1; a bar under the
+                             actor's own (the target's or the player's). Written only when `size` covers it. */
 } FUSIONHUD_Actor;
 
 /* Player status the stock HUD has no meter for. Fills are 0..1; < 0 hides that meter. */
@@ -453,13 +455,25 @@ typedef struct FUSIONHUD_EffectTimerSink {
    nothing blocks gameplay. On the Pip-Boy a pad hint takes `gamepad` when the page leaves it free, else a View chord
    (View + A, LB, RB, D-pad Left / Right), and presses on the press: `gamepadHold` counts only on the perk chart. */
 /* FUSIONHUD_HOTKEY_PAD: a hint of any page that also takes a pad button (`gamepad` asks for one; the bar assigns a free one
-   and calls pipboyHotkey on it). Its keyboard key stays the provider's to read. */
+   and calls pipboyHotkey on it). Its keyboard key stays the provider's to read, unless KEYBOARD is set too. */
+/* FUSIONHUD_HOTKEY_CHORD: with PAD, `gamepad` is asked for with View held. A host without this flag assigns a free one. */
 /* FUSIONHUD_HOTKEY_PERKCHART: a hint on Fusion HUD's level-up perk chart instead of the Pip-Boy. The chart listens for
    its key (`key`, a letter keycap) and for `gamepad` (with `gamepadHold`) when that is X, Y, L3, R3 or Select and no earlier
    chart hint has it (else the next free of those, without the hold), and calls
    pipboyHotkey(id) on a press or a click, with the chart still open. The chart's modal window keeps those keys from the
    game's own input handlers. */
-enum { FUSIONHUD_HOTKEY_STAT = 1u, FUSIONHUD_HOTKEY_AFTER_CLOSE = 2u, FUSIONHUD_HOTKEY_PAD = 4u, FUSIONHUD_HOTKEY_PERKCHART = 8u };
+/* FUSIONHUD_HOTKEY_KEYBOARD: a hint of any page whose `keyboard` key the host reads. Not while the player types or a menu
+   is over the Pip-Boy. The page's own keys win, then a hint whose provider reads its key itself, then the first hint in
+   provider order; one that loses answers the mouse only, and the log names both mods. A host without this flag draws the
+   hint and takes its clicks. */
+enum {
+    FUSIONHUD_HOTKEY_STAT = 1u,
+    FUSIONHUD_HOTKEY_AFTER_CLOSE = 2u,
+    FUSIONHUD_HOTKEY_PAD = 4u,
+    FUSIONHUD_HOTKEY_PERKCHART = 8u,
+    FUSIONHUD_HOTKEY_KEYBOARD = 16u,
+    FUSIONHUD_HOTKEY_CHORD = 32u
+};
 typedef struct FUSIONHUD_PipboyHotkey {
     uint32_t size;
     const char* id;
@@ -688,6 +702,7 @@ typedef struct FUSIONHUD_InspectSubject {
     const void* owner;
     uint32_t stackIndex;
     int32_t transfer;
+    int32_t workbenchHints; /* != 0: this host draws hints with FUSIONHUD_InspectHint::workbench set; an older one has no field */
 } FUSIONHUD_InspectSubject;
 
 /* An effect line over the card (legendary effects). Lines sort by stars, keeping provider order within a tier. A
@@ -720,8 +735,12 @@ typedef struct FUSIONHUD_InspectItem {
 } FUSIONHUD_InspectItem;
 
 /* A hint on the Inspect card, drawn before the stock Exit hint. `key` is the keycap text, `gamepad` a BSButtonHintData
-   name ("Xenon_Y", "Xenon_L3"), `label` text or a $ translation key. The provider reads its own key; the host calls
-   inspectHint(id) on a click. */
+   name ("Xenon_Y", "Xenon_L3"), `label` text or a $ translation key. The host calls inspectHint(id) on a click.
+   At a workbench (the subject's `workbench`) only hints with `workbench` != 0 are drawn, after the game's own in the hint
+   bar. Keys the benches leave free: K, and RB ("Xenon_R1") on a pad.
+   `keyboard` is a Windows virtual key code: the host then reads that key and the `gamepad` button itself and calls
+   inspectHint(id), but not while the player types or under another window. 0, as in a shorter struct: the provider reads its
+   own. Who gets a key or button that several want: as for FUSIONHUD_HOTKEY_KEYBOARD. */
 typedef struct FUSIONHUD_InspectHint {
     uint32_t size;
     const char* id;
@@ -729,6 +748,8 @@ typedef struct FUSIONHUD_InspectHint {
     const char* gamepad;
     const char* label;
     int32_t enabled;
+    int32_t workbench;
+    uint32_t keyboard;
 } FUSIONHUD_InspectHint;
 typedef struct FUSIONHUD_InspectHintSink {
     void* host;
@@ -1124,7 +1145,7 @@ typedef struct FUSIONHUD_Provider {
     const char* (*quickBoyScreen)(void* user);
 
     /* Inspect card, UI thread. inspectItem runs while the card settles after the item, its mods or the frame's hide
-       change; inspectFrame runs every ExamineMenu frame (hints only in Inspect, not at a workbench). */
+       change; inspectFrame runs every ExamineMenu frame, in Inspect and at a workbench (FUSIONHUD_InspectHint::workbench). */
     void (*inspectItem)(void* user, const FUSIONHUD_InspectSubject* subject, FUSIONHUD_InspectItem* out,
                         FUSIONHUD_InspectEffectSink* effects);
     void (*inspectFrame)(void* user, const FUSIONHUD_InspectSubject* subject, FUSIONHUD_InspectFrame* out,

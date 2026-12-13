@@ -1,8 +1,11 @@
 #pragma once
 #include "core/HintBarMirror.h"
+#include "fusionui/FusionUI.h"
 #include "fusionui/fo4/MenuRefs.h"
 
+#include <array>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fusionhud::lockterm::stock {
@@ -48,6 +51,25 @@ namespace fusionhud::lockterm::stock {
         }
     }
 
+    // Read before any other BSButtonHint getter. A bar that gets a shorter hint list takes the data from its spare hints
+    // and keeps them as children until its next redraw; ButtonVisible is then false, but every other getter throws.
+    // GetMember reports success and leaves that exception pending on the movie, and the movie's next key event crashes:
+    // the engine cannot construct its KeyboardEvent and does not check.
+    inline bool HintVisible(const Value& hint) { return Flag(hint, "ButtonVisible"); }
+
+    // A hint names its pad buttons only on the pad's platform, so it is put there for the read alone; stock never draws it so.
+    inline std::pair<std::string, std::string> PadNames(Value hint) {
+        constexpr double kKeyboard = 0, kGamepad = 1;
+        const auto platform = [&](double value) {
+            return hint.Invoke("SetPlatform", nullptr, std::array{Value{value}, Value{Flag(hint, "bPS3Switch")}}.data(), 2);
+        };
+        const bool asked = fusionui::PromptDevice(fusionui::ActiveDevice()) == fusionui::Device::Gamepad &&
+                           Number(hint, "iPlatform", -1) == kKeyboard && platform(kGamepad);
+        std::pair names{String(hint, "ControllerButton"), String(hint, "SecondaryControllerButton")};
+        if (asked) platform(kKeyboard);
+        return names;
+    }
+
     struct Hint {
         std::string key, label;
         bool visible{}, enabled{};
@@ -58,9 +80,9 @@ namespace fusionhud::lockterm::stock {
         std::vector<Hint> hints;
         ForEachChild(bar, [&](Value& inner) {
             ForEachChild(inner, [&](Value& hint) {
-                Value text;
-                if (!hint.GetMember("ButtonText", &text) || !text.IsString()) return;
-                hints.push_back({hintbar::BareKey(String(hint, "PCKey")), text.GetString(), Flag(hint, "ButtonVisible", false), !Flag(hint, "ButtonDisabled", false)});
+                if (!Member(hint, "ButtonVisible").IsBoolean()) return;
+                if (!HintVisible(hint)) return void(hints.emplace_back());
+                hints.push_back({hintbar::BareKey(String(hint, "PCKey")), String(hint, "ButtonText"), true, !Flag(hint, "ButtonDisabled", false)});
             });
         });
         return hints;

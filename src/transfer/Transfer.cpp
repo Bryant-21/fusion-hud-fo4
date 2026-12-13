@@ -949,7 +949,7 @@ namespace fusionhud::transfer {
                 const bool locked = column_ == 0 && at && view_->table->entries[0][*at].locked;
                 const int sortField = view_->sorts[static_cast<std::size_t>(column_)][static_cast<std::size_t>(tab_)];
                 const bool bulk = !view_->bulkBusy && BulkMode(view_->mode);
-                const bool gamepad = frame.device == fusionui::Device::Gamepad;
+                const bool gamepad = fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD;
                 const std::string_view containerName = view_->otherTitles[kInventoryTab];
                 std::vector<HintSpec> specs =
                     barter ? BarterHints({.containerFocused = column_ == 1, .listEmpty = items[column_].empty(), .locked = locked,
@@ -1460,8 +1460,9 @@ namespace fusionhud::transfer {
             const FUSIONHUD_ItemSubject subject{sizeof(FUSIONHUD_ItemSubject), object, extra.get(), owner.get(),
                                                 menu.containerRef.get().get(), entry->stackIndex.front(), inContainer,
                                                 FUSIONHUD_LIST_TRANSFER};
-            const auto size = std::min(slot.size, pull::ItemRowOf(subject).previewSize.value_or(slot.size));
-            g_preview.Show(object, g_previewExtra.get(), slot.x, slot.y, kRenderer, RE::UI_DEPTH_PRIORITY::kStandard3DModel, size);
+            const auto place = PlacePreview(slot, *object);
+            const auto size = std::min(place.size, pull::ItemRowOf(subject).previewSize.value_or(place.size));
+            g_preview.Show(object, g_previewExtra.get(), place.x, place.y, kRenderer, RE::UI_DEPTH_PRIORITY::kStandard3DModel, size);
             g_preview.Display();
         }
 
@@ -1577,6 +1578,13 @@ namespace fusionhud::transfer {
                 ArmAndWrite(table, 0x0C, removed, Remove);
             }
         };
+    }
+
+    screens::PreviewSlot PlacePreview(screens::PreviewSlot slot, const RE::TESBoundObject& object) {
+        const auto* graphics = RE::BSGraphics::State::GetSingleton();
+        if (!graphics || !graphics->backBufferHeight || !settings::Effective()->GetBool("Transfer", "bLargePreview", true)) return slot;
+        return LargePreview(slot, static_cast<float>(graphics->backBufferWidth) / static_cast<float>(graphics->backBufferHeight),
+                            object.Is(RE::ENUM_FORM_ID::kWEAP));
     }
 
     void Install() {

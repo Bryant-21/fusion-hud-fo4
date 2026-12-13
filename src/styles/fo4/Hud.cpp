@@ -111,6 +111,8 @@ namespace fusionui::styles::fo4 {
 
         constexpr float kRowStep = 30;
         constexpr float kMagickaY = geo::kBarY - kRowStep;
+        // The ridden vehicle's bar: the player's under the needs row, the target's this far under its bar.
+        constexpr float kVehicleY = geo::kNeedsY + 16, kEnemyVehicleStep = 14;
 
         void HealthParts(const Health& health, const Palette& colors, float alpha, const Fades& fades) {
             const auto palette = HealthPalette(colors, health);
@@ -134,6 +136,13 @@ namespace fusionui::styles::fo4 {
             }
             Bracket(geo::kHpX, geo::kBarY, hud);
             DotRow(health.dots, health.radiation ? 354 : 306, geo::kBarY + 3, 16, 20, hud);
+            // The group's alpha, not the HP bar's: FO4 fades that out while health is full.
+            if (health.vehicle >= 0) {
+                const auto ink = Fade(colors.hud, alpha);
+                Vehicle(78, kVehicleY + 3, 13, ink);
+                Fill(geo::MeterFill(geo::kHpX, health.vehicle), kVehicleY, ink);
+                Bracket(geo::kHpX, kVehicleY, ink);
+            }
             // RadsMeter_mc; FO4 fades it on its own.
             fusionui::fo4::hud::Part radiation(Layout::Radiation);
             Anchor(Edge::Left);
@@ -239,18 +248,22 @@ namespace fusionui::styles::fo4 {
             }
         }
 
-        void StealthParts(const Stealth& stealth, const Palette& palette, float alpha) {
+        // `drop` moves it down, under the target's vehicle bar.
+        void StealthParts(const Stealth& stealth, const Palette& palette, float alpha, float drop = 0) {
             fusionui::fo4::hud::Part part(Layout::Stealth);
             Anchor(Edge::Center);
-            const bool danger = stealth.level == StealthLevel::Caution || stealth.level == StealthLevel::Danger;
-            const auto ink = Fade(danger ? WarningInk(palette) : palette.hud, alpha);
-            Text(geo::kCompassX, FieldTop(129.6F, 20), 20, stealth.text, ink, Align::Center, false);
+            const auto ink = Fade(StealthInk(stealth, palette), alpha);
+            Text(geo::kCompassX, FieldTop(129.6F + drop, 20), 20, stealth.text, ink, Align::Center, false);
             const auto brackets = geo::StealthBrackets(TextWidth(20, stealth.text, false), stealth.spread);
-            SquareBracket(brackets.x0, geo::kStealthY, true, ink);
-            SquareBracket(brackets.x1, geo::kStealthY, false, ink);
+            SquareBracket(brackets.x0, geo::kStealthY + drop, true, ink);
+            SquareBracket(brackets.x1, geo::kStealthY + drop, false, ink);
         }
 
-        void EnemyParts(const Enemy& enemy, const Palette& palette, float alpha, float stealthAlpha) {
+        // A row under the bar; the target card and the stealth brackets under it step down for it.
+        float VehicleStep(const Enemy& enemy) { return enemy.vehicle >= 0 ? kEnemyVehicleStep : 0.0F; }
+
+        void EnemyParts(const Enemy& enemy, const Palette& palette, float alpha) {
+            const float below = VehicleStep(enemy);
             {
                 fusionui::fo4::hud::Part part(Layout::Enemy);
                 Anchor(Edge::Center);
@@ -276,21 +289,25 @@ namespace fusionui::styles::fo4 {
                 } else Fill(health, geo::kEnemyY, ink);
                 Bracket(geo::kEnemyX, geo::kEnemyY, ink);
                 DotRow(enemy.dots, geo::kEnemyX + geo::kMeterWidth + 10, geo::kEnemyY + 3, 16, 20, ink);
+                if (enemy.vehicle >= 0) {
+                    const float y = geo::kEnemyY + kEnemyVehicleStep;
+                    Vehicle(geo::kEnemyX - 12, y + 3, 12, ink);
+                    Fill(geo::MeterFill(geo::kEnemyX, enemy.vehicle), y, ink);
+                    Bracket(geo::kEnemyX, y, ink);
+                }
                 if (!enemy.healthText.empty()) {
-                    Text(geo::kCompassX, 74, 15, enemy.healthText, ink, Align::Center);
+                    Text(geo::kCompassX, 74 + below, 15, enemy.healthText, ink, Align::Center);
                     float x = geo::kCompassX - static_cast<float>(enemy.resistances.size()) * 28;
                     for (const auto& resistance : enemy.resistances) {
-                        Icon(resistance.icon, x, 106, 16, ink);
-                        Text(x + 12, 98, 14, std::to_string(resistance.value), ink);
+                        Icon(resistance.icon, x, 106 + below, 16, ink);
+                        Text(x + 12, 98 + below, 14, std::to_string(resistance.value), ink);
                         x += 56;
                     }
                 }
                 // Small enough to clear the stealth brackets under it (geo::kStealthY).
                 if (!enemy.weapon.empty())
-                    Text(geo::kCompassX, enemy.resistances.empty() ? 95.0F : 114.0F, 12, enemy.weapon, ink, Align::Center, false, fit);
+                    Text(geo::kCompassX, (enemy.resistances.empty() ? 95.0F : 114.0F) + below, 12, enemy.weapon, ink, Align::Center, false, fit);
             }
-            if (!enemy.stealth.empty())
-                StealthParts({enemy.stealth, enemy.stealthLevel, enemy.stealthSpread}, palette, stealthAlpha);
         }
 
         void CritParts(const Crit& crit, const Palette& palette, float alpha) {
@@ -508,7 +525,7 @@ namespace fusionui::styles::fo4 {
 
     void StealthBrackets(const Stealth& stealth, const Palette& palette, float alpha) { StealthParts(stealth, palette, alpha); }
 
-    void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha) { EnemyParts(enemy, palette, alpha, alpha); }
+    void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha) { EnemyParts(enemy, palette, alpha); }
 
     void MagickaBar(const Magicka& magicka, const Palette& palette, float alpha) {
         fusionui::fo4::hud::Part part(Layout::Magicka);
@@ -523,12 +540,12 @@ namespace fusionui::styles::fo4 {
 
     void CritMeter(const Crit& crit, const Palette& palette, float alpha) { CritParts(crit, palette, alpha); }
 
-    void EncounterBar(const Encounter& encounter, const Palette& palette, float alpha, int row) {
+    void EncounterBar(const Encounter& encounter, const Palette& palette, float alpha, int row, float drop) {
         fusionui::fo4::hud::Part part(Layout::Encounter);
         Anchor(Edge::Center);
         const auto ink = Fade(EnemyInk(palette), alpha);
-        // Under FO4's stealth meter (y 128..160); further bars stack downward.
-        const float dy = 40.0F * static_cast<float>(row);
+        // Under FO4's stealth meter (y 128..160), `drop` with it; further bars stack downward.
+        const float dy = 40.0F * static_cast<float>(row) + drop;
         Icon(encounter.icon, 426, 192 + dy, 22, ink);
         Text(640, 170 + dy, 19, encounter.name, ink, Align::Center, true, 400);
         Meter(450, 197 + dy, 380, 6, encounter.health, ink);  // clear of the quest tracker's divider (~850)
@@ -580,11 +597,12 @@ namespace fusionui::styles::fo4 {
         else if (const auto [right, armored] = PowerArmorEffects(frame.right, fades); !right.effects.empty()) RightParts(right, palette, alpha, armored);
         fusionui::styles::fo4::CompassGroup(frame.compass, CompassPalette(frame.compass, palette), alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
         fusionui::styles::fo4::QuestTracker(frame.quests, palette, alpha * fades.quests);
-        if (frame.enemy) EnemyParts(*frame.enemy, palette, alpha * fades.enemy, alpha * fades.stealth);
-        else if (frame.stealth) StealthParts(*frame.stealth, palette, alpha * fades.stealth);
+        if (frame.enemy) EnemyParts(*frame.enemy, palette, alpha * fades.enemy);
+        const float drop = frame.enemy ? VehicleStep(*frame.enemy) : 0.0F;
+        if (frame.stealth) StealthParts(*frame.stealth, palette, alpha * fades.stealth, drop);
         if (frame.crit) CritParts(*frame.crit, palette, alpha * fades.crit);
         for (int row = 0; row < static_cast<int>(frame.encounters.size()); ++row)
-            fusionui::styles::fo4::EncounterBar(frame.encounters[row], palette, alpha, row);
+            fusionui::styles::fo4::EncounterBar(frame.encounters[row], palette, alpha, row, drop);
         if (frame.xp) fusionui::styles::fo4::ExperienceMeter(*frame.xp, palette, alpha * fades.xp);
         if (frame.hold) RolloverParts(*frame.hold, palette, alpha * (frame.hold->progress >= 0 ? 1.0F : fades.rollover));
     }

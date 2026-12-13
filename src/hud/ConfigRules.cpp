@@ -38,7 +38,7 @@ namespace fusionhud::config {
             return {"", id, label, help, Kind::Action};
         }
 
-        constexpr std::array elementChoices{Choice{"on", Text("$FusionHUD_OptOn", "On")}, Choice{"hints", Text("$FusionHUD_OptPipBoyHotkeyHintsOnly", "Pip-Boy Hotkey Hints Only")}, Choice{"off", Text("$FusionHUD_OptOff", "Off")}};
+        constexpr std::array elementChoices{Choice{"on", Text("$FusionHUD_OptOn", "On")}, Choice{"hud", Text("$FusionHUD_OptHudOnly", "HUD Only")}, Choice{"hints", Text("$FusionHUD_OptPipBoyHotkeyHintsOnly", "Pip-Boy Hotkey Hints Only")}, Choice{"off", Text("$FusionHUD_OptOff", "Off")}};
         constexpr std::array hintsOnly{
             Override{"Workshop", "bEnabled", false},
             Override{"Status", "bEnabled", false}, Override{"Status", "bObjectivePopups", true}, Override{"Notifications", "bEnabled", false}, Override{"LocationName", "bEnabled", false}, Override{"Subtitles", "bEnabled", false}, Override{"Experience", "bEnabled", false}, Override{"WeaponCondition", "bEnabled", false},
@@ -48,6 +48,27 @@ namespace fusionhud::config {
             Override{"TargetPanel", "bEnabled", false}, Override{"QuickLoot", "bEnabled", false}, Override{"QuickLoot", "bHideCompletely", false},
             Override{"QuickLoot", "bStats", false}, Override{"PipboyTabs", "bEnabled", false},
             Override{"InspectCard", "bEnabled", false}, Override{"InspectRename", "bEnabled", false}, Override{"Heal", "bEnabled", false}, Override{"AidUse", "bEnabled", false}, Override{"SleepWait", "bEnabled", false}, Override{"LooksMenu", "bEnabled", false}, Override{"SpecialMenu", "bEnabled", false}, Override{"PerkChart", "bEnabled", false}, Override{"Favorites", "bEnabled", false}, Override{"MessageBoxes", "bEnabled", false}, Override{"Dialogue", "bEnabled", false}, Override{"Books", "bEnabled", false}, Override{"MainMenu", "bEnabled", false}, Override{"PauseMenu", "bEnabled", false}, Override{"Transfer", "bEnabled", false}, Override{"ItemLists", "bEnabled", false},Override{"DeathScreen", "bEnabled", false}, Override{"LoadScreen", "bEnabled", false}, Override{"Lockpicking", "bEnabled", false}, Override{"Terminals", "bEnabled", false}, Override{"VATS", "bEnabled", false}, Override{"Scope", "bEnabled", false}, Override{"Workbench", "bEnabled", false}, Override{"QuickBoy", "bEnabled", false}, Override{"QuickBoy", "bPadSwitchesView", false},
+        };
+
+        // Conditions stay: Fallout 76 shows them.
+        constexpr std::array fallout76Only{
+            Override{"ItemLists", "bColumnWeight", false}, Override{"ItemLists", "bColumnValue", false},
+            Override{"ItemLists", "bColumnValuePerWeight", false}, Override{"ItemLists", "bColumnCount", false},
+            Override{"ItemLists", "bColumnStackWeight", false}, Override{"ItemLists", "bColumnDamage", false},
+            Override{"ItemLists", "bColumnDPS", false}, Override{"ItemLists", "bColumnArmor", false}, Override{"ItemLists", "bColumnFireRate", false},
+            Override{"ItemLists", "bColumnRange", false}, Override{"ItemLists", "bColumnAccuracy", false},
+            Override{"ItemLists", "bColumnHealth", false}, Override{"ItemLists", "bColumnRads", false}, Override{"ItemLists", "bColumnSpeed", false},
+            Override{"ItemLists", "bColumnDividers", false}, Override{"ItemLists", "bRadBadge", false},
+            Override{"ItemLists", "bFavoriteNumbers", false}, Override{"ItemLists", "bCardDPS", false},
+            Override{"ItemLists", "bCardValuePerWeight", false}, Override{"ItemLists", "bCardFormID", false}, Override{"ItemLists", "bSearch", false},
+            Override{"PipboyList", "bListEnhancements", false}, Override{"ReadTracking", "bEnabled", false},
+            Override{"QuickLoot", "bListEnhancements", false}, Override{"QuickLoot", "bStats", false}, Override{"QuickLoot", "bPinQuestItems", false},
+            Override{"QuickLoot", "bPinLegendary", false}, Override{"QuickLoot", "bPinCaps", false}, Override{"ItemHover", "bStats", false},
+            Override{"ItemHover", "bValuePerWeight", false}, Override{"ItemHover", "bAmmo", false}, Override{"AidUse", "bEnabled", false},
+            Override{"TargetPanel", "bEnabled", false}, Override{"Compass", "bEnabled", false}, Override{"Status", "bShowEquippedWeapon", false},
+            Override{"Crosshair", "bWeaponReticles", false}, Override{"Favorites", "bMouseCursor", false},
+            Override{"Workbench", "bModSubtitles", false},
+            Override{"QuickLoot", "sComponents", false, "none"}, Override{"Icons", "sStyle", false, "none"}, Override{"Favorites", "sWheels", false, "1"},
         };
 
         constexpr Setting Link(std::string_view section, std::string_view key, Words label) {
@@ -67,8 +88,9 @@ namespace fusionhud::config {
         constexpr std::array iconColors{Choice{"colored", Text("$FusionHUD_OptColorized", "Colorized")}, Choice{"monochrome", Text("$FusionHUD_OptMonochrome", "Monochrome")}};
 
         constexpr std::array globals{
-            Pick("General", "sElements", Text("$FusionHUD_OptFusionHUDElements", "Fusion HUD Elements"), Text("$FusionHUD_OptGeneral_sElements_Help", "On draws every feature; Hints Only keeps just the Pip-Boy hint bar; Off draws nothing."),
+            Pick("General", "sElements", Text("$FusionHUD_OptFusionHUDElements", "Fusion HUD Elements"), Text("$FusionHUD_OptGeneral_sElements_Help", "On draws every feature; HUD Only keeps Fallout 4's own menus and Pip-Boy; Hints Only keeps just the Pip-Boy hint bar; Off draws nothing."),
                  "on", elementChoices),
+            Toggle("General", "bFallout76Only", Text("$FusionHUD_OptFallout76Only", "Fallout 76 Features Only"), Text("$FusionHUD_OptGeneral_bFallout76Only_Help", "Hides what Fallout 76 does not have: item list columns (condition stays), item icons, search, sorting extras, folders, junk components, extra card rows, the target details panel and the advanced compass. Your settings are kept for when you turn it off."), false),
             Pick("General", "sStyle", Text("$FusionHUD_OptStyle", "Style"), Text("$FusionHUD_OptGeneral_sStyle_Help", "Layout, fonts and frames of the HUD; Automatic follows the converted game whose world you are in, then the Pip-Boy you wear or a mod's choice, else Fallout 76."),
                  "auto", styles),
             Toggle("General", "bStyleFollowsPipboy", Text("$FusionHUD_OptStyleFollowsPipBoy", "Style Follows Pip-Boy"), Text("$FusionHUD_OptGeneral_bStyleFollowsPipboy_Help", "With Style on Automatic, the style follows the Pip-Boy model you wear."),
@@ -385,7 +407,11 @@ namespace fusionhud::config {
             Setting{"Transfer", "sTrade", Text("$FusionHUD_OptTrade", "Trade"), Text("$FusionHUD_OptTransfer_sTrade_Help", "Instant buys or sells each item at once. Barter gathers items from both sides into one offer, and only the difference in caps changes hands when you accept it."),
                     Kind::Choice, "instant", 0, 0, 0, tradeModes, Applies::NextUse},
         };
-        constexpr std::array transferGroups{Group{Text("$FusionHUD_OptVendors", "Vendors"), transferTrade},
+        constexpr std::array transferPreview{
+            Toggle("Transfer", "bLargePreview", Text("$FusionHUD_OptTransferLargePreview", "Large Item Preview"), Text("$FusionHUD_OptTransfer_bLargePreview_Help", "Shows the selected item's 3D model large, behind its stats. Off keeps it small, above them."), true),
+        };
+        constexpr std::array transferGroups{Group{Text("$FusionHUD_OptItemPreview", "Item Preview"), transferPreview},
+                                            Group{Text("$FusionHUD_OptVendors", "Vendors"), transferTrade},
                                             Group{Text("$FusionHUD_OptItemLists", "Item Lists"), transferLists, true}};
         constexpr std::array itemListsMaster{
             Toggle("ItemLists", "bEnabled", Text("$FusionHUD_OptItemLists", "Item Lists"), Text("$FusionHUD_OptItemLists_bEnabled_Help", "Item icons, stat columns, sorting, search and the keyring in the item lists below."),
@@ -903,7 +929,8 @@ namespace fusionhud::config {
             std::pair<std::string_view, std::string_view>{"General/sColorScheme", "theme custom colors"},
             std::pair<std::string_view, std::string_view>{"General/sColorblind", "accessibility color blind"},
             std::pair<std::string_view, std::string_view>{"/hud.layout", "move resize scale size position hud widgets"},
-            std::pair<std::string_view, std::string_view>{"General/sElements", "disable hud turn off"},
+            std::pair<std::string_view, std::string_view>{"General/sElements", "disable hud turn off vanilla menus"},
+            std::pair<std::string_view, std::string_view>{"General/bFallout76Only", "simple advanced columns fo76 vanilla"},
             std::pair<std::string_view, std::string_view>{"health-status", "hp vitals stamina"},
             std::pair<std::string_view, std::string_view>{"power-armor-hud", "helmet visor dials"},
             std::pair<std::string_view, std::string_view>{"contextual-hud", "immersive immersion hide hud fade dynamic"},
@@ -959,6 +986,7 @@ namespace fusionhud::config {
     std::span<const Setting> Globals() { return globals; }
     std::span<const Feature> Features() { return features; }
     std::span<const Override> HintsOnlyOverrides() { return hintsOnly; }
+    std::span<const Override> Fallout76OnlyOverrides() { return fallout76Only; }
     std::span<const Override> OriginalWorkbenchOverrides() { return originalWorkbench; }
 
     const Feature* HomeOf(std::string_view section, std::string_view key) {
@@ -992,12 +1020,22 @@ namespace fusionhud::config {
     }
 
     Elements ParseElements(std::string_view value) {
-        return value == "off" ? Elements::Off : value == "hints" ? Elements::Hints : Elements::On;
+        return value == "off" ? Elements::Off : value == "hints" ? Elements::Hints : value == "hud" ? Elements::Hud : Elements::On;
     }
 
     std::vector<Override> OverridesFor(Elements mode) {
         std::vector<Override> out;
         if (mode == Elements::On) return out;
+        if (mode == Elements::Hud) {
+            constexpr std::array<std::string_view, 5> menus{"inventory", "pipboy", "menus", "crafting", "screens"};
+            for (const auto& feature : features)
+                // Quick loot draws with these two.
+                if (std::ranges::contains(menus, feature.category) && feature.id != "item-lists" && feature.id != "item-sorter")
+                    for (const auto& row : feature.masters) out.push_back({row.section, row.key, false});
+            out.insert(out.end(), originalWorkbench.begin(), originalWorkbench.end());
+            out.push_back({"QuickBoy", "bPadSwitchesView", false});
+            return out;
+        }
         out.assign(hintsOnly.begin(), hintsOnly.end());
         if (mode == Elements::Off)
             for (const auto& feature : features)
@@ -1007,14 +1045,31 @@ namespace fusionhud::config {
         return out;
     }
 
-    std::string DisplayLabel(const Setting& row, Elements mode) {
+    std::optional<Forced> ForcedValue(Presets presets, std::string_view section, std::string_view key) {
+        const auto find = [&](const auto& rows, ForcedBy by) -> std::optional<Forced> {
+            for (const auto& row : rows)
+                if (row.section == section && row.key == key) return Forced{row, by};
+            return std::nullopt;
+        };
+        if (auto found = find(OverridesFor(presets.elements), ForcedBy::Elements)) return found;
+        return presets.fallout76Only ? find(fallout76Only, ForcedBy::Fallout76Only) : std::nullopt;
+    }
+
+    std::string PresetName(Presets presets, ForcedBy by) {
+        if (by == ForcedBy::Fallout76Only) return fusionhud::i18n::Text("$FusionHUD_OptFallout76Only", "Fallout 76 Features Only");
+        return presets.elements == Elements::Off   ? fusionhud::i18n::Text("$FusionHUD_OptFusionHUDOff", "Fusion HUD Off")
+               : presets.elements == Elements::Hud ? fusionhud::i18n::Text("$FusionHUD_OptHudOnly", "HUD Only")
+                                                   : fusionhud::i18n::Text("$FusionHUD_OptHintsOnly", "Hints Only");
+    }
+
+    std::string DisplayLabel(const Setting& row, Presets presets) {
         std::string label = row.label.Shown();
-        if (mode == Elements::On || row.kind == Kind::Link) return label;
-        const auto who = mode == Elements::Off ? fusionhud::i18n::Text("$FusionHUD_OptFusionHUDOff", "Fusion HUD Off")
-                                               : fusionhud::i18n::Text("$FusionHUD_OptHintsOnly", "Hints Only");
-        const auto on = fusionhud::i18n::Text("$FusionHUD_OptOnLower", "on"), off = fusionhud::i18n::Text("$FusionHUD_OptOffLower", "off");
-        for (const auto& o : OverridesFor(mode))
-            if (o.section == row.section && o.key == row.key) label += std::format(" ({}: {})", o.value ? on : off, who);
-        return label;
+        if (row.kind == Kind::Link) return label;
+        const auto forced = ForcedValue(presets, row.section, row.key);
+        if (!forced) return label;
+        auto value = forced->to.value ? fusionhud::i18n::Text("$FusionHUD_OptOnLower", "on") : fusionhud::i18n::Text("$FusionHUD_OptOffLower", "off");
+        for (const auto& choice : row.choices)
+            if (choice.value == forced->to.choice) value = choice.label.Shown();
+        return label + std::format(" ({}: {})", value, PresetName(presets, forced->by));
     }
 }

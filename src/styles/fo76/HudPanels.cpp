@@ -9,6 +9,8 @@
 #include "styles/fo76/RewardTimelines.h"
 #include "core/OverlayStyles.h"
 #include "styles/HudWidgets.h"
+#include "styles/Frames.h"
+#include "screens/Fallback.h"
 #include "core/HintBarMirror.h"
 #include "hud/UiText.h"
 
@@ -70,6 +72,35 @@ namespace fusionui::fo76::hud {
         bool Described(const Reward& reward) {
             return !reward.description.empty() && (reward.kind == RewardKind::QuestCompleted || reward.kind == RewardKind::EventCompleted);
         }
+
+        // Places a found item's model and text in the left column; returns the text's top. The model's square goes to the game (RewardModelBox).
+        float FoundItemTop(const Reward& reward, float height) {
+            constexpr float kCentre = 230, kWidth = 460;
+            using Id = fo4::hud::LayoutId;
+            using core::hud::styles::NoticeGroup;
+            const float unit = screens::detail::NativeGameStyle() ? 1.5F : 1.0F;  // the other styles reserve notices in 720-line units
+            const float free = unit * std::max(fusionui::styles::hudDraw::NoticeTop(0), fusionui::styles::hudDraw::NoticeTop(0, NoticeGroup::Quest));
+            float floor = 960;
+            for (const auto id : {Id::Health, Id::Radiation, Id::Magicka, Id::Weapon, Id::Effects, Id::Compass, Id::Team}) {
+                // Default places, as the notices reserve theirs: through the card's own move and scale they would move with it.
+                const auto box = fo4::hud::layout::DefaultBox(id);
+                if (!box.Empty() && box.y0 > 540 && box.x0 < kWidth) floor = std::min(floor, box.y0 - 12);
+            }
+            auto& slot = common::ContextSlot<core::hud::styles::FoundItemSlot>();
+            const bool same = slot.id == reward.id && slot.age <= reward.age;
+            const auto place = core::hud::styles::PlaceFoundItem(free, floor, height, reward.form != nullptr, same ? slot.textTop : 0);
+            slot.id = reward.id;
+            slot.age = reward.age;
+            slot.textTop = place.textTop;
+            if (place.side > 0) {
+                const auto min = fo4::Stage(kCentre - place.side / 2, place.modelTop), max = fo4::Stage(kCentre + place.side / 2, place.modelTop + place.side);
+                fo4::Canvas()->AddRectFilled(min, max, IM_COL32(0, 0, 0, 1));  // all but invisible; it adds the model to the part's box
+                slot.frame = ImGui::GetFrameCount();
+                slot.box = {min.x, min.y, max.x, max.y};
+            }
+            return place.textTop;
+        }
+
         // The progress flyout shares the completion flyout's life (one challenge slot), so it holds for the rest.
         constexpr float kFlyoutIn = 0.3F, kFlyoutOut = 0.5F, kFlyoutHold = challenge::kLife - kFlyoutIn - kFlyoutOut;
     }
@@ -101,22 +132,70 @@ namespace fusionui::fo76::hud {
         case RewardKind::Legendary: {
             // Three tracks: header, bar with name and stars, description lines. The nested clips' own roll-ons are not replayed.
             Anchor(Edge::Left);
+            namespace own = fusionui::styles::hudDraw;
             const float body = at(LegendaryClip::FanfareInternal), lines = at(LegendaryClip::FanfareDescription);
-            if (!reward.header.empty()) Caps(44, 397, 16, reward.header, Fade(ink, at(LegendaryClip::NewAnim)), false, Align::Left, 4.5F, kDrop);
-            FadeBar(0, 380, 438, 426, 465, IM_COL32(0, 0, 0, 255), body);
-            Caps(42, 437, 17, reward.title, Fade(ink, body), false, Align::Left, 0.0F, kDrop);
-            if (reward.stars > 0) Icon("legendary.star", 448, 441, 96, IM_COL32(0, 0, 0, 255), body * 0.12F);
-            for (int i = 0; i < reward.stars; ++i) Icon("legendary.star", 396 + 51.5F * static_cast<float>(i), 441.5F, 54, ink, body, kDrop);
-            float top = 475;
-            for (const auto& line : reward.lines) {
-                Caps(46, top, 14, line, Fade(ink, lines), false, Align::Left, 0.0F, kDrop);
-                top += 25;
-            }
+            constexpr float kHeader = 29, kNamePitch = 27, kLinePitch = 25, kGrantPitch = 22;
+            const auto family = modern::theme::CurrentAppearance().family;
+            const bool native = screens::detail::NativeGameStyle(), filled = family == modern::theme::Family::Fallout4;
+            // The other styles take the same rows in their own font and shadow.
+            const auto size = [](float cap) { return cap / kCapEm / 1.5F; };
+            const bool framed = native && !filled, bold = framed && family != modern::theme::Family::Starfield;  // Starfield's bold is its thin title face
+            const auto wrap = [&](const std::string& text, float cap, float width, bool heavy = false) {
+                if (!native) return Wrap(text, cap, width);
+                std::vector<std::string> rows;
+                own::WrapLines(size(cap), width / 1.5F, fusionui::styles::frames::Caption(text), heavy, [&](std::string_view row) { rows.emplace_back(row); });
+                return rows;
+            };
+            const auto put = [&](float x, float capTop, float cap, const std::string& text, ImU32 color, float spacing = 0, bool heavy = false) {
+                if (!native) return Caps(x, capTop, cap, text, color, false, Align::Left, spacing, kDrop);
+                own::Text(x / 1.5F, own::TextTop((capTop + cap / 2) / 1.5F, 0, size(cap), heavy), size(cap), text, color, Align::Left, heavy, 0, spacing / 1.5F);
+            };
+            const bool classic = family == modern::theme::Family::Fallout3 || family == modern::theme::Family::NewVegas;
+            constexpr float kStarPitch = 34, kBoxRight = 410;
+            const auto names = wrap(reward.title, 17, 400, bold);
+            float name = 0;
+            for (const auto& line : names) name = std::max(name, native ? own::TextWidth(size(17), line, bold) * 1.5F : CapsWidth(17, line));
+            // Long text takes the bar's end and the stars along; a framed bar holds its stars, the others' stand at its end.
+            const float past = std::max(0.0F, framed ? 42 + name + 20 + kStarPitch * static_cast<float>(reward.stars) + 12 - kBoxRight : name - 310);
+            const float stars = past + (native ? 60.0F : 0.0F);  // clear of Fallout 4's bar, which has their colour
+            std::vector<std::string> effects;
+            for (const auto& line : reward.lines) effects.append_range(wrap(line, 14, 560));
             // What the item grants (a magazine's perk), with the effect lines.
-            for (const auto& line : Wrap(reward.description, 13, 560)) {
-                Caps(46, top, 13, line, Fade(Tint(kCream, palette), lines), false, Align::Left, 0.0F, kDrop);
-                top += 22;
-            }
+            const auto grants = wrap(reward.description, 13, 560);
+            const float bar = 39 + kNamePitch * static_cast<float>(std::max<std::size_t>(names.size(), 1) - 1);
+            const float height = kHeader + bar + 10 + kLinePitch * static_cast<float>(effects.size()) + kGrantPitch * static_cast<float>(grants.size());
+            const float head = FoundItemTop(reward, height), barTop = head + kHeader, starY = barTop + bar / 2 - 4;
+            if (reward.stars > 0 && !framed) Icon("legendary.star", 448 + stars, starY - 0.5F, 96, IM_COL32(0, 0, 0, 255), body * 0.12F);
+            own::Shadowed([&] {
+                put(44, head, 16, reward.header, Fade(ink, at(LegendaryClip::NewAnim)), 4.5F);
+                // Fallout 4's bar is its selection, black type on the HUD colour; the others' is their panel frame.
+                if (framed) fusionui::styles::frames::Panel(24 / 1.5F, barTop / 1.5F, (kBoxRight + past - 24) / 1.5F, bar / 1.5F, Fade(ink, body));
+                else FadeBar(0, 380 + past, 438 + past, barTop, barTop + bar, filled ? ink : kBlack, body);
+                float top = barTop + 11;
+                for (const auto& line : names) {
+                    put(42, top, 17, line, Fade(filled ? kBlack : ink, body), 0, bold);
+                    top += kNamePitch;
+                }
+                for (int i = 0; i < reward.stars; ++i) {
+                    const float x = 396 + stars + 51.5F * static_cast<float>(i);
+                    if (framed) {
+                        // No drop shadow of its own in Fallout 3 / New Vegas: Shadowed already gives it their thin halo.
+                        const auto star = Fade(ink, body);
+                        icons::DrawGame(fo4::Canvas(), "legendary.star", fo4::Stage(kBoxRight + past - 12 - kStarPitch * (static_cast<float>(reward.stars - i) - 0.5F), barTop + bar / 2),
+                                        fo4::Px(32), star | IM_COL32_A_MASK, static_cast<float>(star >> IM_COL32_A_SHIFT) / 255, !classic);
+                    } else if (native) own::Icon("legendary.star", x / 1.5F, starY / 1.5F, 54 / 1.5F, Fade(ink, body));
+                    else Icon("legendary.star", x, starY, 54, ink, body, kDrop);
+                }
+                top = barTop + bar + 10;
+                for (const auto& line : effects) {
+                    put(46, top, 14, line, Fade(ink, lines));
+                    top += kLinePitch;
+                }
+                for (const auto& line : grants) {
+                    put(46, top, 13, line, Fade(native ? ink : Tint(kCream, palette), lines));
+                    top += kGrantPitch;
+                }
+            });
             break;
         }
         case RewardKind::Rewards: {
@@ -428,13 +507,13 @@ namespace fusionui::fo76::hud {
                 if (cnd && item.condition >= 0) {
                     const float x1 = right - kColumn * static_cast<float>(kinds.size()), x0 = x1 - 48;
                     Panel(x0, y + 16, x1, y + 26, 0, ink);
-                    Box(x0 + 2, y + 18, x0 + 2 + 44 * std::clamp(item.condition, 0.0F, 1.0F), y + 24, ink);
+                    Box(x1 - 2 - 44 * std::clamp(item.condition, 0.0F, 1.0F), y + 18, x1 - 2, y + 24, ink);
                 }
                 right -= wide + 8;
             }
             if (!columns && item.condition >= 0) {
                 Panel(right - 90, y + 16, right, y + 26, 0, ink);
-                Box(right - 88, y + 18, right - 88 + 86 * std::clamp(item.condition, 0.0F, 1.0F), y + 24, ink);
+                Box(right - 2 - 86 * std::clamp(item.condition, 0.0F, 1.0F), y + 18, right - 2, y + 24, ink);
                 right -= 100;
             }
             std::vector<std::pair<const char*, float>> flags;

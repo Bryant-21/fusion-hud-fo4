@@ -4,7 +4,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <memory>
@@ -49,15 +48,17 @@ namespace fusionhud::providers {
     };
 #define FUSIONHUD_FIELD(type, bit, member) ::fusionhud::providers::Field{bit, offsetof(type, member), sizeof(((type*)0)->member)}
 
-    // A provider is another mod's code: one that throws is skipped (warned once per call site), never left to end the game.
+    // Whether this provider has not thrown from this callback before.
+    bool FirstThrow(const std::string& provider, const char* callback);
+
+    // A provider is another mod's code: one that throws is skipped (warned once per provider and callback), never left to end the game.
     template <class Call>
     bool Guarded(const Entry& entry, const char* callback, Call&& call) noexcept {
         try {
             call();
             return true;
         } catch (...) {
-            static std::atomic_flag warned;
-            if (!warned.test_and_set()) spdlog::warn("provider {} threw from {}; its answer is ignored", entry.name, callback);
+            if (FirstThrow(entry.name, callback)) spdlog::warn("provider {} threw from {}; its answer is ignored", entry.name, callback);
             return false;
         }
     }

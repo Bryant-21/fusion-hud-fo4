@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -98,16 +99,50 @@ namespace fusionhud::config {
     // HintsOnlyOverrides() says) except the Pip-Boy hotkey hint bar, for players whose HUD and Pip-Boy come from another
     // mod (FallUI). "off" also turns every feature's master off and hides that hint bar: the game is stock, with the plugin
     // loaded so MOD SETTINGS can turn it back on. The toggles themselves stay as set.
-    enum class Elements { On, Off, Hints };
+    // "hud" leaves every menu and the Pip-Boy to Fallout 4 and draws the HUD as set.
+    enum class Elements { On, Off, Hints, Hud };
     Elements ParseElements(std::string_view value);  // anything unknown is On
     struct Override {
         std::string_view section;
         std::string_view key;
         bool value;
+        std::string_view choice{};  // a Choice row's forced value; `value` is unused
     };
     std::span<const Override> HintsOnlyOverrides();
+    // [General] bFallout76Only: what Fallout 76 does not show reads off.
+    std::span<const Override> Fallout76OnlyOverrides();
     // [Workbench] bUseOriginalMenus: every toggle that changes a workbench menu reads off (settings::Effective()).
     std::span<const Override> OriginalWorkbenchOverrides();
     std::vector<Override> OverridesFor(Elements mode);
-    std::string DisplayLabel(const Setting& row, Elements mode);
+
+    struct Presets {
+        Elements elements{};
+        bool fallout76Only{};
+        template <class Document>
+        static Presets From(const Document& document) {
+            return {ParseElements(document.GetString("General", "sElements", "on")), document.GetBool("General", "bFallout76Only", false)};
+        }
+    };
+    enum class ForcedBy { Elements, Fallout76Only };
+    struct Forced {
+        Override to;
+        ForcedBy by{};
+    };
+    // The preset that decides this key, sElements first.
+    std::optional<Forced> ForcedValue(Presets presets, std::string_view section, std::string_view key);
+    std::string PresetName(Presets presets, ForcedBy by);
+    std::string DisplayLabel(const Setting& row, Presets presets);
+
+    template <class Document>
+    void ApplyPresets(Document& document) {
+        const auto presets = Presets::From(document);
+        const auto apply = [&](const Override& row) {
+            const std::string section(row.section), key(row.key);
+            if (row.choice.empty()) document.Set(section, key, row.value);
+            else document.Set(section, key, std::string(row.choice));
+        };
+        if (presets.fallout76Only)
+            for (const auto& row : Fallout76OnlyOverrides()) apply(row);
+        for (const auto& row : OverridesFor(presets.elements)) apply(row);
+    }
 }

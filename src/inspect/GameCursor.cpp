@@ -72,7 +72,7 @@ namespace fusionhud::inspect::cursor {
                 // Under a FusionUI modal the framework hides the arrow and shows it again when the modal goes.
                 if (!live && !modal) SetGameArrowVisible(true);
             }
-            if (!Replaces(settings::Standby(), menu->menuFlags.all(RE::UI_MENU_FLAGS::kCustomRendering), menu->customRendererName.c_str()))
+            if (!Replaces(settings::MenuStandby(), menu->menuFlags.all(RE::UI_MENU_FLAGS::kCustomRendering), menu->customRendererName.c_str()))
                 return Release();
             // The game's arrow goes at once, or it flashes until ours opens; it stays only if ours cannot open.
             const auto state = g_opener.Step(g_shared);

@@ -31,7 +31,7 @@ namespace fusionui::styles::fo4 {
     void StealthBrackets(const Stealth&, const Palette&, float alpha);
     void MagickaBar(const Magicka&, const Palette&, float alpha);
     void CritMeter(const Crit&, const Palette&, float alpha);
-    void EncounterBar(const Encounter&, const Palette&, float alpha, int row = 0);
+    void EncounterBar(const Encounter&, const Palette&, float alpha, int row = 0, float drop = 0);
     void ExperienceMeter(const Experience&, const Palette&, float alpha);
     void HoldPrompt(const Hold&, const Palette&, float alpha);
     void CrosshairGroup(const Crosshair&, const Palette&, float alpha);

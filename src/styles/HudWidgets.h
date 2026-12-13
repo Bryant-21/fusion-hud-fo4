@@ -190,7 +190,7 @@ namespace fusionui::styles::hudDraw {
     inline std::string_view PinArt(modern::theme::Family family) {
         using F = modern::theme::Family;
         return family == F::Skyrim ? "skyrim.tales.pin" : family == F::Starfield ? "starfield.map.marker.plot"
-             : family == F::Fallout3 ? "fo3.marker.x" : family == F::NewVegas ? "fnv.marker.x" : "";
+             : family == F::Fallout3 || family == F::NewVegas ? "fnv.mark.pin" : "";
     }
     inline std::string_view CompassMarkKey(const CompassMarker& marker) {
         if (marker.frame == "PlayerSet") return PinArt(modern::theme::CurrentAppearance().family);
@@ -237,6 +237,10 @@ namespace fusionui::styles::hudDraw {
             y = Wrapped(x, y, size * 0.85F, width, objective.alert, Fade(warning, fusionhud::hudrules::AlertPulse(ImGui::GetTime()) *
                                                                                    static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255), true, align);
         return y + ObjectiveMeter(x, y, std::min(width, 180.0F), size, objective, ink, align);
+    }
+    // The vehicle bar's icon (Health::vehicle, Enemy::vehicle), `size` across and centred on (x, y).
+    inline void Vehicle(float x, float y, float size, ImU32 ink, VehicleArt art = VehicleArt::Wheel) {
+        VehicleIcon(kit::Canvas(), [](float px, float py) { return At(px, py); }, x, y, size, ink, art);
     }
     inline void Needs(std::string_view key, float value, float x, float y, ImU32 color) {
         if (value < 0) return;

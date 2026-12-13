@@ -235,7 +235,7 @@ namespace fusionhud::dialogue {
                     }
                 }
                 if (!shared.active) shared.view.options.clear();
-                shared.view.gamepad = frame.device == fusionui::Device::Gamepad;
+                shared.view.gamepad = fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD;
                 const bool showCursor = shared.cursor;
                 auto pointer = showCursor ? std::optional<ImVec2>{{frame.cursorX, frame.cursorY}} : std::nullopt;
                 fusionui::fo4::hud::Begin("##fusionhud-dialogue", fusionui::fo4::kFo76Stage);

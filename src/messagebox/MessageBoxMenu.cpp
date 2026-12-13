@@ -103,20 +103,29 @@ namespace fusionhud::messagebox {
                 View view;
                 {
                     std::lock_guard lock(g_mutex);
-                    if (answer_.Show(g_shared.pending.session)) selected_ = 0;
+                    if (answer_.Show(g_shared.pending.session)) {
+                        selected_ = 0;
+                        held_ = -1;
+                    }
                     view = g_shared.view;
                 }
                 answer_.age += frame.deltaSeconds;
                 fusionui::fo4::BeginMenu("##fusionhud-message-box", 0.0F, fusionui::fo4::kFo76Stage);
                 const int pressed = messagebox::Draw(view, selected_, answer_.Armed(), static_cast<int>(view.buttons.size()) - 1);
                 fusionui::fo4::EndMenu();
-                if (pressed < 0) return;
+                if (pressed >= 0) {
+                    held_ = pressed;
+                    answer_.Press();
+                }
+                if (held_ < 0 || AnswerKeyDown()) return;
                 std::lock_guard lock(g_mutex);
-                if (g_shared.pending.Press(answer_.session, pressed)) answer_.Press();
+                g_shared.pending.Press(answer_.session, held_);
+                held_ = -1;
             }
 
         private:
             Answer answer_;
+            int held_{-1};
             int selected_{};
         };
         Box g_box;

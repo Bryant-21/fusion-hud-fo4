@@ -67,24 +67,26 @@ namespace fusionhud::loadscreen {
         std::string LevelLine(const View& view) { return view.level.label + " " + std::to_string(view.level.number); }
 
         // FO4: the tip sits in a 2-unit frame at the lower left, growing upward; the data slide line, level meter and
-        // "LEVEL n" stack above it (SetLoadingText's spacers).
+        // "LEVEL n" stack above it (SetLoadingText's spacers). onSetSafeRect locks the text to the safe area's left edge and
+        // the logo to its lower right corner, where FaderMenu's spinner follows it.
         void Fallout4(const View& view, ImU32 ink) {
             if (view.look == Look::Full) {
-                constexpr float kX = 152, kWidth = 503, kFirstLine = 588;
+                constexpr float kWidth = 503, kFirstLine = 588;
+                const float x = view.safeX + 13, labelX = view.safeX + 2, meterX = view.safeX + 3.5F;
                 const auto tip = Fit(view.tip, kWidth, 120, 19, 13, true);
                 const float pitch = loading::TipPitch(tip.size), height = std::max(pitch, TipHeight(tip));
                 const float top = kFirstLine + pitch - height;
-                frames::Panel(kX - 8, top - 3, kWidth + 13, height + 13, ink);
-                DrawTip(tip, kX, kWidth, top, height, Fade(ink, 0xDD / 255.0F), true, Align::Left);
-                Text(141, top - 28.75F, 17, view.slide, ink, Align::Left, false, 398);
+                frames::Panel(x - 8, top - 3, kWidth + 13, height + 13, ink);
+                DrawTip(tip, x, kWidth, top, height, Fade(ink, 0xDD / 255.0F), true, Align::Left);
+                Text(labelX, top - 28.75F, 17, view.slide, ink, Align::Left, false, 398);
                 if (view.level.number > 0) {
                     const float meterY = top - 75;
-                    kit::Canvas()->AddRect(At(142.5F, meterY), At(142.5F + 219, meterY + 11), Fade(ink, 0.7F), 0, 0, Px(1));
-                    Box(142.5F, meterY, 219 * std::clamp(view.progress, 0.0F, 1.0F), 11, ink);
-                    Text(141, top - 99.35F, 19, LevelLine(view), ink, Align::Left, true, 102);
+                    kit::Canvas()->AddRect(At(meterX, meterY), At(meterX + 219, meterY + 11), Fade(ink, 0.7F), 0, 0, Px(1));
+                    Box(meterX, meterY, 219 * std::clamp(view.progress, 0.0F, 1.0F), 11, ink);
+                    Text(labelX, top - 99.35F, 19, LevelLine(view), ink, Align::Left, true, 102);
                 }
             }
-            VaultTecLogo(Width() - 128, 620.5F, 0.152F, view.seconds, ink);
+            VaultTecLogo(Width() - view.safeX - 30, 720 - view.safeY - 11.8F, 0.152F, view.seconds, ink);
         }
 
         void Fallout76(const View& view, float alpha) {

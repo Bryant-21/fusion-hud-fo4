@@ -123,7 +123,7 @@ namespace fusionhud::messagebox {
                     shared = g_shared;
                 }
                 fusionui::fo4::BeginMenu("##fusionhud-multi-activate", 0.0F, fusionui::fo4::kFo76Stage);
-                const auto boxes = DrawChoices(shared.choices, frame.device == fusionui::Device::Gamepad);
+                const auto boxes = DrawChoices(shared.choices, fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD);
                 fusionui::fo4::EndMenu();
                 {
                     std::lock_guard lock(g_mutex);

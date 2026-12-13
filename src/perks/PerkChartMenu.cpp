@@ -101,6 +101,12 @@ namespace fusionhud::perks {
             Value grid, rows;
             if (!menuObj.GetMember("GridView_mc", &grid) || !grid.IsObject() || !grid.GetMember("gridEntries", &rows) || !rows.IsArray()) return chart;
             chart.rows.resize(rows.GetArraySize());
+            if (const auto* values = RE::ActorValue::GetSingleton()) {
+                const std::array<const RE::ActorValueInfo*, kSpecials> specials{values->strength, values->perception, values->endurance, values->charisma,
+                                                                                values->intelligence, values->agility, values->luck};
+                for (std::size_t i = 0; i < specials.size(); ++i)
+                    if (const char* name = specials[i] ? specials[i]->GetFullName() : nullptr) chart.specials[i] = name;
+            }
             for (std::uint32_t r = 0; r < rows.GetArraySize(); ++r) {
                 Value row;
                 if (!rows.GetElement(r, &row) || !row.IsArray()) continue;

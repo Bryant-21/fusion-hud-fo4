@@ -112,8 +112,6 @@ namespace fusionhud::looks::overlayscript {
         bool Bind(RE::BSScript::IVirtualMachine* vm) {
             // LooksMenu binds its own to the same script.
             if (GetModuleHandleW(L"f4ee.dll")) return true;
-            // Never load Overlays.pex first: the VM then checks each native against the script as linked this early and
-            // refuses every one taking an Actor. Bound before it loads, they are kept for when it does.
             constexpr auto kScript = "Overlays";
             vm->BindNativeMethod(kScript, "Add", Add);
             vm->BindNativeMethod(kScript, "Remove", Remove);

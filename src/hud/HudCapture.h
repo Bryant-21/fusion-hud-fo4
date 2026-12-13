@@ -52,6 +52,7 @@ struct Capture {
     bool enemyShown{}, enemySkull{}, enemyLegendary{};
     float enemyPercent{}, enemyPreview{-1};
     std::string enemyName;
+    bool stealthShown{};
     std::string stealthText;
     float stealthSpread{1};   // the meter's eased bracket gap / 70 (0..1)
     bool critShown{};

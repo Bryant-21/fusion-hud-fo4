@@ -133,9 +133,15 @@ namespace fusionui::styles::starfield {
         Anchor(Edge::Right);
         const Slant slant;
         const float radsAlpha = alpha * fades.rads;
+        constexpr float x = 1553.6F / 1.5F, y = 941.65F / 1.5F;
+        // Under the bar, in the group's alpha: the health bar fades out while full.
+        if (health.vehicle >= 0) {
+            const auto vehicle = Fade(colors.hud, alpha);
+            Meter(x, y + 18, 200, 4, health.vehicle, vehicle);
+            Vehicle(x - 12, y + 20, 15, vehicle, VehicleArt::Shuttle);
+        }
         alpha *= fades.hp;
         const auto ink = Fade(palette.hud, alpha);
-        constexpr float x = 1553.6F / 1.5F, y = 941.65F / 1.5F;
         const float rads = std::clamp(health.rads, 0.0F, 1.0F);
         const float hp = std::clamp(health.hp, 0.0F, 1 - rads);
         GlowMeter(x, y, 200, 8, hp, Fade(ink, health.flashOpacity.value_or(1)));
@@ -363,21 +369,27 @@ namespace fusionui::styles::starfield {
         float y = 75.05F / 1.5F;
         bool first = true;
         for (const auto& quest : quests) {
-            auto* list = kit::Canvas();
-            list->ChannelsSplit(2);
-            list->ChannelsSetCurrent(1);
-            const float titleTop = first ? y + 28 / 1.5F : y + 12 / 1.5F;
-            if (first) Text(kTitleX + 13 / 1.5F, y + 8.8F / 1.5F, 16 / 1.5F, fusionhud::i18n::Text("$FusionHUD_MissionStatus", "MISSION STATUS"), caption, Align::Left, true, 230);
-            const float bottom = QuestTimer(kTitleX + 13 / 1.5F, Wrapped(kTitleX + 13 / 1.5F, titleTop, 22 / 1.5F, 345 / 1.5F, Upper(quest.title), ink, true, Align::Left),
-                                            12, 345 / 1.5F, quest.timer, caption, WarningInk(palette), Align::Left, true);
-            if (quest.event) Icon("hud.quest", kX + kTile / 2, y + kTile / 2, 25, caption);
-            else QuestMark(quest, kX + kTile / 2, y + kTile / 2, 25, caption);
-            const float height = std::max(first ? kTile : 30 / 1.5F + 22 / 1.5F, bottom - y + 4);
-            list->ChannelsSetCurrent(0);
-            Box(kX, y, kTile, height, backer);
-            Box(kTitleX, y, kWidth, height, backer);
-            list->ChannelsMerge();
-            y += height + 4 / 1.5F;
+            const auto mark = [&](float centre, float size) {
+                if (quest.event) Icon("hud.quest", kX + kTile / 2, centre, size, caption);
+                else QuestMark(quest, kX + kTile / 2, centre, size, caption);
+            };
+            bool marked = !quest.title.empty() || quest.timer >= 0;
+            if (marked) {
+                auto* list = kit::Canvas();
+                list->ChannelsSplit(2);
+                list->ChannelsSetCurrent(1);
+                const float titleTop = first ? y + 28 / 1.5F : y + 12 / 1.5F;
+                if (first) Text(kTitleX + 13 / 1.5F, y + 8.8F / 1.5F, 16 / 1.5F, fusionhud::i18n::Text("$FusionHUD_MissionStatus", "MISSION STATUS"), caption, Align::Left, true, 230);
+                const float bottom = QuestTimer(kTitleX + 13 / 1.5F, Wrapped(kTitleX + 13 / 1.5F, titleTop, 22 / 1.5F, 345 / 1.5F, Upper(quest.title), ink, true, Align::Left),
+                                                12, 345 / 1.5F, quest.timer, caption, WarningInk(palette), Align::Left, true);
+                mark(y + kTile / 2, 25);
+                const float height = std::max(first ? kTile : 30 / 1.5F + 22 / 1.5F, bottom - y + 4);
+                list->ChannelsSetCurrent(0);
+                Box(kX, y, kTile, height, backer);
+                Box(kTitleX, y, kWidth, height, backer);
+                list->ChannelsMerge();
+                y += height + 4 / 1.5F;
+            }
             for (const auto& objective : quest.objectives) {
                 const auto text = Upper(fusionhud::hudrules::ObjectiveLine(objective));
                 const bool alert = !objective.alert.empty();
@@ -385,6 +397,10 @@ namespace fusionui::styles::starfield {
                                    ObjectiveMeterHeight(objective, 12);
                 const float plate = std::max(39 / 1.5F, rows + 12);
                 Box(kTitleX, y, kWidth, plate, backer);
+                if (!std::exchange(marked, true)) {
+                    Box(kX, y, kTile, plate, backer);
+                    mark(y + plate / 2, 18);
+                }
                 float top = Wrapped(kTitleX + 17 / 1.5F, y + (plate - rows) / 2 + 1, 12, 346 / 1.5F, text, ObjectiveInk(objective, ink, WarningInk(palette)), true, Align::Left);
                 if (alert)
                     top = Wrapped(kTitleX + 17 / 1.5F, top, 10.2F, 346 / 1.5F, Upper(objective.alert),
@@ -402,19 +418,22 @@ namespace fusionui::styles::starfield {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Stealth);
         Anchor(Edge::Center);
-        // StealthMeter_BG: a solid 238 x 30 plate per state (Hidden white, Caution orange, Detected green, Danger red)
-        // carrying black 20-pt text.
-        const auto plate = stealth.level == StealthLevel::Caution ? IM_COL32(232, 121, 16, 255) :
-                           stealth.level == StealthLevel::Detected ? IM_COL32(0, 204, 0, 255) :
-                           stealth.level == StealthLevel::Danger ? uicolors::Color(uicolors::Role::Warning, IM_COL32(255, 52, 26, 255)) : palette.hud;
-        Box(560.65F, 38, 158.7F, 20, Fade(plate, alpha));
+        // StealthMeter_BG: a solid 238 x 30 plate per state
+        // carrying black 20-pt text. It fills out from the middle as the player is exposed.
+        const auto plate = stealth.level == StealthLevel::Danger ?
+                               WarningApart(palette.hud, colorblind::Recolor(colorblind::Role::Hostile, IM_COL32(255, 52, 26, 255))) :
+                               StealthInk(stealth, palette);
+        constexpr float kWidth = 158.7F;
+        const float fill = kWidth * stealth.Exposure();
+        Box(640 - kWidth / 2, 38, kWidth, 20, Fade(plate, alpha));
+        Box(640 - kWidth / 2, 38, kWidth, 20, Fade(kit::Black, alpha * 0.25F));
+        Box(640 - fill / 2, 38, fill, 20, Fade(plate, alpha));
         Text(640, 40, 13.33F, stealth.text, Fade(kit::Black, alpha), Align::Center);
     }
 
     void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha) {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Enemy);
-        if (!enemy.stealth.empty()) starfield::StealthBrackets({enemy.stealth, enemy.stealthLevel}, palette, alpha);
         if (!enemy.screenPosition) return;
         Anchor(Edge::Center);
         const auto display = ImGui::GetIO().DisplaySize;
@@ -459,8 +478,16 @@ namespace fusionui::styles::starfield {
             Box(x - 27.2F, y - 5.13F, 111.53F * reserve[segment], 2.66F, Fade(uicolors::Color(uicolors::Role::Enemy, sfRed), alpha));
             for (const float third : {10.0F, 47.2F}) Box(x + third - 0.5F, y - 5.1F, 1.03F, 2.67F, Fade(kit::Black, alpha));
         }
-        if (!enemy.healthText.empty()) CompactDetailRow(x - 26.33F, rank > 0 ? y : y - 4, 10, enemy.healthText, enemy.resistances, ink);
-        if (!enemy.weapon.empty()) Text(x - 26.33F, (rank > 0 ? y : y - 4) + 13, 10, enemy.weapon, ink, Align::Left, true, 111.53F);
+        // A row under the bar (and the legendary reserve); the details under it step down for it.
+        const float details = (rank > 0 ? y : y - 4) + (enemy.vehicle >= 0 ? 6.0F : 0.0F);
+        if (enemy.vehicle >= 0) {
+            const float row = rank > 0 ? y + 0.5F : y - 4;
+            // The icon inside the bar's left end, clear of the rank pennant.
+            Vehicle(x - 21.5F, row + 1.3F, 12, ink, VehicleArt::Shuttle);
+            Meter(x - 14.5F, row, 98.83F, 2.67F, enemy.vehicle, bar);
+        }
+        if (!enemy.healthText.empty()) CompactDetailRow(x - 26.33F, details, 10, enemy.healthText, enemy.resistances, ink);
+        if (!enemy.weapon.empty()) Text(x - 26.33F, details + 13, 10, enemy.weapon, ink, Align::Left, true, 111.53F);
     }
 
     void CritMeter(const Crit& crit, const Palette& palette, float alpha, float lift) {
@@ -625,7 +652,7 @@ namespace fusionui::styles::starfield {
         else if (const auto [right, armored] = PowerArmorEffects(frame.right, fades); !right.effects.empty()) starfield::RightGroup(right, palette, alpha, armored);
         starfield::QuestTracker(frame.quests, palette, alpha * fades.quests);
         if (frame.enemy) starfield::EnemyGroup(*frame.enemy, palette, alpha);
-        else if (frame.stealth) starfield::StealthBrackets(*frame.stealth, palette, alpha);
+        if (frame.stealth) starfield::StealthBrackets(*frame.stealth, palette, alpha * fades.stealth);
         if (frame.crit) starfield::CritMeter(*frame.crit, palette, alpha, frame.compass.dial ? 35.0F : 0.0F);  // clear of the helmet's dial
         for (int row = 0; row < static_cast<int>(frame.encounters.size()); ++row)
             starfield::EncounterBar(frame.encounters[row], palette, alpha, row);

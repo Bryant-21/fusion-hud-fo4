@@ -34,6 +34,8 @@ namespace fusionhud::perks {
 
     struct Chart {
         std::vector<std::array<Entry, kSpecials>> rows;
+        // The stats' own names: row 0 names its perk records, which perk overhauls rename and translations miss.
+        std::array<std::string, kSpecials> specials;
 
         const Entry* At(Cell cell) const {
             if (cell.row < 0 || cell.col < 0 || cell.col >= kSpecials || cell.row >= static_cast<int>(rows.size())) return nullptr;
@@ -42,6 +44,7 @@ namespace fusionhud::perks {
         }
         std::string_view Special(int col) const {
             const auto* entry = At({0, col});
+            if (entry && !specials[static_cast<std::size_t>(col)].empty()) return specials[static_cast<std::size_t>(col)];
             return entry ? std::string_view{entry->name} : std::string_view{};
         }
     };

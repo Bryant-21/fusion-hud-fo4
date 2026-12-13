@@ -189,10 +189,11 @@ public:
         const auto* quest = id ? RE::TESForm::GetFormByID<RE::TESQuest>(*id) : nullptr;
         if (!quest) return;
         params.movie->CreateObject(params.retVal);
-        params.retVal->SetMember("category", Value(core::QuestTab(pull::PipboyQuestCategory(quest), quest->data.questType)));
+        const auto claimed = pull::PipboyQuestCategory(quest);
+        params.retVal->SetMember("category", Value(core::QuestTab(claimed, quest->data.questType)));
         // Miscellaneous-type quests reach DATA only as objectives of one engine row; the child
-        // splits them into rows of their own, titled with this name.
-        if (quest->data.questType == 6) {
+        // splits them into rows of their own, titled with this name or else their objective.
+        if (core::ShowsName(claimed.has_value(), quest->data.questType)) {
             const std::string name(RE::TESFullName::GetFullName(*quest));
             if (!name.empty()) params.retVal->SetMember("name", Value(name.c_str()));
         }

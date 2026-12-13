@@ -1,0 +1,42 @@
+#include "pch.h"
+#include "hud/HintKeys.h"
+
+#include <RE/C/ControlMap.h>
+#include <array>
+#include <set>
+
+namespace fusionhud::hintkeys {
+    namespace {
+        // The gameplay controls the Pip-Boy, Inspect and the benches read beside the menu ones; the number keys pick a Favorites
+        // slot in the Pip-Boy. I, J, K, M and O open it on a page but do nothing in it.
+        bool MenusRead(std::string_view event) {
+            static constexpr std::array<std::string_view, 8> kEvents{"Forward",  "Back",   "StrafeLeft",    "StrafeRight",
+                                                                     "Activate", "Pipboy", "PrimaryAttack", "Pause"};
+            return event.starts_with("Quickkey") || std::ranges::find(kEvents, event) != kEvents.end();
+        }
+    }
+
+    std::vector<std::uint32_t> MenuKeys() {
+        using Context = RE::UserEvents::INPUT_CONTEXT_ID;
+        std::vector<std::uint32_t> keys;
+        if (const auto* map = RE::ControlMap::GetSingleton())
+            for (const auto context : {Context::kMainGameplay, Context::kBasicMenuNav, Context::kThumbNav, Context::kVirtualController,
+                                       Context::kCursor, Context::kLThumbCursor})
+                if (const auto* controls = map->controlMaps[std::to_underlying(context)])
+                    for (const auto& mapping : controls->deviceMappings[std::to_underlying(RE::INPUT_DEVICE::kKeyboard)])
+                        if (context != Context::kMainGameplay || MenusRead(mapping.eventID.c_str()))
+                            keys.push_back(static_cast<std::uint32_t>(mapping.inputKey));
+        return keys;
+    }
+
+    bool Typing() {
+        const auto* map = RE::ControlMap::GetSingleton();
+        return map && map->byTextEntryCount > 0;
+    }
+
+    void LogClash(const std::string& mod, const std::string& id, std::string_view key, std::string_view winner) {
+        static std::set<std::string> logged;
+        if (logged.insert(std::format("{}.{} {}", mod, id, key)).second)
+            spdlog::warn("hint keys: {}'s \"{}\" button does not get {}, {} uses it. A click on the button still works.", mod, id, key, winner);
+    }
+}

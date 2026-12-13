@@ -60,9 +60,9 @@ inline constexpr std::size_t kMaxEffects = 8;
 inline constexpr float kExperienceSeconds = 2.8F;
 inline constexpr float kLevelUpSeconds = 3.0F;
 
-inline float CompassPosition(double x, double radius = kCompassHalfWidth)
+inline float CompassPosition(double x, double radius = kCompassHalfWidth, double rightEnd = 1)
 {
-    return std::isfinite(x) ? static_cast<float>(std::clamp(x / radius, -1.0, 1.0)) : 0.0F;
+    return std::isfinite(x) ? static_cast<float>(std::clamp(x / radius, -1.0, rightEnd)) : 0.0F;
 }
 
 enum class DistanceUnits { kMetric, kImperial, kGeneric };
@@ -222,18 +222,19 @@ std::string LocationIconKey(std::string_view symbol, bool fo76, bool undiscovere
     return key;
 }
 
-// `advanced` (Advanced Compass) also labels hostiles and locations, in km from 1 km.
+// `advanced` (Advanced Compass) also labels hostiles and locations, in km from 1 km. `rightEnd` is the position of the
+// style's right end, past 1 in a bar that shows more than the game's view there.
 inline std::optional<hud::CompassMarker> CompassMarker(std::string_view label, std::string_view name, double x,
                                                        bool undiscovered = false, double distance = -1, bool advanced = false,
                                                        double radius = kCompassHalfWidth, bool enemyLabels = true,
-                                                       DistanceUnits units = DistanceUnits::kMetric)
+                                                       DistanceUnits units = DistanceUnits::kMetric, double rightEnd = 1)
 {
     // HUDCompassMarkerBase::UpdateCompassMarkerDisplay pins out-of-view quest markers at x = ±radius and lets the
-    // others run past the band's ends (fCompassViewAngleMultiplier) before hiding them; those stay hidden here.
+    // others run 15% past it (markers::ReachPastView: every marker, all the way round); those stay hidden here.
     const bool quest = label.starts_with("Quest") || label.starts_with("MainQuest") || label == "Door" || name.starts_with("B21:MainQuest");
-    if (!quest && std::isfinite(x) && std::abs(x) > radius + 1) return std::nullopt;
+    if (!quest && std::isfinite(x) && (x < -(radius + 1) || x > radius * rightEnd + 1)) return std::nullopt;
     hud::CompassMarker marker;
-    marker.position = CompassPosition(x, radius);
+    marker.position = CompassPosition(x, radius, rightEnd);
     marker.frame = label;
     if (advanced) marker.distance = std::isfinite(distance) ? distance : -1;
     if (name == "B21:MainQuest" || label.starts_with("MainQuest")) {
@@ -379,14 +380,14 @@ void PowerArmorMarker(hud::CompassMarker& marker, double distance, bool fo76, Ha
 // A provider's compass point (FUSIONHUD_CompassPoint) `d` game units from the player: placed by its bearing against
 // `heading` (degrees clockwise from north, the player's angle.z), the band spanning kCompassHalfView each way; drawn as
 // the power armor marker with its distance, in `icon`'s art when there is any (a map symbol: the style's map art), its
-// `label` before the distance. None past the band's ends.
+// `label` before the distance. None past the band's ends (`rightEnd` as in CompassMarker).
 template <class HasArt>
 std::optional<hud::CompassMarker> PointMarker(double dx, double dy, double dz, float heading, std::string_view icon, std::string_view label,
-                                              bool fo76, HasArt&& hasArt, DistanceUnits units = DistanceUnits::kMetric)
+                                              bool fo76, HasArt&& hasArt, DistanceUnits units = DistanceUnits::kMetric, double rightEnd = 1)
 {
     if (dx == 0 && dy == 0) return std::nullopt;
     const double off = std::remainder(std::atan2(dx, dy) * 180.0 / 3.14159265358979323846 - heading, 360.0);
-    if (std::abs(off) > hud::kCompassHalfView) return std::nullopt;
+    if (off < -hud::kCompassHalfView || off > hud::kCompassHalfView * rightEnd) return std::nullopt;
     hud::CompassMarker marker;
     PowerArmorMarker(marker, std::sqrt(dx * dx + dy * dy + dz * dz), fo76, hasArt, units);
     if (icon.starts_with("fo4_")) marker.icon = MapIconKey(icon, fo76, marker.icon, hasArt);
@@ -468,24 +469,24 @@ inline std::optional<std::pair<int, int>> Ammo(std::string_view clip, std::strin
     return std::pair{Digits(clip), Digits(reserve)};
 }
 
-// A gun in the left hand: its magazine and how many of its rounds the inventory holds (loaded ones included, as the game
-// counts them). `shared`: the right hand's gun takes the same rounds.
+// A gun in the left hand: its magazine and the rounds the inventory holds beyond the loaded magazines. `shared`: the right
+// hand's gun takes the same rounds, so its magazine is off the reserve too.
 struct LeftGun {
-    int clip{}, rounds{};
+    int clip{}, reserve{};
     bool shared{};
 };
 // Adds the left gun's counter (hud::Right::leftAmmo) beside the right hand's; with no gun in the right hand it is the only
-// counter. Each reserve is what the inventory holds beyond the loaded magazines, so with shared rounds each gun's magazine
-// comes off the other's reserve too and both show the same number.
+// counter. Shared rounds show the left gun's reserve for both: the stock counter's is newer than the sample, and two
+// reserves that differ for a moment after a shot switch hud::AmmoLine to its longer form.
 using Counter = std::optional<std::pair<int, int>>;
 inline void AddLeftGun(Counter& right, Counter& left, const LeftGun& gun)
 {
     if (!right) {
-        right = std::pair{gun.clip, std::max(0, gun.rounds - gun.clip)};
+        right = std::pair{gun.clip, gun.reserve};
         return;
     }
-    left = std::pair{gun.clip, std::max(0, gun.rounds - gun.clip - (gun.shared ? right->first : 0))};
-    if (gun.shared) right->second = std::max(0, right->second - gun.clip);
+    left = std::pair{gun.clip, gun.reserve};
+    if (gun.shared) right->second = gun.reserve;
 }
 
 // The immersion toggles ([Status] bHideAmmo, bHideGrenades, bHideNeeds): applied to the finished frame, so every style
@@ -801,22 +802,6 @@ inline hud::Fades ScopeFades(hud::Fades fades, const hud::Fades& stock)
     follow(fades.crit, stock.crit);
     fades.compass = fades.quests = 0;
     return fades;
-}
-
-// FO4's stealth meter only carries its text; `modes` are the sSneakHidden/Detected/Caution/Danger GMSTs.
-inline hud::StealthLevel StealthLevelOf(std::string_view text, const std::array<std::string, 4>& modes)
-{
-    const auto upper = [](std::string_view value) {
-        std::string out(value);
-        for (auto& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        return out;
-    };
-    const auto shown = upper(text);
-    for (int i = 3; i >= 0; --i) {
-        const auto mode = upper(modes[static_cast<std::size_t>(i)]);
-        if (!mode.empty() && shown.find(mode) != std::string::npos) return static_cast<hud::StealthLevel>(i);
-    }
-    return hud::StealthLevel::Hidden;
 }
 
 inline std::string HealthText(float current, float maximum)

@@ -33,6 +33,16 @@ namespace fusionhud::transfer {
         return above.examine || above.messageBox || above.pause || above.console || above.loading;
     }
 
+    // [Transfer] bLargePreview: the model large behind the stats card, where `slot` fits it into the gap above it. A weapon
+    // is long and flat and may span the gap between the lists; anything else fills its whole circle, so it stays smaller to
+    // keep clear of the tabs.
+    inline screens::PreviewSlot LargePreview(screens::PreviewSlot slot, float aspect, bool weapon) {
+        const float beside = 2 * std::min(slot.x, 1 - slot.x) * aspect;
+        slot.size = std::max(slot.size, std::min(weapon ? 0.64F : 0.45F, beside));
+        slot.y = 0.37F;
+        return slot;
+    }
+
     using namespace lists;
     using lists::Matches;  // beside the tab filter Matches(entry, tab, barter) below
 

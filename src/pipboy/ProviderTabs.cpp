@@ -145,23 +145,30 @@ public:
 };
 }
 
-std::vector<std::uint32_t> ShownPads()
+namespace {
+// `field`: the hints' "keyCode" or "padCode".
+std::vector<std::uint32_t> ShownCodes(const char* field)
 {
-    std::vector<std::uint32_t> pads;
+    std::vector<std::uint32_t> codes;
     const auto menu = RE::UI::GetSingleton() ? menurefs::Get<RE::PipboyMenu>() : nullptr;
     Value factory, shown;
+    const Value arg(field);
     if (!menu || !menu->OnStack() || !menu->uiMovie || !menu->uiMovie->GetVariable(&factory, kFactoryPath) || !factory.IsObject() ||
-        !factory.Invoke("ProviderTabPads", &shown, nullptr, 0) || !shown.IsArray())
-        return pads;
+        !factory.Invoke("ProviderTabCodes", &shown, &arg, 1) || !shown.IsArray())
+        return codes;
     for (std::uint32_t i = 0; i < shown.GetArraySize(); ++i) {
-        Value pad;
-        if (!shown.GetElement(i, &pad)) continue;
-        if (pad.IsUInt()) pads.push_back(pad.GetUInt());
-        else if (pad.IsInt() && pad.GetInt() > 0) pads.push_back(static_cast<std::uint32_t>(pad.GetInt()));
-        else if (pad.IsNumber() && pad.GetNumber() > 0) pads.push_back(static_cast<std::uint32_t>(pad.GetNumber()));
+        Value code;
+        if (!shown.GetElement(i, &code)) continue;
+        if (code.IsUInt()) codes.push_back(code.GetUInt());
+        else if (code.IsInt() && code.GetInt() > 0) codes.push_back(static_cast<std::uint32_t>(code.GetInt()));
+        else if (code.IsNumber() && code.GetNumber() > 0) codes.push_back(static_cast<std::uint32_t>(code.GetNumber()));
     }
-    return pads;
+    return codes;
 }
+}
+
+std::vector<std::uint32_t> ShownKeys() { return ShownCodes("keyCode"); }
+std::vector<std::uint32_t> ShownPads() { return ShownCodes("padCode"); }
 
 void Bind(Scaleform::GFx::Movie& movie, Scaleform::GFx::Value& code)
 {

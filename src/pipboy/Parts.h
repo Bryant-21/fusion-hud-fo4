@@ -70,7 +70,8 @@ namespace fusionhud::pipboy {
     namespace providertabs {
         void Bind(Scaleform::GFx::Movie& movie, Scaleform::GFx::Value& code);
         void Install();
-        // The pad buttons (BS_BUTTON_CODE) the provider tab on screen takes for its keys; UI thread.
+        // The keyboard keys and pad buttons (BS_BUTTON_CODE) the provider tab on screen takes; UI thread.
+        std::vector<std::uint32_t> ShownKeys();
         std::vector<std::uint32_t> ShownPads();
     }
     namespace menuperformance {
@@ -83,7 +84,6 @@ namespace fusionhud::pipboy {
     namespace hotkeys {
         void Install();
         void Reset();
-        bool HasFocus();
     }
     namespace quickboy {
         struct ViewHint {

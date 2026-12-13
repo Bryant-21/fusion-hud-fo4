@@ -230,7 +230,7 @@ namespace fusionhud::workshop {
         }
     }
 
-    // The button that answered a message box over the workshop (pad A, Enter, E, a click) closes it on its press; the
+    // The button that answered a window over the workshop (pad A, Enter, E, a click) may close it on its press; the
     // rest of that press (a press handled after the close, its held repeats, its release) would build or select.
     struct CloseGuard {
         bool armed{};

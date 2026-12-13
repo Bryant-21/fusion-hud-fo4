@@ -1,6 +1,7 @@
 #pragma once
 #include "fusionhud/HudExtras.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -40,6 +41,15 @@ namespace fusionhud::rewards {
         }
         if (facts.kind == Kind::Rewards && !banner) return {};
         return {std::move(facts)};
+    }
+
+    // ModelPreview's shares of the screen for a pixel box; perspective draws a ball larger the farther it stands from the middle.
+    struct ModelPlace { float x, y, size; };
+    inline ModelPlace PlaceModel(const std::array<float, 4>& box, float width, float height) {
+        constexpr float kHalfView = 0.21255656F;  // the UI camera's half-height per unit of depth
+        const float x = (box[0] + box[2]) / 2, y = (box[1] + box[3]) / 2;
+        const float dx = (x * 2 - width) / height * kHalfView, dy = (y * 2 - height) / height * kHalfView;
+        return {x / width, y / height, (box[3] - box[1]) / height / (1 + dx * dx + dy * dy)};
     }
 
     // A menu (Transfer, Pip-Boy, Inspect) hides the HUD without ending it: providers' rewards keep their last

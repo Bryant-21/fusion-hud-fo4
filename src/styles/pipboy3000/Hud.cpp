@@ -93,7 +93,7 @@ namespace fusionui::styles::pipboy3000 {
         const auto palette = HealthPalette(colors, health);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Health);
-        const float radsAlpha = alpha * fades.rads;
+        const float radsAlpha = alpha * fades.rads, groupAlpha = alpha;
         alpha *= fades.hp;
         Shadowed([&] {
             Anchor(Edge::Left);
@@ -101,6 +101,12 @@ namespace fusionui::styles::pipboy3000 {
             // Right of the upright (53), short of the notch (290); the rule (51 units into the art) sits 3 under the
             // ticks, clear of the compass bracket below (659).
             constexpr float kLeft = 57, kWidth = 231, kRight = kLeft + kWidth;
+            // Over the HP label, as the compass is under the bar; the group's alpha, as the bar fades out while full.
+            if (health.vehicle >= 0) {
+                const auto vehicle = Fade(colors.hud, groupAlpha);
+                Vehicle(kLeft + 8, 590, 13, vehicle);
+                Segments(kLeft + 24, 584, kWidth - 24, health.vehicle, vehicle, 12);
+            }
             Text(kLeft, 604, 22, fusionhud::i18n::Text("$FusionHUD_HP", "HP"), ink);
             const float rads = std::clamp(health.rads, 0.0F, 1.0F);
             Segments(kLeft, 631, kWidth, std::clamp(health.hp, 0.0F, 1 - rads), Fade(ink, health.flashOpacity.value_or(1)), 16, health.Healed());
@@ -305,9 +311,10 @@ namespace fusionui::styles::pipboy3000 {
             const auto width = [&](const CompassMarker& marker, const std::string& text) {
                 return TextWidth(size, text) + CompassArrowWidth(marker, size) + static_cast<float>(marker.titleStars) * (size + 1);
             };
+            constexpr float kRowStep = 8;  // any lower and the second row runs off the screen's bottom
             CompassTexts(compass.markers, x, width, [&](const CompassMarker& marker, const std::string& text, int row) {
                 const auto color = Fade(CompassInk(marker, palette), alpha);
-                const float y = compass.dial ? foot(marker.position).y - 41 - static_cast<float>(row) * 15 : 697 + below + static_cast<float>(row) * 11, left = x(marker) - width(marker, text) / 2;
+                const float y = compass.dial ? foot(marker.position).y - 41 - static_cast<float>(row) * 15 : 697 + below + static_cast<float>(row) * kRowStep, left = x(marker) - width(marker, text) / 2;
                 Text(left, y, size, text, color);
                 const float after = left + TextWidth(size, text);
                 CompassArrow(kit::Canvas(), At, after, y + size * 0.6F, size, marker.arrow, compass.chevrons, color);
@@ -346,8 +353,7 @@ namespace fusionui::styles::pipboy3000 {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Stealth);
         Shadowed([&] {
             Anchor(Edge::Center);
-            const bool warning = stealth.level == StealthLevel::Caution || stealth.level == StealthLevel::Danger;
-            const auto ink = Fade(warning ? WarningInk(palette) : palette.hud, alpha);
+            const auto ink = Fade(StealthInk(stealth, palette), alpha);
             // Classic HUD Remastered's meter: the text centred between tall brackets that sit FO4's own eased bracket gap
             // (up to 70 units) beyond it, so they close in and spread as FO4's do.
             constexpr float kSize = 17, kTop = 155, kBottom = 188, kFoot = 5;
@@ -373,6 +379,12 @@ namespace fusionui::styles::pipboy3000 {
             if (enemy.preview >= 0) Segments(546, 645 - lift, 192, enemy.preview, ink, 8, enemy.health, DamagePreviewBlink(ImGui::GetTime()));
             else Segments(546, 645 - lift, 192, enemy.health, ink, 8);
             Text(640, 657 - lift, 17, enemy.name, ink, Align::Center, true, 280);
+            // A row under the name; the resistances under it step down for it.
+            const float below = enemy.vehicle >= 0 ? 12.0F : 0.0F;
+            if (enemy.vehicle >= 0) {
+                Vehicle(555, 682 - lift, 11, ink);
+                Segments(566, 678 - lift, 152, enemy.vehicle, ink, 8);
+            }
             if (enemy.level >= 0) Text(496, 637 - lift, 15, std::to_string(enemy.level), ink, Align::Right);
             if (enemy.skull) Icon(enemy.skullIcon, 484, 665 - lift, 18, ink);
             const int stars = enemy.stars > 0 ? enemy.stars : enemy.legendary ? 1 : 0;
@@ -383,14 +395,13 @@ namespace fusionui::styles::pipboy3000 {
                 Text(640, 612 - lift, 14, enemy.healthText, ink, Align::Center);
                 float x = 640 - static_cast<float>(enemy.resistances.size()) * 27;
                 for (const auto& resistance : enemy.resistances) {
-                    Icon(resistance.icon, x, 688 - lift, 14, ink);
-                    Text(x + 10, 679 - lift, 12, std::to_string(resistance.value), ink);
+                    Icon(resistance.icon, x, 688 - lift + below, 14, ink);
+                    Text(x + 10, 679 - lift + below, 12, std::to_string(resistance.value), ink);
                     x += 54;
                 }
             }
             // Above the health numbers: the location name (700) sits under the resistances.
             if (!enemy.weapon.empty()) Text(640, 596 - lift, 12, enemy.weapon, ink, Align::Center, false, 280);
-            if (!enemy.stealth.empty()) pipboy3000::StealthBrackets({enemy.stealth, enemy.stealthLevel, enemy.stealthSpread}, palette, alpha);
         });
     }
 
@@ -503,7 +514,7 @@ namespace fusionui::styles::pipboy3000 {
         pipboy3000::CompassGroup(frame.compass, CompassPalette(frame.compass, palette), alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
         pipboy3000::QuestTracker(frame.quests, palette, alpha * fades.quests);
         if (frame.enemy) pipboy3000::EnemyGroup(*frame.enemy, palette, alpha, lift);
-        else if (frame.stealth) pipboy3000::StealthBrackets(*frame.stealth, palette, alpha);
+        if (frame.stealth) pipboy3000::StealthBrackets(*frame.stealth, palette, alpha * fades.stealth);
         if (frame.crit) pipboy3000::CritMeter(*frame.crit, palette, alpha, lift);
         for (int row = 0; row < static_cast<int>(frame.encounters.size()); ++row)
             pipboy3000::EncounterBar(frame.encounters[row], palette, alpha, row);

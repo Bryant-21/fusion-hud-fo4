@@ -54,11 +54,14 @@ namespace fusionhud::enginesettings {
         }
 
         // The ini a changed value is saved to: the prefs file for prefs, otherwise Fallout4Custom.ini beside
-        // Fallout4.ini, which the engine reads last, so a value the user's own Custom.ini sets cannot shadow ours.
+        // Fallout4.ini, which the engine reads after it, so a value the user's own Custom.ini sets cannot shadow ours.
+        // The folder is always the prefs file's: at startup the engine points the other collection's settingFile at
+        // "data\<plugin>.ini" for each active plugin, whether or not that file exists, and leaves it there.
         std::filesystem::path SaveFile(const RE::INISettingCollection& collection) {
-            std::filesystem::path file{collection.settingFile};
-            if (&collection == RE::INIPrefSettingCollection::GetSingleton()) return file;
-            return file.replace_filename("Fallout4Custom.ini");
+            const auto* prefs = RE::INIPrefSettingCollection::GetSingleton();
+            if (!prefs) return {};
+            std::filesystem::path file{prefs->settingFile};
+            return &collection == prefs ? file : file.replace_filename("Fallout4Custom.ini");
         }
 
         void Store(const Write& write, bool save) {
@@ -90,7 +93,7 @@ namespace fusionhud::enginesettings {
             const auto file = SaveFile(*collection);
             // A relative path would make Windows write into its own directory.
             if (!file.is_absolute()) {
-                spdlog::warn("engine settings: {} changed for this session only; ini path '{}' is not absolute", write.setting, collection->settingFile);
+                spdlog::warn("engine settings: {} changed for this session only; ini path '{}' is not absolute", write.setting, file.string());
                 return;
             }
             const std::string section{name->section}, key{name->key};
@@ -144,7 +147,7 @@ namespace fusionhud::enginesettings {
     std::optional<std::array<float, 3>> Color(const ColorTarget& target) { return ColorOf(target, Read); }
 
     void ApplyPipboyEffects() {
-        if (settings::Standby()) return;
+        if (settings::MenuStandby()) return;
         if (auto* setting = Find("bPipboyDisableFX:Pipboy").setting) setting->SetBinary(Read(kNoPipboyEffects) == "1");
     }
 

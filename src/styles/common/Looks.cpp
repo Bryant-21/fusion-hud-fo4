@@ -1,6 +1,7 @@
 #include "styles/common/Looks.h"
 #include "styles/common/LooksLayout.h"
 #include "styles/common/MenuParts.h"
+#include "fusionui/FusionUI.h"
 #include "fusionui/screens/ColorPicker.h"
 #include "hud/UiText.h"
 
@@ -176,7 +177,8 @@ namespace fusionhud::looks {
         auto nav = live && !typing ? kit::ReadNav() : fusionui::fo4::Nav{};
         const bool keys = live && !typing;
         nav.accept = nav.accept && !ImGui::IsKeyPressed(ImGuiKey_E, false);  // E is the next tab here
-        const bool pad = fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD;
+        const bool pad = fusionui::ActiveDevice() == fusionui::Device::Gamepad;
+        const bool padPrompts = fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD;
         constexpr float panelH = kPanelH;
         const float bodyBottom = kPanelY + panelH - 30;
         const float pitch = family == Family::Skyrim ? 24.0F : 22.0F, font = family == Family::Skyrim ? 16.0F : 15.0F;
@@ -364,7 +366,7 @@ namespace fusionhud::looks {
             if (live && Click(r)) setTab(tabs[i]);
         }
         if (tabs.size() > 1) {
-            if (pad) {
+            if (padPrompts) {
                 fusionui::common::PadGlyph(kit::Canvas(), At(kPanelX + 17, tabY + 14), Px(9), FUSIONUI_PAD_LB, ink);
                 fusionui::common::PadGlyph(kit::Canvas(), At(kPanelX + kPanelW - 17, tabY + 14), Px(9), FUSIONUI_PAD_RB, ink);
             } else {
@@ -414,7 +416,7 @@ namespace fusionhud::looks {
             if (!picking && L::Filterable(*section)) {
                 const auto before = page.filter;
                 Field("looks-filter", {kContentX, rowsTop, kContentW, 24}, page.filter,
-                      Tr("$FusionHUD_LooksFilter", "Filter") + (view.gamepadConnected ? "  ( L3 )" : "  ( / )"), ink, page.focusFilter);
+                      Tr("$FusionHUD_LooksFilter", "Filter") + (padPrompts ? "  ( L3 )" : "  ( / )"), ink, page.focusFilter);
                 if (page.filter != before) page.row = page.first = 0;
                 if (keys && (Pressed({ImGuiKey_GamepadL3, ImGuiKey_Slash}) || (io.KeyCtrl && Pressed({ImGuiKey_F})))) page.focusFilter = true;
                 rowsTop += 32;

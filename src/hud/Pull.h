@@ -151,7 +151,8 @@ namespace fusionhud::pull {
     InspectItem InspectItemOf(const FUSIONHUD_InspectSubject& subject);
     struct InspectHint {
         std::string provider, id, key, gamepad, label;
-        bool enabled{};
+        bool enabled{}, workbench{};
+        std::uint32_t keyboard{};  // 0: the provider reads its own key and pad button
         bool operator==(const InspectHint&) const = default;
     };
     struct InspectFrame {

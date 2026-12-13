@@ -90,8 +90,7 @@ namespace fusionhud::settings {
         std::lock_guard lock(effectiveMutex);
         if (effectiveCache && now < effectiveUntil) return effectiveCache;
         auto document = Load();
-        for (const auto& row : config::OverridesFor(config::ParseElements(document.GetString("General", "sElements", "on"))))
-            document.Set(std::string(row.section), std::string(row.key), row.value);
+        config::ApplyPresets(document);
         if (document.GetBool("Workbench", "bUseOriginalMenus", false))
             for (const auto& row : config::OriginalWorkbenchOverrides()) document.Set(std::string(row.section), std::string(row.key), row.value);
         effectiveCache = std::make_shared<const fusionframework::config::Document>(std::move(document));
@@ -110,7 +109,8 @@ namespace fusionhud::settings {
         return value;
     }
     bool HintsOnly() { return Elements() == config::Elements::Hints; }
-    bool Standby() { return Elements() != config::Elements::On; }
+    bool Standby() { return Elements() == config::Elements::Hints || Elements() == config::Elements::Off; }
+    bool MenuStandby() { return Elements() != config::Elements::On; }
     bool Update(const std::function<void(fusionframework::config::Document&)>& edit) {
         MigrateOnce();
         std::optional<gamestyle::Choice> style;
@@ -139,7 +139,10 @@ namespace fusionhud::settings {
         fusionui::uicolors::Save({});
         namespace hl = fusionui::core::hudlayout;
         hl::Update(fusionui::fo4::hud::layout::File(), layouteditor::ResetLayouts);
-        for (std::size_t family = 0; family < hl::kFamilyCount; ++family) fusionui::fo4::hud::layout::SetSaved(static_cast<hl::Family>(family), {});
+        for (std::size_t family = 0; family < hl::kFamilyCount; ++family) {
+            fusionui::fo4::hud::layout::SetSaved(static_cast<hl::Family>(family), {});
+            fusionui::fo4::hud::layout::SetSavedElements(static_cast<hl::Family>(family), {});
+        }
         std::lock_guard lock(effectiveMutex);
         effectiveCache.reset();
         loadedCache.reset();

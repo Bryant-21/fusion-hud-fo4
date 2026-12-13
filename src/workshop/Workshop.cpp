@@ -87,6 +87,8 @@ namespace fusionhud::workshop {
         std::chrono::steady_clock::time_point g_closeArmed;
         // Stock buttons whose press went to the stock menu, so their release follows it there.
         std::vector<std::string> g_toStock;
+        // Buttons pressed while the menu took them.
+        std::vector<std::pair<RE::INPUT_DEVICE, std::int32_t>> g_pressedHere;
 
         // Read by the overlay on the render thread.
         struct View {
@@ -108,7 +110,7 @@ namespace fusionhud::workshop {
         // UI thread.
         struct Session {
             RE::WorkshopMenu* menu{};  // identity only
-            bool opened{}, leased{}, failed{}, itemBarHidden{}, stockShown{}, dirty{true};
+            bool opened{}, leased{}, failed{}, itemBarHidden{}, stockShown{}, dirty{true}, gamepad{};
             Value visible;
             int misses{};
             Clock::time_point next{};
@@ -398,7 +400,7 @@ namespace fusionhud::workshop {
             state.holding = s.target.holding;
             state.wire = s.target.wire;
             state.unbuildable = s.unbuildable;
-            state.gamepad = s.data.gamepad;
+            state.gamepad = s.gamepad;
             return state;
         }
 
@@ -787,7 +789,7 @@ namespace fusionhud::workshop {
             data.items = std::move(items);
             data.selected = providerCategory ? TileKey{s.entry, s.tile} : TileKey{s.entry, {}};
             data.filter = s.filter;
-            data.gamepad = s.data.gamepad;
+            data.gamepad = fusionui::PromptDevice(s.gamepad ? fusionui::Device::Gamepad : fusionui::Device::KeyboardMouse) == fusionui::Device::Gamepad;
             data.keys = KeysFor(data.gamepad);
             data.stock = StockButtons(stock.menuObj);
             data.labels = Labels();
@@ -1136,6 +1138,7 @@ namespace fusionhud::workshop {
             if (!leased) {
                 g_presses.clear();
                 g_toStock.clear();
+                g_pressedHere.clear();
             }
         }
 
@@ -1302,7 +1305,7 @@ namespace fusionhud::workshop {
             {
                 std::lock_guard lock(g_inputMutex);
                 presses.swap(g_presses);
-                s.data.gamepad = g_gamepad;
+                s.gamepad = g_gamepad;
             }
             for (const auto& press : presses) {
                 if (!s.leased) break;
@@ -1463,8 +1466,11 @@ namespace fusionhud::workshop {
                 return false;
             }
             if (route == Route::Swallow) return true;
-            // The menu acts as a key comes up, so its release can't reach the game afterwards.
-            if (!event.QReleased()) return true;
+            // The menu acts as a key comes up, so its release can't reach the game afterwards. One already down when the
+            // menu opened is not for it: holding View enters workshop mode, and View is also Exit.
+            const std::pair button{event.device.get(), event.idCode};
+            if (event.QJustPressed()) g_pressedHere.push_back(button);
+            if (!event.QReleased() || !std::erase(g_pressedHere, button)) return true;
             const std::uint32_t keyboard = event.device == RE::INPUT_DEVICE::kKeyboard ? event.idCode : 0;
             const auto pad = [&]() -> std::string_view {
                 if (event.device != RE::INPUT_DEVICE::kGamepad) return {};

@@ -1,6 +1,7 @@
 #include "hud/Providers.h"
 
 #include <algorithm>
+#include <set>
 
 namespace fusionhud::providers {
     namespace {
@@ -45,6 +46,12 @@ namespace fusionhud::providers {
         auto next = entries ? *entries : std::vector<Entry>{};
         std::erase_if(next, [&](const Entry& entry) { return entry.name == name; });
         Publish(std::move(next));
+    }
+
+    bool FirstThrow(const std::string& provider, const char* callback) {
+        static std::set<std::pair<std::string, std::string>> thrown;
+        std::scoped_lock lock(mutex);
+        return thrown.emplace(provider, callback).second;
     }
 
     Entries Snapshot() {

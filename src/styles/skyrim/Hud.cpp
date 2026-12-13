@@ -190,6 +190,16 @@ namespace fusionui::styles::skyrim {
         frame.Trim(Fade(kSilver, shown));
         if (pose.flash > 0) frame.Trim(Fade(Mix(Picked(role, kHealth).mid, IM_COL32_WHITE, 0.35F), shown * pose.flash));
         Text(640, 646, 15, health.value, ink, Align::Center);
+        // Under the value, in the group's alpha: the health meter fades out while full.
+        const float below = health.vehicle >= 0 ? 14.0F : 0.0F;
+        if (health.vehicle >= 0) {
+            const MeterFrame vehicle(568, 664, 144, 11);
+            vehicle.Backing(alpha);
+            const auto track = vehicle.Fill();
+            GlossFill(track, track.x, track.x + track.w * health.vehicle, kCondition, alpha);
+            vehicle.Trim(Fade(kSilver, alpha));
+            Vehicle(554, 669.5F, 15, Fade(colors.hud, alpha), VehicleArt::Horse);
+        }
         if (health.glow > 0) {
             const auto glow = Fade(IM_COL32(142, 229, 57, 255), shown);
             const float end = fill.start + std::min(health.glow * box.w, fill.width);
@@ -202,7 +212,7 @@ namespace fusionui::styles::skyrim {
         const auto radiation = Fade(RadsInk(palette), alpha * fades.rads);
         if (health.radiation) Icon("hud.rads", 806, 630, 20, radiation);
         DotRow(health.dots, health.radiation ? 820 : 798, 630, 18, 22, ink);
-        if (health.radsGained > 0) Text(640, 670, 14, std::vformat(fusionhud::i18n::Text("$FusionHUD_RadsGained", "+{} RADS"), std::make_format_args(health.radsGained)), radiation, Align::Center);
+        if (health.radsGained > 0) Text(640, 670 + below, 14, std::vformat(fusionhud::i18n::Text("$FusionHUD_RadsGained", "+{} RADS"), std::make_format_args(health.radsGained)), radiation, Align::Center);
     }
 
     void RightGroup(const Right& right, const Palette& palette, float alpha, const Fades& fades) {
@@ -382,20 +392,29 @@ namespace fusionui::styles::skyrim {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Stealth);
         Anchor(Edge::Center);
-        // Skyrim's sneak eye (SneakAnimInstance); it has no caption.
-        const std::string eye = stealth.level == StealthLevel::Hidden    ? "skyrim.hud.sneak_eye_closed"
-                                : stealth.level == StealthLevel::Caution ? "skyrim.hud.sneak_eye_half"
-                                                                         : "skyrim.hud.sneak_eye_open";
-        const auto center = At(639.8F, 359.8F);
-        icons::Draw(kit::Canvas(), eye + ".back", center, Px(65.2F), Fade(kit::Black, alpha * 0.6F));
-        icons::Draw(kit::Canvas(), eye, center, Px(65.2F), Fade(palette.hud, alpha));
+        // Skyrim's sneak eye (SneakAnimInstance); it has no caption. Half open is where hidden becomes detected, and
+        // danger cools to caution.
+        const bool seen = stealth.level == StealthLevel::Detected || stealth.level == StealthLevel::Danger;
+        const float open = (stealth.Exposure() + (seen ? 1 : 0)) / 2;
+        // The nearest of the three drawings, its height (a share of its square) stretched to the opening.
+        struct Pose { const char* art; float height; };
+        static constexpr Pose poses[]{{"skyrim.hud.sneak_eye_closed", 0.11F}, {"skyrim.hud.sneak_eye_half", 0.26F},
+                                      {"skyrim.hud.sneak_eye_open", 0.42F}};
+        const auto& pose = poses[open < 0.25F ? 0 : open < 0.75F ? 1 : 2];
+        const float stretch = (poses[0].height + (poses[2].height - poses[0].height) * open) / pose.height;
+        constexpr float kHalf = 65.2F / 2;
+        const auto from = At(639.8F - kHalf, 359.8F - kHalf * stretch), to = At(639.8F + kHalf, 359.8F + kHalf * stretch);
+        icons::DrawRect(kit::Canvas(), std::string(pose.art) + ".back", from, to, Fade(kit::Black, alpha * 0.6F));
+        icons::DrawRect(kit::Canvas(), pose.art, from, to, Fade(StealthInk(stealth, palette), alpha));
     }
 
     void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha) {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Enemy);
+        // A row under the name; the details under it step down for it.
+        const float below = enemy.vehicle >= 0 ? 12.0F : 0.0F;
         if (alpha > 0)
-            ReserveNotice((enemy.healthText.empty() ? 129.0F : enemy.resistances.empty() ? 151.0F : 178.0F) + (enemy.weapon.empty() ? 0.0F : 20.0F),
+            ReserveNotice((enemy.healthText.empty() ? 129.0F : enemy.resistances.empty() ? 151.0F : 178.0F) + (enemy.weapon.empty() ? 0.0F : 20.0F) + below,
                           NoticeGroup::Center);
         Anchor(Edge::Center);
         const auto ink = Fade(enemy.color ? enemy.color : palette.hud, alpha);
@@ -435,25 +454,32 @@ namespace fusionui::styles::skyrim {
             icons::Draw(list, "skyrim.hud.name_knot", at, Px(23.5F * 0.84F), rules, 1, false, 0, side < 0);
         }
 
+        if (enemy.vehicle >= 0) {
+            const MeterFrame vehicle(580, 119, 120, 9);
+            vehicle.Backing(alpha);
+            const auto fill = vehicle.Fill();
+            GlossFill(fill, fill.x, fill.x + fill.w * enemy.vehicle, kCondition, alpha);
+            vehicle.Trim(Fade(kSilver, alpha));
+            Vehicle(569, 123.5F, 13, ink, VehicleArt::Horse);
+        }
         if (enemy.level >= 0) Text(527, 100, 15, std::to_string(enemy.level), ink, Align::Right);
         if (enemy.skull) Icon(enemy.skullIcon, 500, 108.8F, 17, ink);
         const int stars = enemy.stars > 0 ? enemy.stars : enemy.legendary ? 1 : 0;
         for (int i = 0; i < stars; ++i) Icon("legendary.star", 760 + static_cast<float>(i) * 17, 108.8F, 15, ink);
         if (enemy.boss) Icon("hud.team.leader", 760 + static_cast<float>(stars) * 17 + 2, 108.8F, 17, ink);
         if (!enemy.healthText.empty()) {
-            Text(640, 122, 14, enemy.healthText, ink, Align::Center);
+            Text(640, 122 + below, 14, enemy.healthText, ink, Align::Center);
             float total = -12;
             for (const auto& resistance : enemy.resistances) total += 15 + 2 + TextWidth(13, std::to_string(resistance.value)) + 12;
             float x = 640 - total / 2;
             for (const auto& resistance : enemy.resistances) {
                 const auto value = std::to_string(resistance.value);
-                Icon(resistance.icon, x + 7.5F, 155, 15, ink);
-                Text(x + 17, 146, 13, value, ink);
+                Icon(resistance.icon, x + 7.5F, 155 + below, 15, ink);
+                Text(x + 17, 146 + below, 13, value, ink);
                 x += 15 + 2 + TextWidth(13, value) + 12;
             }
         }
-        if (!enemy.weapon.empty()) Text(640, enemy.resistances.empty() ? 142.0F : 168.0F, 13, enemy.weapon, ink, Align::Center, false, 240);
-        if (!enemy.stealth.empty()) skyrim::StealthBrackets({enemy.stealth, enemy.stealthLevel}, palette, alpha);
+        if (!enemy.weapon.empty()) Text(640, (enemy.resistances.empty() ? 142.0F : 168.0F) + below, 13, enemy.weapon, ink, Align::Center, false, 240);
     }
 
     void CritMeter(const Crit& crit, const Palette& palette, float alpha) {
@@ -567,7 +593,7 @@ namespace fusionui::styles::skyrim {
         skyrim::CompassGroup(frame.compass, CompassPalette(frame.compass, palette), alpha * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
         skyrim::QuestTracker(frame.quests, palette, alpha * fades.quests);
         if (frame.enemy) skyrim::EnemyGroup(*frame.enemy, palette, alpha);
-        else if (frame.stealth) skyrim::StealthBrackets(*frame.stealth, palette, alpha);
+        if (frame.stealth) skyrim::StealthBrackets(*frame.stealth, palette, alpha * fades.stealth);
         if (frame.crit) skyrim::CritMeter(*frame.crit, palette, alpha);
         if (frame.xp) skyrim::ExperienceMeter(*frame.xp, palette, alpha * fades.xp);
         for (const auto& encounter : frame.encounters) skyrim::EncounterBar(encounter, palette, alpha);

@@ -32,13 +32,6 @@ namespace fusionhud::settingsview {
             return document.GetBool(std::string(row.section), std::string(row.key), row.fallback == "1");
         }
 
-        config::Elements Mode(const Document& document) { return config::ParseElements(document.GetString("General", "sElements", "on")); }
-
-        std::string ModeName(config::Elements mode) {
-            return mode == config::Elements::Off ? fusionhud::i18n::Text("$FusionHUD_OptFusionHUDOff", "Fusion HUD Off")
-                                                 : fusionhud::i18n::Text("$FusionHUD_OptHintsOnly", "Hints Only");
-        }
-
         // Keys carry their TOML type in their first letter: b bool, i int, f float, anything else text.
         void Set(Document& document, const std::string& section, const std::string& key, std::string_view value) {
             if (key.starts_with('b')) document.Set(section, key, value == "1");
@@ -66,12 +59,10 @@ namespace fusionhud::settingsview {
             return feature.masters.empty() || std::ranges::any_of(feature.masters, [&](const config::Setting& row) { return Flag(document, row); });
         }
 
-        bool ForcedOff(const config::Feature& feature, config::Elements mode) {
-            const auto overrides = config::OverridesFor(mode);
+        std::optional<config::ForcedBy> ForcedOff(const config::Feature& feature, config::Presets presets) {
             for (const auto& row : feature.masters)
-                for (const auto& o : overrides)
-                    if (o.section == row.section && o.key == row.key && !o.value) return true;
-            return false;
+                if (const auto forced = config::ForcedValue(presets, row.section, row.key); forced && !forced->to.value) return forced->by;
+            return std::nullopt;
         }
 
         const config::Setting* StandDownRow(const config::Feature& feature) {
@@ -187,7 +178,7 @@ namespace fusionhud::settingsview {
         }
 
         // [General] rows on the overview; the others are on Look & Colors.
-        bool OnOverview(std::string_view key) { return key == "sElements" || key == "hud.layout"; }
+        bool OnOverview(std::string_view key) { return key == "sElements" || key == "bFallout76Only" || key == "hud.layout"; }
 
         bool Changed(const Document& document, const config::Setting& row) {
             const std::string section(row.section), key(row.key);
@@ -529,7 +520,7 @@ namespace fusionhud::settingsview {
 
     void View::DrawOverview(const Host& host, const Document& document) {
         const auto categories = config::Categories();
-        const auto hints = Mode(document);
+        const auto hints = config::Presets::From(document);
         const auto row = [&](std::string_view section, std::string_view key) {
             if (const auto* found = config::Find(section, key)) Row(host, document, *found, hints);
         };
@@ -537,14 +528,19 @@ namespace fusionhud::settingsview {
             w::Title("Fusion HUD");
             w::Heading(fusionhud::i18n::Text("$FusionHUD_OptBasics", "Basics"));
             row("General", "sElements");
-            if (hints == config::Elements::Hints)
+            if (hints.elements == config::Elements::Hud)
+                w::Callout(fusionhud::i18n::Text("$FusionHUD_OptHudOnlyCallout",
+                                           "HUD Only is on: menus and the Pip-Boy are Fallout 4's own, and every feature marked \"Off: HUD Only\" stays off until Fusion HUD Elements is On again. Its switch keeps your choice for then."),
+                           w::Tone::Warn);
+            else if (hints.elements == config::Elements::Hints)
                 w::Callout(fusionhud::i18n::Text("$FusionHUD_OptHintsOnlyCallout",
                                            "Pip-Boy Hotkey Hints Only is on: every feature marked \"Off: Hints Only\" stays off until Fusion HUD Elements is On again. Its switch keeps your choice for then."),
                            w::Tone::Warn);
-            else if (hints == config::Elements::Off)
+            else if (hints.elements == config::Elements::Off)
                 w::Callout(fusionhud::i18n::Text("$FusionHUD_OptHudOffCallout",
                                            "Fusion HUD is Off: it draws nothing, not even the Pip-Boy hotkey hints, and every feature marked \"Off: Fusion HUD Off\" stays off until Fusion HUD Elements is On again. Each switch keeps your choice."),
                            w::Tone::Warn);
+            row("General", "bFallout76Only");
             row("General", "sStyle");
             row("General", "sColorScheme");
             if (document.GetString("General", "sColorScheme", "hud") == fusionui::uicolors::kSchemeName &&
@@ -578,7 +574,7 @@ namespace fusionhud::settingsview {
         const bool look = std::ranges::none_of(config::Features(), [&](const auto& feature) { return feature.category == category.id; });
         if (look)
             for (const auto& row : config::Globals())
-                if (!OnOverview(row.key)) Rows(host, document, {&row, 1}, Mode(document));
+                if (!OnOverview(row.key)) Rows(host, document, {&row, 1}, config::Presets::From(document));
         for (const auto label : category.engineRows) EngineRow(host, label);
         for (const auto& feature : config::Features())
             if (feature.category == category.id) FeatureRow(host, document, feature);
@@ -590,7 +586,7 @@ namespace fusionhud::settingsview {
         for (const auto& target : enginesettings::kColors) {
             EngineColorRow(host, target, [this] { OpenGlobal("sColorScheme"); });
             if (&target == &enginesettings::kColors.front())
-                if (const auto* highlight = config::Find("General", "sHighlightColor")) Row(host, document, *highlight, Mode(document));
+                if (const auto* highlight = config::Find("General", "sHighlightColor")) Row(host, document, *highlight, config::Presets::From(document));
         }
     }
 
@@ -609,8 +605,9 @@ namespace fusionhud::settingsview {
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             const bool on = On(document, feature);
-            if (const auto mode = Mode(document); ForcedOff(feature, mode)) {
-                const auto why = ModeName(mode);
+            const auto presets = config::Presets::From(document);
+            if (const auto by = ForcedOff(feature, presets)) {
+                const auto why = config::PresetName(presets, *by);
                 w::Badge(std::vformat(fusionhud::i18n::Text("$FusionHUD_OptOffBecause", "Off: {}"), std::make_format_args(why)), w::Tone::Warn);
             } else if (GameOff(host, feature) || StoodDown(document, feature)) {
                 w::Badge(std::vformat(fusionhud::i18n::Text("$FusionHUD_OptOffBecause", "Off: {}"), std::make_format_args("Fallout 4")), w::Tone::Warn);
@@ -635,9 +632,15 @@ namespace fusionhud::settingsview {
         const auto name = feature.name.Shown();
         w::Title(name);
         w::Muted(feature.summary.Shown());
-        const auto hints = Mode(document);
-        if (ForcedOff(feature, hints))
-            w::Callout(hints == config::Elements::Off
+        const auto hints = config::Presets::From(document);
+        if (const auto by = ForcedOff(feature, hints))
+            w::Callout(*by == config::ForcedBy::Fallout76Only
+                           ? fusionhud::i18n::Text("$FusionHUD_OptFeatureOffFallout76Only",
+                                             "Fallout 76 Features Only switches this feature off; these settings apply once it is off.")
+                       : hints.elements == config::Elements::Hud
+                           ? fusionhud::i18n::Text("$FusionHUD_OptFeatureOffHudOnly",
+                                             "HUD Only switches this feature off; these settings apply once Fusion HUD Elements is On.")
+                       : hints.elements == config::Elements::Off
                            ? fusionhud::i18n::Text("$FusionHUD_OptFeatureOffHudOff",
                                              "Fusion HUD is Off, so this feature is off; these settings apply once Fusion HUD Elements is On.")
                            : fusionhud::i18n::Text("$FusionHUD_OptFeatureOffHintsOnly",
@@ -686,7 +689,7 @@ namespace fusionhud::settingsview {
     }
 
     bool View::DrawMatches(const Host& host, const Document& document, std::string_view query) {
-        const auto hints = Mode(document);
+        const auto hints = config::Presets::From(document);
         bool any = false;
         std::vector<const config::Setting*> globals;
         for (const auto& row : config::Globals())
@@ -743,7 +746,7 @@ namespace fusionhud::settingsview {
         return any;
     }
 
-    void View::Rows(const Host& host, const Document& document, std::span<const config::Setting> rows, config::Elements hints) {
+    void View::Rows(const Host& host, const Document& document, std::span<const config::Setting> rows, config::Presets hints) {
         // Highlight rows live with the interface colour pickers, not in their table's list.
         for (const auto& row : rows)
             if (row.kind != config::Kind::Highlight) {
@@ -753,7 +756,7 @@ namespace fusionhud::settingsview {
             }
     }
 
-    void View::Row(const Host& host, const Document& document, const config::Setting& row, config::Elements hints, const std::string& name) {
+    void View::Row(const Host& host, const Document& document, const config::Setting& row, config::Presets hints, const std::string& name) {
         if (row.kind == config::Kind::Link)
             if (const auto* target = config::Find(row.section, row.key)) return Row(host, document, *target, hints, row.label.Shown());
         // Section and key: the Item Lists page links three sections' bListEnhancements.

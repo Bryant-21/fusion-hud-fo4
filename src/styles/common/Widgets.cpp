@@ -83,9 +83,9 @@ namespace fusionui::styles::overlays {
             const bool empty = fc::Empty(core.charge);
             const auto [right, top, icon] = [&]() -> std::tuple<float, float, float> {
                 switch (FamilyNow()) {
-                case Family::Fallout4: return {1216, 584, 20};
-                case Family::Skyrim: return {1150, 566, 20};
-                case Family::Starfield: return {1236, 520, 18};
+                case Family::Fallout4: return {1216, 424, 20};
+                case Family::Skyrim: return {1150, 536, 20};
+                case Family::Starfield: return {1236, 490, 18};
                 default: return {1236, 494, 18};
                 }
             }();

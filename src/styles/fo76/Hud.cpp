@@ -40,6 +40,14 @@ namespace fusionui::fo76::hud {
             list->PopClipRect();
         }
 
+        // The vehicle bar's icon (fusionui::screens::hud::VehicleIcon) under the HUD's drop shadow.
+        void VehicleMark(float cx, float cy, float size, ImU32 color, float alpha) {
+            Filtered(kDrop, Fade(color, alpha), [&](float dx, float dy, ImU32 c) {
+                fusionui::screens::hud::VehicleIcon(fo4::Canvas(), [&](float x, float y) { return fo4::Stage(x + dx + GroupShift().x, y + dy + GroupShift().y); },
+                                                    cx, cy, size, c);
+            });
+        }
+
         void Star(float cx, float cy, float r, ImU32 color) {
             ImVec2 points[10];
             for (int i = 0; i < 10; ++i) {
@@ -57,6 +65,11 @@ namespace fusionui::fo76::hud {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Health);
         Anchor(Edge::Left);
         const float radsAlpha = alpha * fades.rads;
+        // The group's alpha, not the HP bar's: that fades out while health is full.
+        if (health.vehicle >= 0) {
+            VehicleMark(90, 1025, 20, colors.hud, alpha);
+            Meter(115, 1020, 429, 1030, health.vehicle, colors.hud, alpha);
+        }
         alpha *= fades.hp;
         const auto hud = Fade(palette.hud, alpha);
         Caps(73, 996, 17, fusionhud::i18n::Text("$FusionHUD_HP", "HP"), hud, true, Align::Left, 0.0F, kDrop);
@@ -384,7 +397,8 @@ namespace fusionui::fo76::hud {
             }
             const auto objectiveInk = fo76Inks ? Fade(palette.hud, alpha) : tracker.objective;
             const auto warning = Fade(WarningInk(palette), alpha);
-            float last = title;
+            // Without a title the first objective takes its line.
+            float last = quest.title.empty() ? title - 28 : title;
             if (quest.timer >= 0) {
                 last += 26;
                 Caps(kRight, last - 2, 14, fusionhud::hudrules::TimeRemaining(quest.timer),
@@ -426,7 +440,10 @@ namespace fusionui::fo76::hud {
         }
     }
 
-    void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha) {
+    // The vehicle's row under the meter; the stealth brackets and the details under it step down for it.
+    static float VehicleStep(const Enemy& enemy) { return enemy.vehicle >= 0 ? 16.0F : 0.0F; }
+
+    void EnemyGroup(const Enemy& enemy, const Palette& palette, float alpha, bool stealth) {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Enemy);
         Anchor(Edge::Center);
@@ -451,23 +468,30 @@ namespace fusionui::fo76::hud {
                  alpha * fusionui::screens::hud::DamagePreviewBlink(ImGui::GetTime()), false);
         }
         for (std::size_t i = 0; i < enemy.dots.size(); ++i) Icon(enemy.dots[i], 1138 + static_cast<float>(i) * 24, 99.5F, 20, color, alpha, kDrop);
-        if (!enemy.stealth.empty()) fusionui::fo76::hud::StealthBrackets({enemy.stealth, enemy.stealthLevel}, palette, alpha);
-        const float details = enemy.stealth.empty() ? 107.0F : 143.0F;
+        if (enemy.vehicle >= 0) {
+            VehicleMark(791, 116, 17, color, alpha);
+            Meter(804, 111, 1118, 121, enemy.vehicle, color, alpha);
+        }
+        const float details = (stealth ? 143.0F : 107.0F) + VehicleStep(enemy);
         if (!enemy.healthText.empty()) DetailsRow(961, details, 1.0F, enemy.healthText, enemy.resistances, color, alpha);
         if (!enemy.weapon.empty()) Caps(961, details + 44, 15, Upper(enemy.weapon), tint, false, Align::Center, 0.0F, kDrop);
     }
 
-    void StealthBrackets(const Stealth& stealth, const Palette& palette, float alpha) {
+    void StealthBrackets(const Stealth& stealth, const Palette& palette, float alpha, float drop) {
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Stealth);
         Anchor(Edge::Center);
-        const bool alert = stealth.level >= StealthLevel::Caution;
-        Filtered(kDrop, Fade(alert ? WarningInk(palette) : palette.hud, alpha), [&](float dx, float dy, ImU32 c) {
-            Box(853 + dx, 113 + dy, 854 + dx, 143 + dy, c); Box(855 + dx, 113 + dy, 863 + dx, 114 + dy, c); Box(855 + dx, 142 + dy, 863 + dx, 143 + dy, c);
-            Box(1065 + dx, 113 + dy, 1066 + dx, 143 + dy, c); Box(1056 + dx, 113 + dy, 1064 + dx, 114 + dy, c); Box(1056 + dx, 142 + dy, 1064 + dx, 143 + dy, c);
+        const auto ink = Fade(StealthInk(stealth, palette), alpha);
+        const auto text = Upper(stealth.text);
+        // A longer translation pushes the brackets out, so they never close over it.
+        const float half = std::max(75.0F, CapsWidth(14, text) / 2 + 8) + std::clamp(stealth.spread, 0.0F, 1.0F) * 70;
+        Filtered(kDrop, ink, [&](float dx, float dy, ImU32 c) {
+            dy += drop;
+            const float left = 959.5F - half - 10 + dx, right = 959.5F + half + 10 + dx;
+            Box(left, 113 + dy, left + 1, 143 + dy, c); Box(left + 2, 113 + dy, left + 10, 114 + dy, c); Box(left + 2, 142 + dy, left + 10, 143 + dy, c);
+            Box(right - 1, 113 + dy, right, 143 + dy, c); Box(right - 10, 113 + dy, right - 2, 114 + dy, c); Box(right - 10, 142 + dy, right - 2, 143 + dy, c);
         });
-        Caps(959.5F, 121, 14, Upper(stealth.text), alert ? Fade(Tint(IM_COL32(255, 255, 203, 255), palette), alpha) : Fade(palette.hud, alpha), false,
-             Align::Center, 0.0F, kDrop);
+        Caps(959.5F, 121 + drop, 14, text, ink, false, Align::Center, 0.0F, kDrop);
     }
 
     void CritMeter(const Crit& crit, const Palette& palette, float alpha) {
@@ -596,8 +620,9 @@ namespace fusionui::fo76::hud {
             fusionui::fo76::hud::RightGroup(right, palette, a, armored);
         fusionui::fo76::hud::CompassGroup(frame.compass, CompassPalette(frame.compass, palette), a * fades.compass, frame.insideArea, frame.powerArmor, frame.areaAge);
         fusionui::fo76::hud::QuestTracker(frame.quests, palette, a * fades.quests);
-        if (frame.enemy) fusionui::fo76::hud::EnemyGroup(*frame.enemy, palette, a);
-        else if (frame.stealth) fusionui::fo76::hud::StealthBrackets(*frame.stealth, palette, a);
+        if (frame.enemy) fusionui::fo76::hud::EnemyGroup(*frame.enemy, palette, a, frame.stealth.has_value());
+        if (frame.stealth)
+            fusionui::fo76::hud::StealthBrackets(*frame.stealth, palette, a * fades.stealth, frame.enemy ? VehicleStep(*frame.enemy) : 0.0F);
         if (frame.enemy || frame.stealth)
             fusionui::styles::hudDraw::ReserveNotice(core::hud::styles::kFo76EnemyBlockBottom, core::hud::styles::NoticeGroup::Center);
         if (frame.crit) fusionui::fo76::hud::CritMeter(*frame.crit, palette, a);

@@ -93,7 +93,8 @@ namespace fusionhud::exchange {
                 return;
             }
             auto* item = static_cast<RE::TESBoundObject*>(const_cast<void*>(object));
-            g_preview.Show(item, nullptr, slot.x, slot.y, kRenderer, RE::UI_DEPTH_PRIORITY::kStandard3DModel, slot.size);
+            const auto place = transfer::PlacePreview(slot, *item);
+            g_preview.Show(item, nullptr, place.x, place.y, kRenderer, RE::UI_DEPTH_PRIORITY::kStandard3DModel, place.size);
             g_preview.Display();
         }
 

@@ -49,8 +49,8 @@ namespace fusionhud::settingsview {
         void DrawSearch(const Host& host, const Document& document);
         bool DrawMatches(const Host& host, const Document& document, std::string_view query);
         void FeatureRow(const Host& host, const Document& document, const config::Feature& feature);
-        void Rows(const Host& host, const Document& document, std::span<const config::Setting> rows, config::Elements hints);
-        void Row(const Host& host, const Document& document, const config::Setting& row, config::Elements hints, const std::string& name = {});
+        void Rows(const Host& host, const Document& document, std::span<const config::Setting> rows, config::Presets hints);
+        void Row(const Host& host, const Document& document, const config::Setting& row, config::Presets hints, const std::string& name = {});
         void OpenGlobal(std::string_view key);
         bool Focused(std::string_view section, std::string_view key) const;
         void ShowPage(int category, const config::Feature* feature);

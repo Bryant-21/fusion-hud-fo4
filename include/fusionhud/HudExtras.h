@@ -137,6 +137,8 @@ namespace fusionui::screens::hud {
     // Producers run outside the render context and must supply their cached family.
     float RewardLife(const Reward& reward, modern::theme::Family family);
     void RewardBanner(const Reward& reward, const Palette& palette, float alpha);
+    // The screen box (pixels: x0 y0 x1 y1) this frame's found-item card left for the item's model; none without a form.
+    std::optional<std::array<float, 4>> RewardModelBox();
 
     // One currency transaction at a time (queue them; the next starts when
     // age > CurrencyLife()). The total slides in beside the icon, "+N" drops in, then the total rolls.

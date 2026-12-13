@@ -10,6 +10,7 @@
 #include "hud/ItemTint.h"
 #include "hud/LeftHand.h"
 #include "hud/Pull.h"
+#include "hud/Settings.h"
 #include "hud/InputHandlers.h"
 #include "pipboy/Parts.h"
 
@@ -86,9 +87,9 @@ namespace fusionhud::pipboylist {
                     row.SetMember("tint", Value(FlashRgb(tint)));
             }
             row.SetMember("stars", Value(provided.stars));
-            if (!options.pipboy) return row;  // the stock list, with icons and the right stars
-            row.SetMember("locked", Value(itemlocks::Locked(object, extra)));
             row.SetMember("leftHand", Value(fusionhud::InLeftHand(object, *stack)));
+            if (!options.pipboy) return row;  // the stock list, with icons, the right stars and the left-hand mark
+            row.SetMember("locked", Value(itemlocks::Locked(object, extra)));
             row.SetMember("levelLocked", Value(provided.levelLocked));
             row.SetMember("unique", Value(provided.unique));
             row.SetMember("quest", Value(const_cast<RE::BGSInventoryItem*>(item)->IsQuestObject(stackIndex)));
@@ -160,10 +161,12 @@ namespace fusionhud::pipboylist {
                 if (!params.retVal || !params.movie) return;
                 const auto options = lists::Settings();
                 const auto order = lists::StartOrder(lists::Scope::Pipboy);
+                // Item Lists stays on for quick loot there.
+                const bool stock = settings::Elements() == config::Elements::Hud;
                 Value out;
                 params.movie->CreateObject(&out);
                 out.SetMember("enabled", Value(Enabled(options)));
-                out.SetMember("iconsOnly", Value(options.enabled && !options.pipboy && options.icons));
+                out.SetMember("iconsOnly", Value(!stock && options.enabled && !options.pipboy && (options.icons || fusionhud::LeftHandFull())));
                 out.SetMember("icons", Value(options.icons));
                 out.SetMember("search", Value(options.search));
                 out.SetMember("sort", Value(static_cast<std::uint32_t>(order.sort)));
@@ -178,7 +181,7 @@ namespace fusionhud::pipboylist {
                 out.SetMember("markedSuffix", Value(read.markedSuffix.c_str()));
                 // [ItemSorter]: names lose their FIS tag ("[10mm] ") and component list; rows carry `group`.
                 const auto sorter = itemsorter::Settings();
-                out.SetMember("stripTags", Value(sorter.enabled && !sorter.showTags));
+                out.SetMember("stripTags", Value(!stock && sorter.enabled && !sorter.showTags));
                 // Rows refetch when this moves: a lock toggled, Icon Colors, rad badges or favourite keys switched.
                 out.SetMember("revision", Value(static_cast<double>(g_revision.load()) + (itemtint::Colored() ? 0.5 : 0) +
                                                 (options.radBadge ? 0.25 : 0) + (options.favoriteNumbers ? 0.125 : 0)));

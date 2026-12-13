@@ -23,7 +23,7 @@ namespace fusionhud::inspect {
             static std::atomic<Highlight> value{Highlight::Stencil};
             const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
             if (now >= next.load(std::memory_order_relaxed)) {
-                value = settings::Standby() || settings::Effective()->GetBool("Workbench", "bUseOriginalMenus", false)
+                value = settings::MenuStandby() || settings::Effective()->GetBool("Workbench", "bUseOriginalMenus", false)
                             ? Highlight::Vanilla
                             : core::ParseHighlight(settings::Effective()->GetString("Workbench", "sHighlight", "stencil"));
                 next = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(1)).count();
@@ -96,7 +96,12 @@ namespace fusionhud::inspect {
         std::atomic_bool g_hooked{};
         std::atomic_bool g_outline{};
         std::atomic<std::uint32_t> g_outlineColor{};  // ImU32, the HUD colour
+        // The power armor station marks its piece as a VATS target on the world's actor, not on WorkbenchItem3D, so the world's
+        // own VATS pass draws it. Vanilla anywhere else: that pass is VATS itself.
+        std::atomic<Highlight> g_worldStyle{Highlight::Vanilla};
         thread_local bool t_drawingOutline{};
+
+        Highlight VatsPassStyle() { return t_drawingOutline ? Highlight::Stencil : g_worldStyle.load(); }
 
         // WorkbenchMenuBase::UpdateMenu sets the renderer's post effect when the station opens (and SetHighlightMode
         // when the highlight mode changes), so it is re-held every frame.
@@ -105,9 +110,11 @@ namespace fusionhud::inspect {
             auto* renderer = WorkbenchOpen() ? RE::Interface3D::Renderer::GetByName(name) : nullptr;
             if (!renderer) {
                 g_outline = false;
+                g_worldStyle = Highlight::Vanilla;
                 return;
             }
             const auto style = CurrentHighlight();
+            g_worldStyle = std::string_view{menu.menuName.c_str()} == RE::PowerArmorModMenu::MENU_NAME ? style : Highlight::Vanilla;
             const auto current = renderer->postfx.underlying();
             const auto wanted = core::HoldPostEffect(style, current, g_heldPostEffect);
             if (wanted != current) renderer->postfx = static_cast<RE::Interface3D::PostEffect>(wanted);
@@ -137,6 +144,7 @@ namespace fusionhud::inspect {
                 if (!event.opening && !WorkbenchOpen(event.menuName.c_str())) {
                     g_heldPostEffect = core::kPostEffectNone;
                     g_outline = false;
+                    g_worldStyle = Highlight::Vanilla;
                     if (g_heldHighlight)
                         if (auto* renderer = RE::Interface3D::Renderer::GetByName(RE::BSFixedString{"WorkbenchItem3D"})) {
                             renderer->highlightfx = static_cast<RE::Interface3D::HighlightEffect>(g_heldHighlight->effect);
@@ -171,19 +179,19 @@ namespace fusionhud::inspect {
 
         // Row 0 is the texel size the outline kernel spaces its taps by: a larger step draws a wider outline.
         void VatsTargetRow0(void* param, int row, float x, float y, float z, float w) {
-            if (t_drawingOutline) x *= core::kOutlineWidth, y *= core::kOutlineWidth;
+            if (VatsPassStyle() == Highlight::Stencil) x *= core::kOutlineWidth, y *= core::kOutlineWidth;
             g_setRow0(param, row, x, y, z, w);
         }
 
         void VatsTargetRow1(void* param, int row, float burst, float vscan, float brightness, float frequency) {
             auto values = core::VatsRow1{burst, vscan, brightness, frequency};
-            if (t_drawingOutline) values = core::OutlineOnly(values);
+            if (VatsPassStyle() != Highlight::Vanilla) values = core::OutlineOnly(values);
             g_setRow1(param, row, values.burst, values.vscan, values.brightness, values.scanlineFrequency);
         }
 
         void VatsTargetRow2(void* param, int row, float r, float g, float b, float a) {
-            if (t_drawingOutline) {
-                const auto color = g_outlineColor.load();
+            if (const auto style = VatsPassStyle(); style != Highlight::Vanilla) {
+                const auto color = style == Highlight::Stencil ? g_outlineColor.load() : 0U;  // black adds nothing to the image
                 r = core::LinearChannel(static_cast<std::uint8_t>(color));
                 g = core::LinearChannel(static_cast<std::uint8_t>(color >> 8));
                 b = core::LinearChannel(static_cast<std::uint8_t>(color >> 16));

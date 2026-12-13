@@ -504,6 +504,7 @@ namespace fusionui::fo76::hud {
             const float a = alpha * objective.alpha * (objective.completed ? 0.6F : 1.0F);
             y = NoticeCard(y, objective.text, palette, a, kNoticeQuest) + kNoticeGap;
         }
+        if (!list.messages.empty() || !list.objectives.empty()) fusionui::styles::hudDraw::ReserveNotice(y);
     }
 
     void SubtitleText(const Subtitle& subtitle, const Palette& palette, float alpha) {
@@ -546,7 +547,7 @@ namespace fusionui::fo76::hud {
         const bool empty = fc::Empty(core.charge);
         const auto hud = Fade(palette.hud, alpha);
         const auto warning = Fade(WarningInk(palette), alpha);
-        constexpr float kRight = 1846, kTop = 890, kCap = 16, kMeter = 150, kIcon = 26;
+        constexpr float kRight = 1846, kTop = 770, kCap = 16, kMeter = 150, kIcon = 26;
         const auto count = fc::Count(core.cores);
         const auto percent = fc::Percent(core.charge);
         Caps(kRight, kTop, kCap, count, hud, true, Align::Right, 0.0F, kDrop);

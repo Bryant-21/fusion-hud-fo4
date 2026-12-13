@@ -32,6 +32,21 @@ namespace fusionui::core::hud::styles {
         int frame{-1};
         std::array<float, 4> box{};
     };
+    struct FoundItemSlot {
+        int frame{-1};
+        std::array<float, 4> box{};
+        std::uint32_t id{};
+        float age{}, textTop{};
+    };
+    // 1080-line units, notices over `free`, meters under `floor`; `stood` (0: new card) keeps the text from jumping when a notice goes.
+    struct FoundItemPlace { float modelTop, side, textTop; };
+    inline FoundItemPlace PlaceFoundItem(float free, float floor, float textHeight, bool model, float stood = 0) {
+        constexpr float kTextTop = 397, kSide = 352, kSmallest = 90, kOver = 184.0F / 352;  // kOver: the model's share over the text
+        float side = model ? std::min({kSide, (floor - textHeight - free) / kOver, floor - free, (floor - stood) / (1 - kOver)}) : 0;
+        if (side < kSmallest) side = 0;
+        const float textTop = std::min(std::max({kTextTop, stood, free + side * kOver}), floor - textHeight);
+        return {textTop - side * kOver, side, textTop};
+    }
     struct Lane { float x, y, width; };
     struct OverlayLayout { Lane currency, challenge, reputation, reward, radio, casino; float nameplateWidth; };
 
@@ -92,10 +107,9 @@ namespace fusionui::core::hud::styles {
     // The bracket's inside runs from its left hook (art column 47) to its rule's end (955), off-centre about the notch.
     inline constexpr float kClassicCompassMarkerLeft = kClassicCompassBracketX + kClassicCompassBracketWidth * 47 / 1403 + 4.5F;
     inline constexpr float kClassicCompassMarkerRight = kClassicCompassBracketX + kClassicCompassBracketWidth * 955 / 1403 - 4.5F;
-    // An out-of-view quest marker parks where its band end reads, as in the other styles: pinned to the bracket's
-    // ends it jumped right, since the bracket reaches further right of the notch than the view does.
+    // How far round the bar's right end reads (61 degrees); FO4's own compass ends at 50.
+    inline constexpr float kClassicCompassRightDegrees = (kClassicCompassMarkerRight - kClassicCompassCentreX) / kClassicCompassStripPeriod * 360;
     inline float ClassicCompassMarkerX(float position, float halfViewDegrees) {
-        position = std::clamp(position, -1.0F, 1.0F);
         return std::clamp(kClassicCompassCentreX + position * halfViewDegrees / 360 * kClassicCompassStripPeriod, kClassicCompassMarkerLeft,
                           kClassicCompassMarkerRight);
     }

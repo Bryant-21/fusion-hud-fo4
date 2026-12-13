@@ -106,6 +106,13 @@ namespace fusionhud::messagebox {
 
     void SetBodyScroll(bool on) { g_scrollBody = on; }
 
+    bool AnswerKeyDown() {
+        constexpr ImGuiKey kAnswerKeys[]{ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_E, ImGuiKey_Space, ImGuiKey_R, ImGuiKey_T,
+                                         ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceUp,
+                                         ImGuiKey_Escape, ImGuiKey_Tab, ImGuiKey_GamepadFaceRight, ImGuiKey_MouseLeft};
+        return std::ranges::any_of(kAnswerKeys, [](ImGuiKey key) { return ImGui::IsKeyDown(key); });
+    }
+
     int Draw(const View& view, int& selected, bool armed, int cancel, int* hovered) {
         if (FamilyNow() == Family::Starfield) return StarfieldDraw(view, selected, armed, cancel, hovered);
         const auto ink = fusionui::fo76::theme::MenuInk();

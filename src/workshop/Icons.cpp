@@ -6,6 +6,7 @@
 #include "workshop/Pieces.h"
 #include "workshop/core/IconRules.h"
 #include "fusionframework/Config.h"
+#include "fusionframework/ModelPreviewRules.h"
 #include "fusionframework/Paths.h"
 
 #include <RE/B/BSGraphics.h>
@@ -233,6 +234,7 @@ void Render()
     using Draw = void (*)(Renderer*);
     static REL::Relocation<Draw> draw{RE::ID::Interface3D::RenderPrepassesAndMenus};
     bool bgra{};
+    const fusionframework::modelpreview::FullSize full{*RE::BSGraphics::RenderTargetManager::GetSingleton()};
     renderer->Offscreen_SetBackgroundColor({0, 0, 0, 1});
     draw(renderer);
     readback.black = CopyCentre(width, height, side, bgra);

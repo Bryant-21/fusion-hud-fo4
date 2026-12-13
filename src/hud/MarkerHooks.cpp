@@ -16,7 +16,8 @@ namespace fusionhud::markers {
 namespace {
 using Visible = bool (*)(void*);
 using SetData = void (*)(RE::BSGFxShaderFXTarget*, const RE::HUDMarkerData&);
-Visible originalVisible{};
+Visible originalVisible{}, originalSticks{};
+std::atomic_bool pastView{};
 void (*originalUpdateFloating)(void*){};
 SetData originalCompassData{};
 
@@ -144,6 +145,9 @@ bool CompassVisible(void* marker)
     const auto area = Area(data);
     return !area || !area->inside;
 }
+
+// CanStickToSides: quest markers park at the view's ends, which hides where past them they are.
+bool CompassSticks(void* marker) { return !pastView && originalSticks(marker); }
 
 void StampDistance(RE::BSGFxShaderFXTarget* marker, const RE::HUDMarkerData& data)
 {
@@ -291,11 +295,24 @@ void UpdateFloating(void* floatingMarkers)
 }
 }
 
+void ReachPastView(bool on)
+{
+    if (!originalSticks || pastView == on) return;
+    // The share of the view that other markers stay shown for (1.15). OG and AE both register it under this unrelated name.
+    static auto* const share = RE::GetINISetting("fAestheticMaskTuningFactor:Interface");
+    static float own{};
+    if (!share) return;
+    if (on) own = share->GetFloat();
+    share->SetFloat(on ? 4.0F : own);
+    pastView = on;
+}
+
 void Install()
 {
     if (originalVisible) return;
     REL::Relocation<std::uintptr_t> table{RE::VTABLE::HUDCompassMarker[0]};
     ArmAndWrite(table, 2, originalVisible, &CompassVisible);
+    ArmAndWrite(table, 4, originalSticks, &CompassSticks);
     const auto status = MH_Initialize();
     if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) {
         spdlog::error("HUD markers: hook initialization failed");

@@ -142,7 +142,7 @@ namespace fusionui::styles::overlays {
         }
 
         bool NativeNoticeBody(const Reward& reward, const Palette& palette, float alpha) {
-            if (reward.kind == RewardKind::Legendary || reward.kind == RewardKind::Rewards) return false;
+            if (reward.kind == RewardKind::Rewards) return false;
             using namespace core::hud::styles;
             const float life = screens::hud::RewardLife(reward, FamilyNow());
             const auto ink = Fade(palette.hud, Alpha(reward.age, life, alpha));
@@ -350,15 +350,6 @@ namespace fusionui::styles::overlays {
             const auto lane = Lane(Layout().reward);
             const auto ink = Fade(palette.hud, Alpha(reward.age, fo76::hud::RewardLife(reward), alpha));
             float x = lane.x, y = lane.y, width = lane.width;
-            if (reward.kind == RewardKind::Legendary) {
-                // Tales reserves the left region for its separate 3D item preview. The box fits its text, up to 500.
-                Anchor(Edge::Left);
-                x = 280; y = NoticeTop(244, NoticeGroup::Quest);
-                width = std::max({TextWidth(15, reward.header) + 24, TextWidth(22, reward.title, true), 20.0F * reward.stars});
-                for (const auto& line : reward.lines) width = std::max(width, TextWidth(15, line));
-                width = std::max(width, TextWidth(14, reward.description));
-                width = std::clamp(width + 8, 260.0F, 500.0F);
-            }
             const float top = y - 8;
             auto* list = kit::Canvas();
             list->ChannelsSplit(2);

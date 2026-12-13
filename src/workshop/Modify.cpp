@@ -16,6 +16,7 @@
 #include "pipboy/core/Keys.h"
 #include "fusionframework/Translations.h"
 #include "fusionhud/Provider.h"
+#include "fusionui/FusionUI.h"
 #include "fusionui/Keybindings.h"
 #include "fusionui/PadText.h"
 
@@ -419,7 +420,7 @@ void Frame(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopFrame*
     if (blueprint::Placing()) fusionhud::Claim(out, FUSIONHUD_WORKSHOP_BLUEPRINT_BUDGET, &FUSIONHUD_WorkshopFrame::blueprintBudget, engine::Budget());
     const bool camera = camera::IsActive(), cameraKeys = camera && !camera::MenuControlsActive();
     if (camera) {
-        help = cameraKeys ? CameraHelp(state->gamepad != 0) : std::array<std::string, 2>{};
+        help = cameraKeys ? CameraHelp(fusionui::PromptDevice(state->gamepad ? fusionui::Device::Gamepad : fusionui::Device::KeyboardMouse) == fusionui::Device::Gamepad) : std::array<std::string, 2>{};
         out->passInput = cameraKeys;
         out->helpTop = help[0].c_str();
         out->helpBottom = help[1].c_str();

@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <tuple>
 
 namespace fusionhud::buttonbar {
     namespace {
@@ -41,6 +42,7 @@ namespace fusionhud::buttonbar {
         std::atomic_bool g_mirroring{};
         std::atomic_bool g_workbenchPlace{};
         std::vector<std::uint32_t> g_stockPads;  // under g_mutex
+        std::vector<std::string> g_stockKeys;  // under g_mutex
         std::string g_savePrompt;  // under g_mutex
 
         // AdvanceMovie's thread only.
@@ -102,7 +104,7 @@ namespace fusionhud::buttonbar {
             int index = 0;
             stock::ForEachChild(bar, [&](Value& inner) {
                 stock::ForEachChild(inner, [&](Value& hint) {
-                    if (stock::Member(hint, "ButtonText").IsString()) visit(index++, hint);
+                    if (stock::Member(hint, "ButtonVisible").IsBoolean()) visit(index++, hint);
                 });
             });
         }
@@ -110,13 +112,12 @@ namespace fusionhud::buttonbar {
         std::vector<hintbar::StockHint> ReadStock(const Value& holder) {
             std::vector<hintbar::StockHint> hints;
             ForEachStockHint(holder, [&](int, Value& hint) {
-                hintbar::StockHint read{.visible = stock::Flag(hint, "ButtonVisible")};
+                hintbar::StockHint read{.visible = stock::HintVisible(hint)};
                 if (read.visible) {
                     read.text = stock::String(hint, "ButtonText");
                     read.pcKey = stock::String(hint, "PCKey");
                     read.secondaryPcKey = stock::String(hint, "SecondaryPCKey");
-                    read.controller = stock::String(hint, "ControllerButton");
-                    read.secondaryController = stock::String(hint, "SecondaryControllerButton");
+                    std::tie(read.controller, read.secondaryController) = stock::PadNames(hint);
                     read.disabled = stock::Flag(hint, "ButtonDisabled");
                     read.secondaryDisabled = stock::Flag(hint, "SecondaryButtonDisabled");
                     // SetFlashing plays IconHolderInstance's "Flashing" loop.
@@ -169,14 +170,18 @@ namespace fusionhud::buttonbar {
             SyncSavePrompt(menu.menuObj);
             auto holder = stock::Member(menu.menuObj, "ButtonBarHolder_mc");
             std::vector<std::uint32_t> pads;
+            std::vector<std::string> keys;
             auto stockHints = ReadStock(holder);
             for (const auto& hint : stockHints)
-                if (hint.visible)
+                if (hint.visible) {
                     for (const auto& glyph : {hint.controller, hint.secondaryController})
                         if (const auto pad = hintbar::GlyphPad(glyph); pad != hintbar::kNoPad) pads.push_back(pad);
+                    for (const auto& key : {hint.pcKey, hint.secondaryPcKey}) keys.push_back(hintbar::BareKey(key));
+                }
             {
                 std::lock_guard lock(g_mutex);
                 g_stockPads = std::move(pads);
+                g_stockKeys = std::move(keys);
             }
             // PlayBinkMenu (Game.PlayBink, the new-game intro) hands its skip hint to this bar and can play under a fade or
             // load, when FusionUI draws no overlay (OverlayDraws): the mirror may never show it, so the stock bar does.
@@ -245,7 +250,10 @@ namespace fusionhud::buttonbar {
                     Publish({});
                 }
                 std::lock_guard lock(g_mutex);
-                if (event.menuName == kMenu) g_stockPads.clear();
+                if (event.menuName == kMenu) {
+                    g_stockPads.clear();
+                    g_stockKeys.clear();
+                }
                 if (const auto found = g_own.find(event.menuName.c_str()); found != g_own.end()) g_own.erase(found);
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -275,6 +283,19 @@ namespace fusionhud::buttonbar {
     std::vector<std::uint32_t> StockPads() {
         std::lock_guard lock(g_mutex);
         return g_stockPads;
+    }
+
+    std::vector<std::string> StockKeys() {
+        std::lock_guard lock(g_mutex);
+        return g_stockKeys;
+    }
+
+    std::vector<hintbar::ExtraHint> ExtraHintsBeside(int slot) {
+        std::lock_guard lock(g_mutex);
+        std::vector<hintbar::ExtraHint> hints;
+        for (int other = 0; other < kExtraSlots; ++other)
+            if (other != slot) hints.append_range(g_extra[other]);
+        return hints;
     }
 
     bool SetExtraHints(std::vector<hintbar::ExtraHint> hints, void (*press)(int index), int slot) {

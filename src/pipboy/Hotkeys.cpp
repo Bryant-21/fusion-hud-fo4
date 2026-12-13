@@ -12,8 +12,10 @@
 #include "pipboy/Parts.h"
 #include "pipboy/Scaleform.h"
 #include "pipboy/core/HotkeyPads.h"
+#include "pipboy/core/Keys.h"
 #include "RE/H/HUDMenuUtils.h"
 #include "fusionui/Common.h"
+#include "hud/HintKeys.h"
 #include "hud/InputHandlers.h"
 
 #include <RE/C/ControlMap.h>
@@ -32,6 +34,7 @@ constexpr const char* kName = "FusionHUDPipboyHotkeys";
 
 struct Pending {
     std::string provider, id;
+    std::uint32_t flags{};
 };
 std::mutex g_mutex;
 std::optional<Pending> g_pending;
@@ -55,9 +58,9 @@ void Hide()
 std::uint32_t HintColor()
 {
     const auto packed = [](ImU32 rgb) { return (rgb >> IM_COL32_R_SHIFT & 0xFF) << 16 | (rgb >> IM_COL32_G_SHIFT & 0xFF) << 8 | (rgb >> IM_COL32_B_SHIFT & 0xFF); };
-    if (const ImU32 main = fusionui::uicolors::Picked(fusionui::uicolors::Role::Main); main && !settings::Standby()) return packed(main);
+    if (const ImU32 main = fusionui::uicolors::Picked(fusionui::uicolors::Role::Main); main && !settings::MenuStandby()) return packed(main);
     // Under the 76 colour scheme the Pip-Boy draws in the scheme's default HUD colour, and so do its hints.
-    if (!settings::Standby() && style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76)
+    if (!settings::MenuStandby() && style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76)
         return packed(fusionui::fo76::theme::kFo76DefaultHud);
     const auto color = RE::HUDMenuUtils::GetGameplayHUDColor();
     const auto channel = [](float value) { return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0F, 1.0F) * 255.0F)); };
@@ -72,7 +75,7 @@ bool GameplayUnblocked()
            !(main && main->freezeTime);
 }
 
-// The device the player last used, as every FusionUI hint bar reads it (a connected pad may sit idle).
+// The device the player last used (a connected pad may sit idle).
 bool GamepadInUse()
 {
     return fusionui::ActiveDevice() == fusionui::Device::Gamepad;
@@ -113,6 +116,8 @@ std::uint32_t ChordModifier()
                                     : 0);
 }
 
+bool Answers(std::uint32_t flags) { return keys::Answers((flags & FUSIONHUD_HOTKEY_STAT) != 0, Focused(), OnStatPage()); }
+
 constexpr const char* kHost = "FusionHUD";
 std::optional<pull::Hotkey> LockHint()
 {
@@ -146,11 +151,42 @@ bool AnyPagePad(const pull::Hotkey& hotkey)
 
 bool AsksPad(const pull::Hotkey& hotkey, bool stat) { return AnyPagePad(hotkey) || (stat && (hotkey.flags & FUSIONHUD_HOTKEY_STAT)); }
 
-bool StatHintsLive()
+bool ReadsKey(const pull::Hotkey& hotkey) { return (hotkey.flags & FUSIONHUD_HOTKEY_KEYBOARD) && !(hotkey.flags & FUSIONHUD_HOTKEY_STAT); }
+
+bool HintsLive(std::uint32_t flags)
 {
-    if (!HasFocus()) return false;
+    if (!Answers(flags)) return false;
     const auto hints = menurefs::Get(kName);
     return hints && hints->OnStack() && hints->menuObj.IsObject();
+}
+bool StatHintsLive() { return HintsLive(FUSIONHUD_HOTKEY_STAT); }
+
+// The keyboard keys the page on screen may use.
+std::vector<std::uint32_t> PageKeys()
+{
+    auto keys = hintkeys::MenuKeys();
+    keys.append_range(providertabs::ShownKeys());
+    for (const auto& key : buttonbar::StockKeys()) keys.push_back(hintkeys::KeyOf(key));
+    for (const auto key : {RE::BS_BUTTON_CODE::kHome, RE::BS_BUTTON_CODE::kEnd}) keys.push_back(static_cast<std::uint32_t>(key));  // pipboylist
+    return keys;
+}
+
+// A KEYBOARD hint that loses its key (hintkeys::Winners) is left to the mouse.
+void AssignKeys(std::vector<pull::Hotkey>& hotkeys, const std::string& viewKey)
+{
+    if (std::ranges::none_of(hotkeys, ReadsKey)) return;
+    auto page = PageKeys();
+    page.push_back(hintkeys::KeyOf(viewKey));
+    std::vector<hintkeys::Claim> claims;
+    for (const auto& hotkey : hotkeys)
+        claims.push_back({hotkey.provider, hotkey.keyboard ? hotkey.keyboard : hintkeys::KeyOf(hotkey.key), ReadsKey(hotkey)});
+    const auto winners = hintkeys::Winners(claims, page);
+    for (std::size_t i = 0; i < hotkeys.size(); ++i) {
+        if (winners[i].empty()) continue;
+        hintkeys::LogClash(hotkeys[i].provider, hotkeys[i].id, hotkeys[i].key, winners[i]);
+        hotkeys[i].keyboard = 0;
+        hotkeys[i].key = hintkeys::kClick;
+    }
 }
 
 void Press(const pull::Hotkey& hotkey)
@@ -177,13 +213,13 @@ void Press(const pull::Hotkey& hotkey)
     {
         std::lock_guard lock(g_mutex);
         if (g_pending) return;
-        g_pending = Pending{hotkey.provider, hotkey.id};
+        g_pending = Pending{hotkey.provider, hotkey.id, hotkey.flags};
     }
     const auto epoch = g_generation.load();
-    F4SE::GetTaskInterface()->AddUITask([epoch, id = hotkey.id] {
+    F4SE::GetTaskInterface()->AddUITask([epoch, id = hotkey.id, flags = hotkey.flags] {
         if (g_generation != epoch || !IsPending()) return;
         auto* queue = RE::UIMessageQueue::GetSingleton();
-        if (!HasFocus() || !queue) {
+        if (!Answers(flags) || !queue) {
             std::lock_guard lock(g_mutex);
             g_pending.reset();
             return;
@@ -229,8 +265,8 @@ hotkeypads::Pad AssignPads(std::vector<pull::Hotkey>& hotkeys, bool viewPad, boo
     const auto stock = buttonbar::StockPads();
     std::vector<std::uint32_t> taken;
     for (const auto pad : stock) taken.push_back(hotkeypads::FromGlyph(pad));
-    // No stock hints read (the Pip-Boy's own bar, not ButtonBarMenu): its sticks may still sort and inspect.
-    if (stock.empty()) taken = {hotkeypads::kL3, hotkeypads::kR3};
+    // No stock hints read (the Pip-Boy's own bar, not ButtonBarMenu): the page may still use these.
+    if (stock.empty()) taken = {hotkeypads::kL3, hotkeypads::kR3, hotkeypads::kLB};
     std::ranges::copy(providertabs::ShownPads(), std::back_inserter(taken));
     std::vector<hotkeypads::Pad> requests;
     if (viewPad) requests.push_back({modifier, 0});
@@ -240,7 +276,7 @@ hotkeypads::Pad AssignPads(std::vector<pull::Hotkey>& hotkeys, bool viewPad, boo
                                : IsSearch(hotkey) ? hotkeypads::Pad{hotkeypads::kY, modifier}
                                : IsRead(hotkey)   ? hotkeypads::Pad{hotkeypads::kLB, modifier}
                                : IsMark(hotkey)   ? hotkeypads::Pad{hotkeypads::kRB, modifier}
-                                                  : hotkeypads::Pad{hotkey.gamepad, 0});
+                                                  : hotkeypads::Pad{hotkey.gamepad, hotkey.flags & FUSIONHUD_HOTKEY_CHORD ? modifier : 0});
     const auto pads = hotkeypads::Assign(requests, taken, modifier);
     auto pad = pads.begin();
     const auto view = viewPad ? *pad++ : hotkeypads::Pad{};
@@ -327,6 +363,7 @@ public:
         if (menuObj.IsObject() && uiMovie) {
             auto view = quickboy::UpdateViewHint(!pending && !off);
             g_viewVisible = view.visible;
+            AssignKeys(hotkeys, view.key);
             const auto viewPad = AssignPads(hotkeys, view.visible && !view.padKey.empty(), stat, modifier);
             view.padKey = hotkeypads::Name(viewPad);
             if (focused) {
@@ -334,11 +371,11 @@ public:
                 for (const auto& hotkey : hotkeys)
                     pads.push_back(AsksPad(hotkey, stat) ? hotkeypads::Pad{hotkey.gamepad, hotkey.gamepadChord} : hotkeypads::Pad{});
             }
-            const bool gamepad = GamepadInUse();
+            const bool gamepad = fusionui::PromptDevice(fusionui::ActiveDevice()) == fusionui::Device::Gamepad;
             std::vector<hintbar::ExtraHint> row;
             Value entries;
             uiMovie->CreateArray(&entries);
-            // The movie gets the key for the active device; the mirror's row gets both and picks at draw time.
+            // The movie gets the key of the device the prompts show; the mirror's row gets both and picks at draw time.
             const auto add = [&](std::size_t index, const std::string& key, const std::string& padKey, const std::string& label, bool enabled) {
                 row.push_back({key, label, HintPad(padKey), enabled, static_cast<int>(index)});
                 Value entry;
@@ -443,9 +480,16 @@ public:
             } else if (!IsPending()) {
                 Hide();
             }
-        } else if (event.opening && IsPending() && !HasFocus()) {
-            std::lock_guard lock(g_mutex);
-            g_pending.reset();
+        } else if (event.opening) {
+            std::optional<Pending> pending;
+            {
+                std::lock_guard lock(g_mutex);
+                pending = g_pending;
+            }
+            if (pending && !Answers(pending->flags)) {
+                std::lock_guard lock(g_mutex);
+                g_pending.reset();
+            }
         }
         return RE::BSEventNotifyControl::kContinue;
     }
@@ -474,12 +518,12 @@ public:
         {
             std::lock_guard lock(g_mutex);
             for (const auto& hotkey : g_hotkeys)
-                if (hotkey.enabled && (hotkey.flags & FUSIONHUD_HOTKEY_STAT) && hotkey.keyboard && hotkey.keyboard == code) {
+                if (hotkey.enabled && (hotkey.flags & (FUSIONHUD_HOTKEY_STAT | FUSIONHUD_HOTKEY_KEYBOARD)) && hotkey.keyboard && hotkey.keyboard == code) {
                     pressed = hotkey;
                     break;
                 }
         }
-        if (!pressed || !StatHintsLive()) return;
+        if (!pressed || !HintsLive(pressed->flags) || (ReadsKey(*pressed) && hintkeys::Typing())) return;
         Press(*pressed);
         writable->disabled = true;
         swallow_.Fired(code, event->QReleased());
@@ -529,11 +573,6 @@ private:
     hotkeypads::Swallow jumps_;    // input thread, gamepad
     bool modifierHeld_{};
 };
-}
-
-bool HasFocus()
-{
-    return OnStatPage() && Focused();
 }
 
 void Install()

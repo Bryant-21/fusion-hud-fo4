@@ -434,7 +434,7 @@ bool Focus(bool insidePopup = false)
 
 std::optional<RE::NiColor> SchemeColor()
 {
-    if (settings::Standby() || style::Scheme(style::Family()) != fusionui::fo76::theme::ColorScheme::Fo76) return std::nullopt;
+    if (settings::MenuStandby() || style::Scheme(style::Family()) != fusionui::fo76::theme::ColorScheme::Fo76) return std::nullopt;
     constexpr auto rgb = fusionui::fo76::theme::kFo76DefaultHud;
     const auto channel = [](int shift) { return static_cast<float>(rgb >> shift & 0xFF) / 255.0F; };
     return RE::NiColor{channel(IM_COL32_R_SHIFT), channel(IM_COL32_G_SHIFT), channel(IM_COL32_B_SHIFT)};
@@ -954,7 +954,7 @@ public:
     void OnButtonEvent(const RE::ButtonEvent* event) override
     {
         // Disabled: FusionUI holds the keyboard, or text entry (the list search clears on Esc itself).
-        const bool focused = !event->disabled && !settings::Standby() && !lists::typing::Active(lists::typing::Target::Pipboy) &&
+        const bool focused = !event->disabled && !settings::MenuStandby() && !lists::typing::Active(lists::typing::Target::Pipboy) &&
                              Focus();
         switch (key.On(focused, event->QJustPressed(), event->QReleased())) {
         case EscapeKey::Act::Pass: return;

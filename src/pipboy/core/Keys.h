@@ -1,5 +1,6 @@
 #pragma once
 #include <charconv>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -45,4 +46,7 @@ namespace fusionhud::pipboy::keys {
         if (chord.modifiers & 4) text += "Alt+";
         return text.append(key);
     }
+
+    // Whether the Pip-Boy bar answers a hint: STAT hints (FUSIONHUD_HOTKEY_STAT) need their page on top of the focus.
+    constexpr bool Answers(bool statHint, bool focused, bool statPage) { return focused && (statPage || !statHint); }
 }

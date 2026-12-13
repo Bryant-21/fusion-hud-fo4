@@ -253,7 +253,7 @@ namespace fusionhud::perks::parts {
             if (on) Highlight(box, ink);
             else if (Hover(box)) Highlight(box, Fade(ink, 0.3F));
             const auto color = on ? OnHighlight(ink) : Fade(ink, 0.6F);
-            const auto letter = Caption(stat->name);
+            const auto letter = Caption(std::string{chart.Special(col)});
             Text(box.x + box.width / 2, TextTop(box.y + 2, 38, 30), 30, Initial(letter), color, Align::Center, true);
             Text(box.x + box.width / 2, TextTop(box.y + 40, 18, 14, false), 14, std::to_string(stat->displayRank), color, Align::Center, false);
         }

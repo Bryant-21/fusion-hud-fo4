@@ -214,12 +214,7 @@ namespace fusionhud::messagebox {
                     held_ = pressed;
                     pressed_ = session_;
                 }
-                // Answered on release: the workbench builds on Accept's key-up, so a confirm closed on key-down hands the
-                // release to the workbench and it asks again.
-                constexpr ImGuiKey kAnswerKeys[]{ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_E, ImGuiKey_Space, ImGuiKey_R, ImGuiKey_T,
-                                                 ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceUp,
-                                                 ImGuiKey_Escape, ImGuiKey_Tab, ImGuiKey_GamepadFaceRight, ImGuiKey_MouseLeft};
-                if (held_ < 0 || std::ranges::any_of(kAnswerKeys, [](ImGuiKey key) { return ImGui::IsKeyDown(key); })) return;
+                if (held_ < 0 || AnswerKeyDown()) return;
                 std::lock_guard lock(g_mutex);
                 if (g_shared.session == session_) g_shared.press = held_;
                 held_ = -1;

@@ -104,8 +104,7 @@ namespace fusionhud::favorites {
         }
 
         bool UsingGamepad() {
-            const auto* devices = RE::BSInputDeviceManager::GetSingleton();
-            return devices && devices->IsGamepadConnected();
+            return fusionui::ActiveDevice() == fusionui::Device::Gamepad;
         }
 
         // Main thread. The game's own cursor: it goes with FavoritesMenu, however that closes.

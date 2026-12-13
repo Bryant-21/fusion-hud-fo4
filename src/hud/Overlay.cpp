@@ -10,6 +10,7 @@
 #include "hud/Style.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Common.h"
+#include "core/HudElements.h"
 #include "fusionui/Icons.h"
 #include "fusionui/Texture.h"
 #include "fusionui/fo4/Hud.h"
@@ -93,6 +94,20 @@ void PublishLevelUpMovieBox()
     lastLevelUp = published.load();
 }
 
+std::mutex rewardModelMutex;
+std::optional<VaultBoyBox> rewardModelBox;
+std::atomic<std::uint32_t> lastRewardModel{};
+
+void PublishRewardModelBox()
+{
+    const auto box = hud::RewardModelBox();
+    const bool shown = fo4hud::layout::Saved(fo4hud::layout::CurrentFamily())[fo4hud::LayoutId::Notifications].visible;
+    const auto& display = ImGui::GetIO().DisplaySize;
+    std::scoped_lock lock(rewardModelMutex);
+    rewardModelBox = box && shown ? std::optional{VaultBoyBox{*box, display.x, display.y}} : std::nullopt;
+    lastRewardModel = published.load();
+}
+
 // Every style plays the challenge-complete sounds on the clip's frames, with the converted SeventySix.esm's own
 // descriptors when it is loaded.
 // A younger age than the last one drawn is the next flyout. Draw runs on the render thread, so sounds go through the
@@ -138,15 +153,19 @@ public:
         const auto* ui = RE::UI::GetSingleton();
         const bool menus = ui && ui->GetRuntimeData().menuSystemVisible;
         const bool vats = menus && fusionui::fo4::menurefs::IsOpen("VATSMenu");
+        // The gate counts FavoritesMenu too, but FO4's own keeps its meters up (Paint builds a frame only then).
+        const bool favorites = menus && frame && fusionui::fo4::menurefs::IsOpen("FavoritesMenu");
         // Looking away from a conversation brings the HUD back with DialogueMenu still open.
         const bool lookingAway = menus && extras && !extras->messagesOnly && fusionui::fo4::menurefs::IsOpen("DialogueMenu") &&
                                  statushud::NoticesOverMenu() && !fusionui::fo4::menurefs::IsOpen("LoadingMenu");
-        if ((!frame && !extras) || !(menuMessages || vats || lookingAway || fo4hud::Visible()) || hudlayoutmenu::Editing()) return;
-        fusionui::icons::Load(context.d3d);
         hud::Palette palette;
         palette.hud = fusionui::fo76::theme::Hud(fusionui::fo76::theme::Ink);  // HUD-colour elements in the scheme's cream
         if (style::Fo4()) palette.hostile = WarningColor();
         palette = hud::Recolored(palette, fusionui::colorblind::Current());
+        // Other mods' elements draw in our style and colour even while nothing of ours is up.
+        fusionui::core::hudelements::SetLook(fo4hud::layout::CurrentFamily(), palette.hud);
+        if ((!frame && !extras) || !(menuMessages || vats || favorites || lookingAway || fo4hud::Visible()) || hudlayoutmenu::Editing()) return;
+        fusionui::icons::Load(context.d3d);
         const bool gameColor = !fusionui::uicolors::Picked(fusionui::uicolors::Role::Main) &&
                                (palette.hud & ~IM_COL32_A_MASK) == (fusionui::common::HudColor() & ~IM_COL32_A_MASK);
         stockInk = gameColor ? 0 : palette.hud | IM_COL32_A_MASK;
@@ -168,6 +187,7 @@ public:
             }
         }
         PublishLevelUpMovieBox();
+        PublishRewardModelBox();
         fo4hud::End();
     }
 
@@ -380,5 +400,12 @@ std::optional<VaultBoyBox> LevelUpMovieSlot()
     if (!Recent(lastLevelUp)) return std::nullopt;
     std::scoped_lock lock(levelUpMutex);
     return levelUpBox;
+}
+
+std::optional<VaultBoyBox> RewardModelSlot()
+{
+    if (!Recent(lastRewardModel)) return std::nullopt;
+    std::scoped_lock lock(rewardModelMutex);
+    return rewardModelBox;
 }
 }

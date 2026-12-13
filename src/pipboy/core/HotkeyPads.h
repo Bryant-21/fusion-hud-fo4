@@ -1,6 +1,6 @@
 #pragma once
-// Every page keeps A / B, X / Y, LB / RB and LT / RT (ControlMap's PrevPage / NextPage), the D-pad and Start for itself,
-// and L3 / R3 wherever its stock hints show them (INV's SORT and INSPECT).
+// Every page keeps A / B, X / Y, RB and LT / RT (ControlMap's PrevPage / NextPage), the D-pad and Start for itself, and
+// L3 / R3 / LB wherever its stock hints show them (INV's SORT and INSPECT, CYCLE DAMAGE and COMPONENT VIEW).
 // The modifier is the button the game maps to Select in the Pip-Boy (View), which no page uses: a tap switches the
 // view, and held it makes a chord with the next button pressed (View + X locks). A hotkey keeps the button it asks for
 // when the page leaves it free and no earlier hotkey took it; the rest get the next free chord.
@@ -29,7 +29,7 @@ struct Pad {
     bool operator==(const Pad&) const = default;
 };
 
-inline constexpr std::array kEveryPage{kA, kB, kX, kY, kLB, kRB, kLT, kRT, kDpadUp, kDpadDown, kDpadLeft, kDpadRight, kStart};
+inline constexpr std::array kEveryPage{kA, kB, kX, kY, kRB, kLT, kRT, kDpadUp, kDpadDown, kDpadLeft, kDpadRight, kStart};
 inline constexpr std::array kChordPool{kA, kLB, kRB, kDpadLeft, kDpadRight};
 
 inline std::uint32_t FromGlyph(std::uint32_t pad)

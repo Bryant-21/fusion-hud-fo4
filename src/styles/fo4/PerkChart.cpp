@@ -1,5 +1,6 @@
 // Ports levelupmenu.swf (LevelUpMenu.as, PerkGrid.as). The poster zooms between the whole width (0.625) and full size (1).
 #include "styles/common/PerkParts.h"
+#include "fusionui/FusionUI.h"
 #include "hud/UiText.h"
 
 namespace fusionhud::perks::parts {
@@ -71,7 +72,7 @@ namespace fusionhud::perks::parts {
             if (held != 0) zoomed |= grid.Zoom(std::clamp(held, -1.0F, 1.0F) * kZoomPerSecond * dt, selectionX, selectionY, view, contentH);
             if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
                 if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) grid.Pan(io.MouseDelta.x / unit, io.MouseDelta.y / unit, view, contentH);
-            } else if (ImGui::IsMousePosValid() && fusionui::common::ActiveDevice() != FUSIONUI_DEVICE_GAMEPAD) {
+            } else if (ImGui::IsMousePosValid() && fusionui::ActiveDevice() != fusionui::Device::Gamepad) {
                 const auto [dx, dy] = GridView::EdgeScroll(mouseX, mouseY, view);
                 if (dx != 0 || dy != 0) grid.Pan(dx * dt * 60, dy * dt * 60, view, contentH);
             }

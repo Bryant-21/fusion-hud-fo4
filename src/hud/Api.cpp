@@ -139,6 +139,12 @@ namespace {
     int32_t PreviewShow(void* preview, const void* object, const void* extra, float x, float y, float screenSize, const char* renderer,
                         int32_t depth, int32_t postAA) {
         if (!preview || !object || !renderer) return 0;
+        // A preview up while the icon renderer works loses its model for good; nothing else ticks that queue in standby.
+        if (fusionhud::itemicons::Rendering()) {
+            static_cast<Preview*>(preview)->Close();
+            fusionhud::itemicons::Tick();
+            return 0;
+        }
         return static_cast<Preview*>(preview)->Show(static_cast<RE::TESBoundObject*>(const_cast<void*>(object)),
                                                     static_cast<const RE::ExtraDataList*>(extra), x, y, renderer,
                                                     static_cast<RE::UI_DEPTH_PRIORITY>(depth), screenSize, postAA != 0);

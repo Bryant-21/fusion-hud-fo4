@@ -11,14 +11,18 @@ namespace fusionhud::buttonbar {
     void OwnHints(std::string_view menu, bool own);
     // Any thread.
     std::uint64_t HintSignature();
-    // Each slot has its own owner (1: the workbench list, 2: Scrap All Junk, beside InspectCard's lock hint in 0); the row
-    // shows every slot.
-    inline constexpr int kExtraSlots = 3;
+    // Each slot has its own owner (0: InspectCard's lock hint, 1: the workbench list, 2: Scrap All Junk, 3: the providers'
+    // workbench hints); the row shows every slot.
+    inline constexpr int kExtraSlots = 4;
     // UI thread; `press(index)` runs on the UI thread when a hint is clicked. True while the mirror draws or a message
     // box is up: the caller then hides its own bar.
     bool SetExtraHints(std::vector<hintbar::ExtraHint> hints, void (*press)(int index), int slot = 0);
+    // Any thread: what the other slots show.
+    std::vector<hintbar::ExtraHint> ExtraHintsBeside(int slot);
     // Any thread.
     std::vector<std::uint32_t> StockPads();
+    // Any thread: the stock hints' keycaps ("R").
+    std::vector<std::string> StockKeys();
     // Any thread.
     std::string SavePrompt();
     // Any thread.

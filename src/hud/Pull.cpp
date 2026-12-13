@@ -40,7 +40,8 @@ namespace fusionhud::pull {
     FUSIONHUD_Actor Actor(const void* actor) {
         static const std::vector<Field> fields{FUSIONHUD_FIELD(FUSIONHUD_Actor, FUSIONHUD_ACTOR_STARS, stars),
                                                FUSIONHUD_FIELD(FUSIONHUD_Actor, FUSIONHUD_ACTOR_BOSS, boss),
-                                               FUSIONHUD_FIELD(FUSIONHUD_Actor, FUSIONHUD_ACTOR_TEAMMATE, teammate)};
+                                               FUSIONHUD_FIELD(FUSIONHUD_Actor, FUSIONHUD_ACTOR_TEAMMATE, teammate),
+                                               FUSIONHUD_FIELD(FUSIONHUD_Actor, FUSIONHUD_ACTOR_VEHICLE, vehicleHealth)};
         return providers::Merge<FUSIONHUD_Actor>(providers::Snapshot(), fields, [&](const P& p, FUSIONHUD_Actor& out) {
             if (!p.actor) return false;
             p.actor(p.user, actor, &out);
@@ -485,7 +486,9 @@ namespace fusionhud::pull {
                                            auto& self = *static_cast<Host*>(opaque);
                                            if (!codec::Readable(hint) || !hint->id || !*hint->id) return;
                                            self.rows.push_back({self.provider, hint->id, Copy(hint->key), Copy(hint->gamepad),
-                                                                Copy(hint->label), hint->enabled != 0});
+                                                                Copy(hint->label), hint->enabled != 0,
+                                                                FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, workbench) && hint->workbench != 0,
+                                                                FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, keyboard) ? hint->keyboard : 0});
                                        }};
         const auto merged = providers::Merge<FUSIONHUD_InspectFrame>(providers::Snapshot(), fields, [&](const P& p, FUSIONHUD_InspectFrame& out) {
             if (!p.inspectFrame) return false;

@@ -10,6 +10,12 @@ namespace fusionhud::pipboy::core {
         return 2;
     }
 
+    // FO4 files quests of this type under one Miscellaneous row and shows only their objectives; their own names are
+    // often untranslated working titles.
+    inline constexpr std::int8_t kMiscellaneousQuest = 6;
+
+    inline bool ShowsName(bool claimed, std::int8_t type) { return claimed || type != kMiscellaneousQuest; }
+
     inline std::uint32_t QuestTab(std::optional<int> claimed, std::int8_t type) {
         return claimed && *claimed >= 0 && *claimed <= 4 ? static_cast<std::uint32_t>(*claimed) : ClassifyFo4QuestType(type);
     }

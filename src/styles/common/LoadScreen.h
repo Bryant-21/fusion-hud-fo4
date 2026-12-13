@@ -19,6 +19,7 @@ namespace fusionhud::loadscreen {
         float tipSeconds = 99;
         ImTextureID backdrop{};
         float backdropWidth = 0, backdropHeight = 0;
+        float safeX = 64, safeY = 36;  // the stock menu's safe area ([Interface] fSafeZone*), which FO4's layout keeps to
     };
 
     void Draw(const View& view);

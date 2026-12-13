@@ -57,6 +57,7 @@ namespace fusionhud::menus {
         struct Action {
             int row = -1;
             int step = 0;  // 0: press the row; -1 / 1: step its value left / right
+            std::optional<float> fraction;  // where the mouse dragged its slider
         };
 
         struct Image {
@@ -261,7 +262,7 @@ namespace fusionhud::menus {
                 ImGui::GetIO().MouseDrawCursor = shown != Screen::None && shown != Screen::Title && frame.device == fusionui::Device::KeyboardMouse;
                 if (shown == Screen::None || shown == Screen::Title) return;
                 // The client runtime sets the device again before this client's next frame.
-                if (menuPad) fusionui::common::SetActiveDevice(FUSIONUI_DEVICE_GAMEPAD);
+                if (menuPad) fusionui::common::SetActiveDevice(static_cast<std::uint32_t>(fusionui::PromptDevice(fusionui::Device::Gamepad)));
                 seconds_ += frame.deltaSeconds;
                 fusionui::fo4::BeginMenu("##fusionhud-mainmenu", 0.0F, fusionui::fo4::kFo76Stage);
                 if (shown != Screen::Credits && !title) titleImages.Draw(rows);
@@ -287,6 +288,7 @@ namespace fusionhud::menus {
                     if (result.pressed >= 0) action = Action{result.pressed, 0};
                     else if (result.changed >= 0)
                         action = Action{result.changed, result.value > page.rows[static_cast<std::size_t>(result.changed)].value ? 1 : -1};
+                    else if (result.slid >= 0) action = Action{result.slid, 0, result.fraction};
                     const std::lock_guard lock(mutex);
                     settingsPage.scroll = result.scroll;
                     if (action) pending = action;
@@ -456,6 +458,18 @@ namespace fusionhud::menus {
             movie.CreateObject(&event, "flash.events.KeyboardEvent", args.data(), static_cast<std::uint32_t>(args.size()));
             const std::array call{event};
             if (!event.IsObject() || !listClip.Invoke("onKeyDown", nullptr, call)) spdlog::warn("main menu: settings step not dispatched");
+        }
+
+        // The stock slider's own drag (Option_Scrollbar.onThumbMouseMove) for the selected row: its clip takes the value and reports it.
+        void Slide(Scaleform::GFx::Movie& movie, Value& listClip, float fraction) {
+            Value entry, clip, event;
+            const std::array args{Value("SettingsOptionItem::value_change"), Value(true), Value(true)};
+            movie.CreateObject(&event, "flash.events.Event", args.data(), static_cast<std::uint32_t>(args.size()));
+            const int at = listClip.GetMember("selectedEntry", &entry) ? Int(entry, "clipIndex", -1) : -1;
+            const std::array index{Value(at)}, dispatch{event};
+            if (at < 0 || !event.IsObject() || !listClip.Invoke("GetClipByIndex", &clip, index) || Int(clip, "itemIndex", -1) != Int(listClip, "selectedIndex", -2) ||
+                !clip.SetMember("value", Value(static_cast<double>(fraction))) || !clip.Invoke("dispatchEvent", nullptr, dispatch))
+                spdlog::warn("main menu: slider drag not dispatched");
         }
 
         // MainMenu.as's own sound calls (BGSCodeObj.PlayFocusSound): they work on the title screen, before any sound form
@@ -828,9 +842,8 @@ namespace fusionhud::menus {
             const auto collect = [&](const Value& bar) {
                 children(bar, [&](const Value& internal) {
                     children(internal, [&](const Value& hint) {
-                        if (Text(hint, "ButtonText").empty()) return;
-                        if (Flag(hint, "ButtonVisible") || (withAccept && hintbar::GlyphPad(Text(hint, "ControllerButton")) == FUSIONUI_PAD_A))
-                            hints.push_back(hint);
+                        if (!lockterm::stock::HintVisible(hint) && !(withAccept && hintbar::GlyphPad(Text(hint, "ControllerButton")) == FUSIONUI_PAD_A)) return;
+                        if (!Text(hint, "ButtonText").empty()) hints.push_back(hint);
                     });
                 });
             };
@@ -1272,10 +1285,12 @@ namespace fusionhud::menus {
                     Value value;
                     return clip.GetMember(name, &value) && value.IsString() ? std::string(value.GetString()) : std::string{};
                 };
-                for (const auto& clip : session.pageHintClips)
+                for (const auto& clip : session.pageHintClips) {
+                    auto [controller, secondaryController] = lockterm::stock::PadNames(clip);
                     stock.push_back({.text = raw(clip, "ButtonText"), .pcKey = Text(clip, "PCKey"), .secondaryPcKey = Text(clip, "SecondaryPCKey"),
-                                     .controller = Text(clip, "ControllerButton"), .secondaryController = Text(clip, "SecondaryControllerButton"),
+                                     .controller = std::move(controller), .secondaryController = std::move(secondaryController),
                                      .visible = true, .disabled = Flag(clip, "ButtonDisabled"), .secondaryDisabled = Flag(clip, "SecondaryButtonDisabled")});
+                }
                 barHints = hintbar::Mirror(stock, [](std::string_view key) { return Translate(key); });
                 const std::pair hintState{page, confirming};
                 if (!barHints.empty()) {
@@ -1293,7 +1308,8 @@ namespace fusionhud::menus {
             {
                 const std::lock_guard lock(mutex);
                 action = newPage ? std::nullopt : std::exchange(pending, std::nullopt);
-                if (newPage) pending.reset();
+                // The release of a press that closed or changed the page never came: a held button would drag the new page's sliders.
+                if (newPage) pending.reset(), stageMouse.push_back({.button = true, .down = false});
                 // The stock list ignores its input while it asks; the native rows do too.
                 if (asking) action.reset();
                 if (newPage && page != Page::SaveLoad) shot = {}, newShot = true;
@@ -1403,6 +1419,7 @@ namespace fusionhud::menus {
             // OptionsList toggles a checkbox on press and steps steppers and sliders on left / right.
             pageList.SetMember("selectedIndex", Value(action->row));
             if (page == Page::SaveLoad || page == Page::Characters || page == Page::Controls) return Press(*movie, pageList, action->row);
+            if (action->fraction) return Slide(*movie, pageList, *action->fraction);
             const auto entries = Entries(pageList);
             if (action->step == 0 || static_cast<std::size_t>(action->row) >= entries.size()) return;
             if (OptionKindOf(Int(entries[static_cast<std::size_t>(action->row)], "movieType", -1)) == OptionKind::Toggle)

@@ -61,7 +61,7 @@ namespace fusionhud::inspect {
             auto& manager = menu.inv3DModelManager;
             auto* armor = menu.moddedInventoryItem.object ? menu.moddedInventoryItem.object->As<RE::TESObjectARMO>() : nullptr;
             if (!armor) return;
-            if (!manager.queueShowItem || manager.itemBase != armor || settings::Standby()) {
+            if (!manager.queueShowItem || manager.itemBase != armor || settings::MenuStandby()) {
                 spdlog::info("armor preview: {:08X} not queued (queue {} base {})", armor->GetFormID(), manager.queueShowItem,
                               manager.itemBase == armor);
                 return;

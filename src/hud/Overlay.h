@@ -76,4 +76,6 @@ ImU32 StockInk();
 std::optional<VaultBoyBox> VaultBoySlot();
 // Any thread.
 std::optional<VaultBoyBox> LevelUpMovieSlot();
+// hud::RewardModelBox of the last drawn frame; none without a model or with the notices hidden. Any thread.
+std::optional<VaultBoyBox> RewardModelSlot();
 }

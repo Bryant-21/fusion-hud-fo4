@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "hud/Rewards.h"
+#include "hud/Overlay.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
 #include "transfer/Preview.h"
@@ -55,14 +56,15 @@ namespace fusionhud::rewards {
         if (!shown.model) {
             if (previewed) preview.Close();
             previewed.reset();
-        } else if (!gameplay) {
+        } else if (const auto slot = overlay::RewardModelSlot(); !gameplay || !slot) {
             preview.Hide();
         } else {
             auto* form = static_cast<RE::TESBoundObject*>(const_cast<void*>(shown.banner->form));
             if (previewed && *previewed != shown.banner->id) preview.Close();
             previewed = shown.banner->id;
-            preview.Show(form, static_cast<const RE::ExtraDataList*>(shown.banner->extra), .12F, .36F, "FusionHUDRewardPreview",
-                         RE::UI_DEPTH_PRIORITY::kStandard3DModel, .30F);
+            const auto place = PlaceModel(slot->box, slot->screenW, slot->screenH);
+            preview.Show(form, static_cast<const RE::ExtraDataList*>(shown.banner->extra), place.x, place.y, "FusionHUDRewardPreview",
+                         RE::UI_DEPTH_PRIORITY::kStandard3DModel, place.size);
             preview.Display();
         }
         if (shown.banner) shown.banner->header = Label(shown.banner->header);

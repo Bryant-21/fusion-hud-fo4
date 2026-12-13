@@ -127,6 +127,11 @@ namespace fusionhud::hoveritem {
         options.cardValuePerWeight = false;  // the card has its own row, [ItemHover] bValuePerWeight
         for (auto& row : lists::CardExtras(options, lastStats, object, false))
             last.cardRows.emplace_back(std::move(row.label), std::move(row.value));
-        return last;
+        auto shown = last;
+        if (!options.icons) {
+            shown.icon.clear();
+            shown.runs.clear();
+        }
+        return shown;
     }
 }
