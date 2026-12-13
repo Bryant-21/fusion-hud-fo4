@@ -1,3 +1,4 @@
+#include "styles/WeaponPart.h"
 #include "styles/pipboy3000/Hud.h"
 #include "core/HudStyles.h"
 #include "hud/HudRules.h"
@@ -170,20 +171,24 @@ namespace fusionui::styles::pipboy3000 {
                 const float size = line.size() > 10 ? 17.0F : 22.0F;
                 Text(1232, 667 + (22 - size) / 2, size, line, Fade(palette.hud, alpha * fades.ammo), Align::Right);
                 if (!right.equippedArt.empty()) {
+                    fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                     const float x1 = 1232 - TextWidth(size, line) - 6;
                     ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, 1116, 664, x1, 690), 664, x1, 690,
                                  Fade(palette.hud, alpha * fades.ammo));
                 }
             }
-            ink = Fade(palette.hud, alpha * fades.condition);
-            if (right.condition >= 0) Text(956, 670, 15, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink);
-            for (const auto& span : screens::hud::ConditionSpans(right, 1001, 1103, 6)) {
-                const auto look = screens::hud::ConditionMeter(span.condition);
-                if (span.art) {
-                    ConditionArt(*span.art, span.condition, span.x0, 664, span.x1, 688, ink);
-                } else {
-                    Segments(span.x0, 673, span.x1 - span.x0, look.fill, ink, 12);
-                    if (look.overRepaired) Art("fnv.hud.repair_pips", span.x0, 663, span.x1 - span.x0, 9, ink);
+            {
+                fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition);
+                ink = Fade(palette.hud, alpha * fades.condition);
+                if (right.condition >= 0) Text(956, 670, 15, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink);
+                for (const auto& span : screens::hud::ConditionSpans(right, 1001, 1103, 6)) {
+                    const auto look = screens::hud::ConditionMeter(span.condition);
+                    if (span.art) {
+                        ConditionArt(*span.art, span.condition, span.x0, 664, span.x1, 688, ink);
+                    } else {
+                        Segments(span.x0, 673, span.x1 - span.x0, look.fill, ink, 12);
+                        if (look.overRepaired) Art("fnv.hud.repair_pips", span.x0, 663, span.x1 - span.x0, 9, ink);
+                    }
                 }
             }
             if (right.explosives >= 0) {

@@ -1,3 +1,5 @@
+#include "styles/WeaponPart.h"
+#include "hud/StatusHud.h"
 #include "fusionhud/HudLayoutEditor.h"
 #include "core/HudLayoutEditorRules.h"
 #include "core/HudLayoutSamples.h"
@@ -21,6 +23,7 @@
 namespace fusionui::screens::hudlayout {
     namespace {
         namespace fo4hud = fo4::hud;
+        namespace wl = fusionhud::weaponlayout;
         constexpr float kGrid = 40.0F;       // stage units
         constexpr float kSnapPixels = 8.0F;
         constexpr float kWheelStep = 0.05F;
@@ -64,6 +67,7 @@ namespace fusionui::screens::hudlayout {
 
     void Editor::Open() {
         family_ = fo4hud::layout::CurrentFamily();
+        wl::Prepare(family_);
         working_ = le::Joined(fo4hud::layout::Saved(family_), fo4hud::layout::SavedElements(family_));
         AddMissing();
         history_.Reset(working_);
@@ -95,6 +99,7 @@ namespace fusionui::screens::hudlayout {
 
     // Elements added since: at their default place, and not a step to undo.
     void Editor::AddMissing() {
+        for (const auto& entry : wl::entries) working_.try_emplace(entry.key);
         for (const auto& element : core::hudelements::List()) working_.try_emplace(element.key);
     }
 
@@ -121,7 +126,8 @@ namespace fusionui::screens::hudlayout {
 
     void Editor::DrawSamples(const hud::Palette& palette) const {
         using namespace hud;
-        const auto s = fusionhud::layoutsamples::Make();
+        auto s = fusionhud::layoutsamples::Make();
+        fusionhud::statushud::PreviewEquipment(s.right);
         auto dialogue = s.dialogue;
         dialogue.layout = fusionhud::dialogue::ResolveLayout(fusionhud::dialogue::LayoutSetting::Auto, family_ == hl::Family::Fo4, false, false);
         fusionhud::dialogue::history::Scroll scroll;
@@ -173,6 +179,13 @@ namespace fusionui::screens::hudlayout {
             if (!editorHidden_.contains(piece.key)) piece.box = fo4hud::layout::Box(info.id);
             pieces_.push_back(std::move(piece));
         }
+        for (const auto& entry : wl::entries) {
+            const auto& part = wl::Current().parts[static_cast<size_t>(entry.slot)];
+            le::Piece piece{.key = entry.key, .name = fusionhud::i18n::Text("$FusionHUD_LayoutPart_" + std::string(entry.legacy), entry.label),
+                            .defaults = part.defaults};
+            if (!editorHidden_.contains(piece.key)) piece.box = part.box;
+            pieces_.push_back(std::move(piece));
+        }
         for (const auto& element : core::hudelements::List()) {
             le::Piece piece{.key = element.key, .name = element.label, .world = !element.movable,
                             .defaults = core::hudelements::DefaultBox(element.id, family_), .element = element.id};
@@ -201,7 +214,15 @@ namespace fusionui::screens::hudlayout {
             list->AddLine({io.DisplaySize.x / 2, 0}, {io.DisplaySize.x / 2, io.DisplaySize.y}, IM_COL32(255, 255, 255, 40));
             list->AddLine({0, io.DisplaySize.y / 2}, {io.DisplaySize.x, io.DisplaySize.y / 2}, IM_COL32(255, 255, 255, 40));
         }
+        auto& preview = wl::Current();
+        preview.editing = true;
+        for (const auto& entry : wl::entries) {
+            const auto t = working_.at(entry.key);
+            preview.parts[static_cast<size_t>(entry.slot)] = {.transform = t,
+                .alpha = editorHidden_.contains(entry.key) ? 0.F : t.visible ? 1.F : kHiddenAlpha};
+        }
         DrawSamples(palette);
+        preview.editing = false;
         CollectPieces();
         std::erase_if(selected_, [&](const std::string& key) { return editorHidden_.contains(key) || !Find(key); });
         HandleCanvas(base);
@@ -430,7 +451,8 @@ namespace fusionui::screens::hudlayout {
                 ImGui::PushID(name.c_str());
                 if (w::Button(name.c_str())) {
                     const auto document = hl::Load(fo4hud::layout::File());
-                    le::Take(working_, pieces_, hl::Read(document, family_, name), hl::ReadExt(document, family_, name), {});
+                    const auto own = hl::Read(document, family_, name);
+                    le::Take(working_, pieces_, own, wl::Preset(document, family_, name, own), {});
                     Commit();
                 }
                 ImGui::SameLine(0, theme::Px(2));

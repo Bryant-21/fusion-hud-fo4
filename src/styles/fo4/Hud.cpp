@@ -1,3 +1,4 @@
+#include "styles/WeaponPart.h"
 #include "styles/fo4/Hud.h"
 #include "core/HudStyles.h"
 #include "hud/HudRules.h"
@@ -186,6 +187,7 @@ namespace fusionui::styles::fo4 {
                 counter(0, *right.ammo);
                 if (right.leftAmmo) counter(-58, *right.leftAmmo);
                 if (!right.equippedArt.empty()) {
+                    fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                     const float x1 = right.leftAmmo ? 1105.0F : 1163.0F, y0 = 572 - lift, y1 = 624 - lift;
                     ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 130, y0, x1, y1), y0, x1, y1, ink);
                 }
@@ -218,6 +220,7 @@ namespace fusionui::styles::fo4 {
             }
             effects.reset();
             if (condition) {
+                fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition);
                 const auto ink = Fade(palette.hud, alpha * fades.condition);
                 Field(1188, cndY - 8, 1220, 25, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, Align::Left, true, 0, 32);
                 Weapon(right, geo::kApX - 18, cndY + 2, 22, ink);

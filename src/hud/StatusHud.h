@@ -3,7 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace fusionui::screens::hud { struct Right; }
+
 namespace fusionhud::statushud {
+void PreviewEquipment(fusionui::screens::hud::Right& right);
 void Install();
 void BeforeLoad();
 void AfterLoad();

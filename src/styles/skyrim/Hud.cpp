@@ -1,3 +1,4 @@
+#include "styles/WeaponPart.h"
 #include "styles/skyrim/Hud.h"
 #include "styles/HudCrosshair.h"
 #include "styles/HudWidgets.h"
@@ -241,6 +242,7 @@ namespace fusionui::styles::skyrim {
             const auto line = screens::hud::AmmoLine(right, 1, " / ", " | ");
             Text(1209, 657, 16, line, ink(fades.ammo), Align::Right, true, 0, 1);
             if (!right.equippedArt.empty()) {
+                fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                 const float x1 = 1209 - TextWidth(16, line, true, 1) - 8;
                 ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 110, 652, x1, 678), 652, x1, 678, ink(fades.ammo));
             }
@@ -259,6 +261,7 @@ namespace fusionui::styles::skyrim {
         Anchor(Edge::Left);
         const float lift = core::hud::styles::MagickaDrawn() ? 48.0F : 0.0F;
         if (right.condition >= 0) {
+            fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition, true);
             const auto spans = screens::hud::ConditionSpans(right, 121.3F, 407.07F, 10);
             for (const auto& span : spans) {
                 const auto condition = screens::hud::ConditionMeter(span.condition);

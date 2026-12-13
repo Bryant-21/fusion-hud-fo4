@@ -1,3 +1,4 @@
+#include "styles/WeaponPart.h"
 #include "styles/starfield/Hud.h"
 #include "styles/starfield/Palette.h"
 #include "styles/Controls.h"
@@ -182,23 +183,27 @@ namespace fusionui::styles::starfield {
             Text(1768.9F / 1.5F, 967.4F / 1.5F, 20, reserve, ink, Align::Left, true, 0, 0.2F);
             // Grown left from EquippedWeaponIconHolder_mc's slot, which a side render is too long for.
             if (!right.equippedArt.empty()) {
+                fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                 const float x1 = 1751.0F / 1.5F - TextWidth(20, clip, true, 0.4F) - 8, y0 = 973.0F / 1.5F, y1 = 1018.0F / 1.5F;
                 ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 120, y0, x1, y1), y0, x1, y1, ink);
             }
         }
-        ink = Fade(palette.hud, alpha * fades.condition);
-        if (right.condition >= 0) {
-            // EquippedWeaponIconHolder_mc (51 x 45 at 1567, 973); Starfield has no condition, so its row sits below the counts.
-            if (right.equippedArt.empty() || !right.ammo) Weapon(right, 1592.7F / 1.5F, 995.7F / 1.5F, 34, ink);
-            Text(1036, 696, 8, fusionhud::i18n::Text("$FusionHUD_ConditionCaps", "CONDITION"), ink, Align::Left, true, 0, 0.2F);
-        }
-        for (const auto& span : screens::hud::ConditionSpans(right, 1108, 1236, 6)) {
-            const auto condition = screens::hud::ConditionMeter(span.condition);
-            if (span.art) {
-                ConditionArt(*span.art, span.condition, span.x0, 690, span.x1, 714, ink);
-            } else {
-                Meter(span.x0, 702, span.x1 - span.x0, 3, condition.fill, ink);
-                if (condition.overRepaired) Line(span.x0, 696, span.x1, 696, ink, 1.5F);
+        {
+            fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition);
+            ink = Fade(palette.hud, alpha * fades.condition);
+            if (right.condition >= 0) {
+                // EquippedWeaponIconHolder_mc (51 x 45 at 1567, 973); Starfield has no condition, so its row sits below the counts.
+                if (right.equippedArt.empty() || !right.ammo) Weapon(right, 1592.7F / 1.5F, 995.7F / 1.5F, 34, ink);
+                Text(1036, 696, 8, fusionhud::i18n::Text("$FusionHUD_ConditionCaps", "CONDITION"), ink, Align::Left, true, 0, 0.2F);
+            }
+            for (const auto& span : screens::hud::ConditionSpans(right, 1108, 1236, 6)) {
+                const auto condition = screens::hud::ConditionMeter(span.condition);
+                if (span.art) {
+                    ConditionArt(*span.art, span.condition, span.x0, 690, span.x1, 714, ink);
+                } else {
+                    Meter(span.x0, 702, span.x1 - span.x0, 3, condition.fill, ink);
+                    if (condition.overRepaired) Line(span.x0, 696, span.x1, 696, ink, 1.5F);
+                }
             }
         }
         const float lift = core::hud::styles::MagickaDrawn() ? kMagickaRow : 0.0F;

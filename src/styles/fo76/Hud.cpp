@@ -1,3 +1,4 @@
+#include "styles/WeaponPart.h"
 #include "styles/fo76/Hud.h"
 #include "styles/fo76/HudExtras.h"
 #include "core/HudStyles.h"
@@ -163,6 +164,7 @@ namespace fusionui::fo76::hud {
             const float cap = line.size() > 16 ? 21.0F : 26.0F;
             Caps(1838, 898, cap, line, Fade(palette.hud, base * fades.ammo), true, Align::Right, 0.0F, kDrop);
             if (!right.equippedArt.empty()) {
+                fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                 const float x1 = 1838 - CapsWidth(cap, line, true) - 14;
                 ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 170, 884, x1, 915), 884, x1, 915, palette.hud,
                              base * fades.ammo, kDrop);
@@ -174,6 +176,7 @@ namespace fusionui::fo76::hud {
         // Condition and survival rows share one bar: 128 x 11, fill inset 2, icon centre 23 from the bar, rows 37 apart.
         constexpr Inset kBar{.side = 2, .top = 2, .bottom = 2, .rim = false};
         if (right.condition >= 0) {
+            fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition);
             Shifted moved(0, rowY);
             if (!right.weaponRuns.empty()) Runs(right.weaponRuns, right.weaponRunsGrid, 1467, 932, 34, palette.hud, alpha, kDrop);
             else Icon(right.weaponIcon, 1467, 932, 26, palette.hud, alpha, kDrop);

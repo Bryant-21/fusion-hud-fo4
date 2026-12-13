@@ -2812,6 +2812,19 @@ void AfterLoad()
     ++epoch;
     loaded = true;
 }
+void PreviewEquipment(fusionui::screens::hud::Right& right)
+{
+    std::scoped_lock lock(weaponIconMutex);
+    right.weaponIcon = "hud.condition";
+    right.weaponRuns = weaponRuns;
+    right.weaponRunsGrid = weaponRunsGrid;
+    right.equippedArt = !equippedArt.empty() ? equippedArt : !conditionArt.empty() ? conditionArt : weaponRuns;
+    if (right.equippedArt.empty()) {
+        right.equippedArt = {{1, 0, 13}, {0, 1, 15}, {0, 2, 12}, {1, 3, 4}, {7, 3, 1},
+                             {1, 4, 3}, {4, 4, 4}, {0, 5, 4}, {0, 6, 3}};
+    }
+}
+
 bool IsReady() { return loaded && hudReady; }
 bool RewardsShown() { return loaded && rewardsShown; }
 bool StockQuestNotices() { return loaded && stockQuestNotices; }
