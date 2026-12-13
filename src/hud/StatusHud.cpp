@@ -1464,6 +1464,11 @@ void Sample(std::uint64_t token)
     }
     const bool leftWorn = leftWeapon && (equippedWeapon.set & FUSIONHUD_WEAPON_LEFT_CONDITION);
     auto leftArt = conditionArtEnabled && leftWorn ? ConditionArt(*player, *leftWeapon) : std::vector<fusionui::screens::hud::IconRun>{};
+    if (leftWorn && (art.empty() || leftArt.empty())) {
+        if (showEquippedWeapon && !art.empty()) shownArt = std::move(art);
+        art.clear();
+        leftArt.clear();
+    }
     std::scoped_lock lock(weaponIconMutex);
     if (token == epoch && loaded) {
         durability = equippedWeapon.set & FUSIONHUD_WEAPON_CONDITION ? equippedWeapon.condition : -1.0F;

@@ -1,3 +1,4 @@
+#include "styles/ConditionPresentation.h"
 #include "styles/fo76/Hud.h"
 #include "styles/fo76/HudExtras.h"
 #include "core/HudStyles.h"
@@ -138,6 +139,7 @@ namespace fusionui::fo76::hud {
     }
 
     void RightGroup(const Right& right, const Palette& palette, float base, const Fades& fades) {
+        const fusionui::styles::ConditionPresentation display(right, true, false);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Weapon);
         Anchor(Edge::Right);
@@ -157,26 +159,39 @@ namespace fusionui::fo76::hud {
             else Runs(right.explosiveRuns, right.explosiveRunsGrid, 1768, 865, 32, palette.hud, alpha, kDrop);
             Caps(1838, 853, 24, std::to_string(right.explosives), hud, true, Align::Right, 0.0F, kDrop);
         }
+        float imageEnd = 1838;
         if (right.ammo) {
             // Two guns: at full size the line reaches over the condition row below.
             const auto line = screens::hud::AmmoLine(right, 3, " / ", " | ");
             const float cap = line.size() > 16 ? 21.0F : 26.0F;
             Caps(1838, 898, cap, line, Fade(palette.hud, base * fades.ammo), true, Align::Right, 0.0F, kDrop);
-            if (!right.equippedArt.empty()) {
+            if (display.image) imageEnd = 1838 - CapsWidth(cap, line, true) - 14;
+            else if (!right.equippedArt.empty()) {
                 const float x1 = 1838 - CapsWidth(cap, line, true) - 14;
                 ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 170, 884, x1, 915), 884, x1, 915, palette.hud,
                              base * fades.ammo, kDrop);
             }
+        }
+        if (display.image) {
+            display.Draw(right, imageEnd, 170, 884, 915, [&](const auto& art, float value, float l, float t, float r, float b) {
+                ConditionArt(art, value, l, t, r, b, palette.hud, base * display.Opacity(right, fades.condition, fades.ammo), kDrop);
+            });
         }
         alpha = base * fades.condition;
         hud = Fade(palette.hud, alpha);
         const float rowY = minimal ? 70.0F : 0.0F;
         // Condition and survival rows share one bar: 128 x 11, fill inset 2, icon centre 23 from the bar, rows 37 apart.
         constexpr Inset kBar{.side = 2, .top = 2, .bottom = 2, .rim = false};
-        if (right.condition >= 0) {
+        if (display.bar) {
             Shifted moved(0, rowY);
-            if (!right.weaponRuns.empty()) Runs(right.weaponRuns, right.weaponRunsGrid, 1467, 932, 34, palette.hud, alpha, kDrop);
-            else Icon(right.weaponIcon, 1467, 932, 26, palette.hud, alpha, kDrop);
+            const float iconX = display.swap ? 1641.0F : 1467.0F;
+            const float captionX = display.swap ? (display.icon ? 1665.0F : 1626.0F) : (display.icon ? 1443.0F : 1482.0F);
+            if (display.text)
+                Caps(captionX, 919, 17, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), hud, true, display.swap ? Align::Left : Align::Right, 0, kDrop);
+            if (!display.percent.empty())
+                Caps(display.swap ? 1482 : 1626, 919, 18, display.percent, hud, false, display.swap ? Align::Right : Align::Left, 0, kDrop);
+            if (display.icon && !right.weaponRuns.empty()) Runs(right.weaponRuns, right.weaponRunsGrid, iconX, 932, 34, palette.hud, alpha, kDrop);
+            else if (display.icon) Icon(right.weaponIcon, iconX, 932, 26, palette.hud, alpha, kDrop);
             for (const auto& span : screens::hud::ConditionSpans(right, 1490, 1618, 8)) {
                 const auto condition = ConditionMeter(span.condition);
                 if (span.art) {

@@ -1,3 +1,4 @@
+#include "styles/ConditionPresentation.h"
 #include "styles/starfield/Hud.h"
 #include "styles/starfield/Palette.h"
 #include "styles/Controls.h"
@@ -165,11 +166,13 @@ namespace fusionui::styles::starfield {
     }
 
     void RightGroup(const Right& right, const Palette& palette, float alpha, const Fades& fades) {
+        const fusionui::styles::ConditionPresentation display(right, right.equippedArt.empty() || !right.ammo, true);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Weapon);
         auto ink = Fade(palette.hud, alpha * fades.ammo);
         Anchor(Edge::Right);
         std::optional<Slant> slant(std::in_place);
+        float imageEnd = 1167;
         if (right.ammo) {
             // EquippedWeaponAmmo_tf ends at 1751 (right-aligned), VerticalDivider_mc at 1759.8, the total starts at 1768.9.
             auto clip = std::to_string(right.ammo->first), reserve = std::to_string(right.ammo->second);
@@ -181,24 +184,33 @@ namespace fusionui::styles::starfield {
             Box(1759.3F / 1.5F, 973.6F / 1.5F, 1 / 1.5F, 15.1F / 1.5F, ink);
             Text(1768.9F / 1.5F, 967.4F / 1.5F, 20, reserve, ink, Align::Left, true, 0, 0.2F);
             // Grown left from EquippedWeaponIconHolder_mc's slot, which a side render is too long for.
-            if (!right.equippedArt.empty()) {
+            if (display.image) imageEnd = 1751.0F / 1.5F - TextWidth(20, clip, true, 0.4F) - 8;
+            else if (!right.equippedArt.empty()) {
                 const float x1 = 1751.0F / 1.5F - TextWidth(20, clip, true, 0.4F) - 8, y0 = 973.0F / 1.5F, y1 = 1018.0F / 1.5F;
                 ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 120, y0, x1, y1), y0, x1, y1, ink);
             }
         }
-        ink = Fade(palette.hud, alpha * fades.condition);
-        if (right.condition >= 0) {
-            // EquippedWeaponIconHolder_mc (51 x 45 at 1567, 973); Starfield has no condition, so its row sits below the counts.
-            if (right.equippedArt.empty() || !right.ammo) Weapon(right, 1592.7F / 1.5F, 995.7F / 1.5F, 34, ink);
-            Text(1036, 696, 8, fusionhud::i18n::Text("$FusionHUD_ConditionCaps", "CONDITION"), ink, Align::Left, true, 0, 0.2F);
+        if (display.image) {
+            display.Draw(right, imageEnd, 120, 973.0F / 1.5F, 1018.0F / 1.5F, [&](const auto& art, float value, float l, float t, float r, float b) {
+                ConditionArt(art, value, l, t, r, b, Fade(palette.hud, alpha * display.Opacity(right, fades.condition, fades.ammo)));
+            });
         }
-        for (const auto& span : screens::hud::ConditionSpans(right, 1108, 1236, 6)) {
-            const auto condition = screens::hud::ConditionMeter(span.condition);
-            if (span.art) {
-                ConditionArt(*span.art, span.condition, span.x0, 690, span.x1, 714, ink);
-            } else {
-                Meter(span.x0, 702, span.x1 - span.x0, 3, condition.fill, ink);
-                if (condition.overRepaired) Line(span.x0, 696, span.x1, 696, ink, 1.5F);
+        {
+            ink = Fade(palette.hud, alpha * fades.condition);
+            if (display.bar) {
+                // EquippedWeaponIconHolder_mc (51 x 45 at 1567, 973); Starfield has no condition, so its row sits below the counts.
+                if (display.icon) Weapon(right, 1012, 701, 24, ink);
+                if (display.text) Text(display.swap ? 1241 : 1036, 696, 8, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, Align::Left, true, display.swap ? 34 : 68, 0.2F);
+                if (!display.percent.empty()) Text(display.swap ? 1036 : 1241, 696, 9, display.percent, ink, Align::Left, false, display.swap ? 68 : 34);
+            }
+            if (display.bar) for (const auto& span : screens::hud::ConditionSpans(right, 1108, 1236, 6)) {
+                const auto condition = screens::hud::ConditionMeter(span.condition);
+                if (span.art) {
+                    ConditionArt(*span.art, span.condition, span.x0, 690, span.x1, 714, ink);
+                } else {
+                    Meter(span.x0, 702, span.x1 - span.x0, 3, condition.fill, ink);
+                    if (condition.overRepaired) Line(span.x0, 696, span.x1, 696, ink, 1.5F);
+                }
             }
         }
         const float lift = core::hud::styles::MagickaDrawn() ? kMagickaRow : 0.0F;
