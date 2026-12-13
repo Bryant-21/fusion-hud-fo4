@@ -186,6 +186,11 @@ namespace fusionhud::repair {
         CloseWindow(false);
     }
 
+    bool Showing() {
+        std::lock_guard lock(g_mutex);
+        return g_shared.open;
+    }
+
     void BeforeLoad() { CloseWindow(true); }
 
     void Install() { fusionui::Register(g_window, {.name = "FusionHUDRepair", .modal = true, .pausesGame = true}); }
