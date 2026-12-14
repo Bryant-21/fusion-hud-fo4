@@ -134,9 +134,15 @@ namespace fusionhud::pull {
             one.size = sizeof(one);
             if (!providers::Call<&P::weapon>(entry, "weapon", &one)) continue;
             const auto fresh = one.set & ~merged.set;
-            if (fresh & FUSIONHUD_WEAPON_CONDITION) merged.condition = one.condition;
+            if (fresh & FUSIONHUD_WEAPON_CONDITION) {
+                merged.condition = one.condition;
+                merged.conditionThreshold = one.conditionThreshold;
+            }
             if (fresh & FUSIONHUD_WEAPON_ICON) merged.iconKey = Copy(one.iconKey);
-            if (fresh & FUSIONHUD_WEAPON_LEFT_CONDITION) merged.leftCondition = one.leftCondition;
+            if (fresh & FUSIONHUD_WEAPON_LEFT_CONDITION) {
+                merged.leftCondition = one.leftCondition;
+                merged.leftConditionThreshold = one.leftConditionThreshold;
+            }
             merged.set |= fresh;
         }
         return merged;
@@ -344,6 +350,7 @@ namespace fusionhud::pull {
         static const std::vector<Field> fields{
             FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_STARS, stars),
             FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_CONDITION, condition),
+            FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_CONDITION, conditionThreshold),
             FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_SET, setItem),
             FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_SET, setActive),
             FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_CHARGE_SCALE, chargeScale),
@@ -363,6 +370,7 @@ namespace fusionhud::pull {
         item.effects = std::move(effects);
         if (merged.set & FUSIONHUD_INSPECT_STARS) item.stars = std::clamp(merged.stars, 0, 5);
         if ((merged.set & FUSIONHUD_INSPECT_CONDITION) && merged.condition >= 0.0F) item.condition = std::min(merged.condition, 2.0F);
+        if (item.condition) item.conditionThreshold = merged.conditionThreshold;
         if (merged.set & FUSIONHUD_INSPECT_SET) {
             item.setItem = merged.setItem != 0;
             item.setActive = merged.setActive != 0;
@@ -395,7 +403,10 @@ namespace fusionhud::pull {
             if (fresh & FUSIONHUD_ITEM_ART) merged.art = Copy(one.art);
             if ((fresh & FUSIONHUD_ITEM_WEIGHT) && one.weight >= 0) merged.weight = one.weight;
             if ((fresh & FUSIONHUD_ITEM_PREVIEW_SIZE) && one.previewSize > 0) merged.previewSize = std::min(one.previewSize, 1.0F);
-            if ((fresh & FUSIONHUD_ITEM_CONDITION) && one.condition >= 0) merged.condition = std::min(one.condition, 2.0F);
+            if ((fresh & FUSIONHUD_ITEM_CONDITION) && one.condition >= 0) {
+                merged.condition = std::min(one.condition, 2.0F);
+                merged.conditionThreshold = one.conditionThreshold;
+            }
             if (fresh & FUSIONHUD_ITEM_STARS) merged.stars = std::clamp(one.stars, 0, 5);
             if (fresh & FUSIONHUD_ITEM_UNIQUE) merged.unique = one.unique != 0;
             claimed |= fresh;
@@ -604,7 +615,10 @@ namespace fusionhud::pull {
             one.size = sizeof(one);
             if (!providers::Call<&P::favoritesSlot>(entry, "favoritesSlot", &subject, &one)) continue;
             const auto fresh = one.set & ~claimed;
-            if ((fresh & FUSIONHUD_FAVORITES_CONDITION) && one.condition >= 0) merged.condition = std::min(one.condition, 2.0F);
+            if ((fresh & FUSIONHUD_FAVORITES_CONDITION) && one.condition >= 0) {
+                merged.condition = std::min(one.condition, 2.0F);
+                merged.conditionThreshold = one.conditionThreshold;
+            }
             if (fresh & FUSIONHUD_FAVORITES_ART) merged.art = Copy(one.art);
             if (fresh & FUSIONHUD_FAVORITES_LEFT_HAND) merged.toLeftHand = one.leftHand != 0;
             claimed |= fresh;

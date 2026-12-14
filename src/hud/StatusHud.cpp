@@ -155,6 +155,7 @@ std::vector<std::string> replacedEffectCategories;
 struct IconKeyword { std::uint32_t id; const char* icon; const RE::BGSKeyword* keyword; };
 std::array<IconKeyword, 2> iconKeywords{{{0x249F30, "DrinkSodaIcon", nullptr}, {0x0F4AED, "DrinkGenericIcon", nullptr}}};
 std::mutex weaponIconMutex;
+float conditionThreshold{}, leftConditionThreshold{};
 std::vector<fusionui::screens::hud::IconRun> weaponRuns;
 int weaponRunsGrid{};
 std::vector<fusionui::screens::hud::IconRun> conditionArt;
@@ -1464,9 +1465,16 @@ void Sample(std::uint64_t token)
     }
     const bool leftWorn = leftWeapon && (equippedWeapon.set & FUSIONHUD_WEAPON_LEFT_CONDITION);
     auto leftArt = conditionArtEnabled && leftWorn ? ConditionArt(*player, *leftWeapon) : std::vector<fusionui::screens::hud::IconRun>{};
+    if (leftWorn && (art.empty() || leftArt.empty())) {
+        if (showEquippedWeapon && !art.empty()) shownArt = std::move(art);
+        art.clear();
+        leftArt.clear();
+    }
     std::scoped_lock lock(weaponIconMutex);
     if (token == epoch && loaded) {
         durability = equippedWeapon.set & FUSIONHUD_WEAPON_CONDITION ? equippedWeapon.condition : -1.0F;
+        conditionThreshold = equippedWeapon.conditionThreshold;
+        leftConditionThreshold = equippedWeapon.leftConditionThreshold;
         conditionArt = std::move(art);
         equippedArt = std::move(shownArt);
         leftDurability = leftWorn ? equippedWeapon.leftCondition : -1.0F;
@@ -1930,11 +1938,13 @@ fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, con
         for (const auto& effect : effectIcons) keyworded.push_back({effect.icon, effect.negative, effect.remaining});
         right.effects = hudrules::Effects(effectStacks, keyworded, replacedEffectCategories, capture.effectFrames);
     }
-    right.condition = durability;
-    right.leftCondition = leftDurability;
     right.weaponIcon = "hud.condition";
     {
         std::scoped_lock lock(weaponIconMutex);
+        right.condition = durability;
+        right.leftCondition = leftDurability;
+        right.conditionThreshold = conditionThreshold;
+        right.leftConditionThreshold = leftConditionThreshold;
         right.weaponRuns = weaponRuns;
         right.weaponRunsGrid = weaponRunsGrid;
         right.conditionArt = conditionArt;
@@ -2266,7 +2276,7 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
             const bool more = label.text == "...";
             loot.rows.push_back({.text = label.text, .count = more ? 1 : row.count, .components = row.components, .favorite = row.favorite,
                                  .setBonus = row.setItem, .better = row.better, .quest = row.quest, .tagged = row.tagged,
-                                 .stars = mark.stars, .condition = row.condition,
+                                 .stars = mark.stars, .condition = row.condition, .conditionThreshold = row.conditionThreshold,
                                  .weight = static_cast<float>(row.weight),
                                  .value = row.value >= 0 ? static_cast<int>(std::lround(row.value)) : -1,
                                  .tint = itemtint::OfGlyph(row.glyph), .unique = mark.unique});
@@ -2755,6 +2765,7 @@ void BeforeLoad()
     {
         std::scoped_lock lock(weaponIconMutex);
         durability = leftDurability = -1;
+        conditionThreshold = leftConditionThreshold = 0;
         weaponRuns.clear();
         explosiveRuns.clear();
         conditionArt.clear();
@@ -2812,6 +2823,19 @@ void AfterLoad()
     ++epoch;
     loaded = true;
 }
+void PreviewEquipment(fusionui::screens::hud::Right& right)
+{
+    std::scoped_lock lock(weaponIconMutex);
+    right.weaponIcon = "hud.condition";
+    right.weaponRuns = weaponRuns;
+    right.weaponRunsGrid = weaponRunsGrid;
+    right.equippedArt = !equippedArt.empty() ? equippedArt : !conditionArt.empty() ? conditionArt : weaponRuns;
+    if (right.equippedArt.empty()) {
+        right.equippedArt = {{1, 0, 13}, {0, 1, 15}, {0, 2, 12}, {1, 3, 4}, {7, 3, 1},
+                             {1, 4, 3}, {4, 4, 4}, {0, 5, 4}, {0, 6, 3}};
+    }
+}
+
 bool IsReady() { return loaded && hudReady; }
 bool RewardsShown() { return loaded && rewardsShown; }
 bool StockQuestNotices() { return loaded && stockQuestNotices; }

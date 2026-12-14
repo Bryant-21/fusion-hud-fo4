@@ -10,6 +10,7 @@ struct Row {
     std::string label, value;
     bool dim{}, box{}, checked{};
     float bar = -1;  // 0..1: a meter between the label and the value (DrawChoice); < 0 none
+    float conditionThreshold = -1;  // negative for non-equipment bars
 };
 struct Screen {
     std::string title, status, description;

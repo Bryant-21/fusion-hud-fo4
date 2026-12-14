@@ -249,6 +249,9 @@ namespace fusionhud::pipboylist {
 
         // itemCondition(nodeID): the ITEM card's CND meter, a provider's condition (0..2) else its freshness; -1 none.
         class ConditionHandler : public Scaleform::GFx::FunctionHandler {
+            bool threshold;
+        public:
+            explicit ConditionHandler(bool marker) : threshold(marker) {}
             void Call(const Params& params) override {
                 if (!params.retVal) return;
                 *params.retVal = Value(-1.0);
@@ -260,9 +263,15 @@ namespace fusionhud::pipboylist {
                 const FUSIONHUD_ItemSubject subject{sizeof(FUSIONHUD_ItemSubject), item->object, stack->extra.get(), RE::PlayerCharacter::GetSingleton(),
                                                     nullptr, node->stackIndex, 0, FUSIONHUD_LIST_PIPBOY};
                 const auto provided = pull::ItemRowOf(subject);
+                if (threshold) {
+                    // PipboyTabs expects a left-relative notch on a right-aligned meter.
+                    const double t = provided.conditionThreshold;
+                    *params.retVal = Value(provided.condition && t > 0 && t < 1 ? 1.0 - t : 0.0);
+                    return;
+                }
                 *params.retVal = Value(static_cast<double>(provided.condition.value_or(provided.freshness.value_or(-1.0F))));
             }
-        } g_condition;
+        } g_condition(false), g_threshold(true);
 
         // itemCardRows(nodeID): [{text, value}] the ITEM card's [ItemLists] bCard* rows; its DPS row is the movie's own.
         class CardRowsHandler : public Scaleform::GFx::FunctionHandler {
@@ -406,11 +415,12 @@ namespace fusionhud::pipboylist {
     }
 
     void Bind(Scaleform::GFx::Movie& movie, Value& code) {
-        const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 8> calls{{{"listRows", &g_rows},
+        const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 9> calls{{{"listRows", &g_rows},
                                                                                        {"listOptions", &g_options},
                                                                                        {"listIcon", &g_icon},
                                                                                        {"listRemember", &g_remember},
                                                                                        {"itemCondition", &g_condition},
+                                                                                       {"itemConditionThreshold", &g_threshold},
                                                                                        {"itemCardRows", &g_cardRows},
                                                                                        {"listSearchStart", &g_searchStart},
                                                                                        {"listSearchStop", &g_searchStop}}};

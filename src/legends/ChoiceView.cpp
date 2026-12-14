@@ -1,3 +1,4 @@
+#include "styles/RightCondition.h"
 #include "legends/ChoiceView.h"
 #include "fusionui/FusionUI.h"
 #include "hud/UiText.h"
@@ -155,7 +156,10 @@ Input DrawChoice(const Screen& screen, int& selected, std::span<const Hint> hint
         if (row.bar >= 0) {
             const float barX = box.x + listWidth - 150, barY = y + 9, barW = 80, barH = pitch - 21;
             kit::Canvas()->AddRect(At(barX, barY), At(barX + barW, barY + barH), color, 0, 0, Px(1));
-            Box(barX + 2, barY + 2, (barW - 4) * std::clamp(row.bar, 0.0F, 1.0F), barH - 4, color);
+            if (row.conditionThreshold >= 0) {
+                fusionui::styles::RightCondition(kit::Canvas(), At(barX + 2, barY + 2), At(barX + barW - 2, barY + barH - 2),
+                                                 row.bar, row.conditionThreshold, color);
+            } else Box(barX + 2, barY + 2, (barW - 4) * std::clamp(row.bar, 0.0F, 1.0F), barH - 4, color);
         }
         Text(box.x + listWidth - 10, textY, 19, row.value, color, Align::Right, false, listWidth * 0.4F);
     }

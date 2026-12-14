@@ -228,7 +228,7 @@ namespace fusionui::screens::hud {
         // "+" better than equipped, quest item, tagged-for-search magnifier.
         bool favorite = false, setBonus = false, better = false, quest = false, tagged = false;
         int stars = 0;
-        float condition = -1.0F;  // 0..1 condition bar: the CND column when columns show, else at the right (< 0 hides)
+        float condition = -1.0F, conditionThreshold = 0.0F;  // 0..2 condition bar: the CND column when columns show, else at the right (< 0 hides)
         ImU32 rarity = 0;         // rarity pip colour at the row's right edge (0 hides)
         std::vector<IconRun> runs;  // the item's rendered icon before the name
         std::string icon;           // its category glyph (item.* key), drawn while `runs` is empty; both empty hides
@@ -286,6 +286,7 @@ namespace fusionui::screens::hud {
         // a line)
         bool statsCard = false;
         float weight = -1, condition = -1, damage = -1, armor = -1;
+        float conditionThreshold{};
         int value = -1;
         std::string ammo;   // a gun's ammo as it is modded (short name)
         int ammoCount = -1;

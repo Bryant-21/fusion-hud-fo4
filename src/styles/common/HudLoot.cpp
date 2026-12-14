@@ -1,3 +1,4 @@
+#include "styles/ConditionFill.h"
 #include "styles/common/HudLoot.h"
 #include "styles/common/InventoryParts.h"
 #include "styles/HudWidgets.h"
@@ -27,7 +28,7 @@ namespace fusionui::styles::inventory {
 
         float DetailPitch(float lines, float top) { return std::clamp((706 - top) / lines, 17.0F, 23.0F); }
 
-        void DetailCard(std::span<const fusionhud::hovercard::Stat> rows, float condition, float x, float top, float width, ImU32 ink) {
+        void DetailCard(std::span<const fusionhud::hovercard::Stat> rows, float condition, float threshold, float x, float top, float width, ImU32 ink) {
             const auto lines = static_cast<float>(rows.size()) + (condition >= 0 ? 1.0F : 0.0F);
             if (lines == 0) return;
             const float pitch = DetailPitch(lines, top);
@@ -36,7 +37,9 @@ namespace fusionui::styles::inventory {
             for (const auto& row : rows) { Stat({row.label, row.value, {}, row.icon}, x, top, width, ink); top += pitch; }
             if (condition < 0) return;
             Text(x, top, 14, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, Align::Left, false);
-            Condition(x + 63, top + 8, width - 63, condition, ink);
+            if (threshold <= 0) return Condition(x + 63, top + 8, width - 63, condition, ink);
+            Box(x + 63, top + 7, width - 63, 6, Fade(ink, .15F));
+            ConditionFill(kit::Canvas(), At(x + 63, top + 7), At(x + width, top + 13), condition, threshold, ink, Fade(ink, .4F));
         }
     }
 
@@ -153,7 +156,11 @@ namespace fusionui::styles::inventory {
                     Text(partsX, hudDraw::TextTop(y, pitch, 12, false), 12, partsIn(row, right - partsX - 6), color, Align::Left, false);
                 }
                 if (trailingMark > 0) RadMark(badgeX + stars * 13.0F + (row.unique ? 16.0F : 0.0F) + 2, middle, 11, Fade(row.radBadge, alpha));
-                if (row.condition >= 0) frames::Bar(x + 6, y + pitch - 4, width - 12, 2, row.condition, color);
+                if (row.condition >= 0 && row.conditionThreshold > 0) {
+                    Box(x + 6, y + pitch - 6, width - 12, 5, Fade(color, .15F));
+                    ConditionFill(kit::Canvas(), At(x + 6, y + pitch - 6), At(x + width - 6, y + pitch - 1),
+                                  row.condition, row.conditionThreshold, color, Fade(color, .4F));
+                } else if (row.condition >= 0) frames::Bar(x + 6, y + pitch - 4, width - 12, 2, row.condition, color);
                 y += pitch;
             }
             if (!parts.empty()) y = Wrapped(x + 5, y + 7, 13, width - 10, parts, ink, false, Align::Left);
@@ -192,7 +199,7 @@ namespace fusionui::styles::inventory {
             if (!selected) return;
             const auto facts = fusionhud::hovercard::FactsOf(*selected, loot.valuePerWeight);
             if (!loot.statsCard) return;
-            DetailCard(fusionhud::hovercard::Rows(true, facts, loot.cardRows), selected->condition, x,
+            DetailCard(fusionhud::hovercard::Rows(true, facts, loot.cardRows), selected->condition, selected->conditionThreshold, x,
                        fo4 ? layout::CardTop(top + height) : top + height + 16, width, ink);
         });
     }
@@ -244,7 +251,7 @@ namespace fusionui::styles::inventory {
                     x += hudDraw::KeyedHintWidth(14, row.framed, row.action, row.pad, false) + gap;
                 }
             }
-            DetailCard(rows, item.condition, center - cardWidth / 2, cardTop, cardWidth, ink);
+            DetailCard(rows, item.condition, item.conditionThreshold, center - cardWidth / 2, cardTop, cardWidth, ink);
         });
     }
 }

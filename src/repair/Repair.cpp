@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "fusionui/screens/ConditionCards.h"
 #include "repair/Repair.h"
 #include "repair/core/RepairRules.h"
 #include "fusionhud/Codec.h"
@@ -71,7 +72,9 @@ namespace fusionhud::repair {
                 selected_ = count ? std::clamp(selected_, 0, count - 1) : 0;
                 legends::view::Screen screen{.title = frame_.title, .status = Status(frame_, count ? selected_ : -1), .description = frame_.help};
                 for (const auto& row : frame_.rows)
-                    screen.rows.push_back({.label = row.name, .value = Value(row), .dim = !row.repairable, .bar = BarFill(row.condition)});
+                    screen.rows.push_back({.label = row.name, .value = Value(row), .dim = !row.repairable,
+                                           .bar = BarFill(row.condition),
+                                           .conditionThreshold = row.condition > 1 ? 0.0F : frame_.conditionThreshold});
                 const auto repair = fusionhud::i18n::Text("$FusionHUD_Repair", "Repair"), done = fusionhud::i18n::Text("$FusionHUD_Done", "Done");
                 const std::array<fusionui::fo4::Hint, 3> hints{{
                     {FUSIONUI_PAD_A, "Enter", repair.c_str(), CanRepair(frame_, selected_)},
@@ -96,7 +99,7 @@ namespace fusionhud::repair {
                 const auto press = fusionui::screens::ConfirmPanel({.header = frame_.title, .before = frame_.before, .options = options,
                                                                     .notice = frame_.notice, .confirm = confirm.c_str(),
                                                                     .alt2 = kit.empty() ? nullptr : kit.c_str(), .cancel = cancel.c_str()},
-                                                                   selected_, fusionui::fo4::ReadNav());
+                                                                   selected_, fusionui::fo4::ReadNav(), frame_.conditionThreshold);
                 fusionui::fo4::EndMenu();
                 if (!armed) return;
                 using Press = fusionui::screens::RepairPress;
@@ -134,6 +137,7 @@ namespace fusionhud::repair {
             if (confirm) {
                 frame.confirm = c.confirm != 0;
                 frame.before = c.before;
+                if (FUSIONHUD_HAS(FUSIONHUD_RepairFrame, &c, conditionThreshold)) frame.conditionThreshold = c.conditionThreshold;
                 frame.kitCount = c.kitCount;
             }
             for (std::uint32_t i = 0; codec::Readable(c.rows) && i < c.rowCount; ++i) {
@@ -184,6 +188,11 @@ namespace fusionhud::repair {
             if (!g_shared.open || !provider || g_shared.owner != provider) return;
         }
         CloseWindow(false);
+    }
+
+    bool Showing() {
+        std::lock_guard lock(g_mutex);
+        return g_shared.open;
     }
 
     void BeforeLoad() { CloseWindow(true); }

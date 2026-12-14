@@ -35,7 +35,7 @@ bHideNeeds = false
 # Draw the grenade counter's icon from the equipped grenade or mine, rendered in game; its catalog icon, then the style's, while it is made.
 bDynamicGrenadeIcon = true
 # Draw the equipped gun, rendered in game (modded ones too), beside the clip and reserve counts. Needs no durability mod;
-# with [WeaponCondition] sStyle = "weapon" the condition meter already draws it, so it shows only there.
+# Weapon condition in picture mode shares this position and draws the image once.
 bShowEquippedWeapon = false
 # auto|on|off: the magicka bar beside health and AP for magic mods (Northern Fables). auto shows it while such a mod turns
 # it on; on shows it whenever a mod reports magicka, even if the mod turned it off; off always hides it.
@@ -112,9 +112,14 @@ fActionPointsShowBelow = 0.0
 [WeaponCondition]
 # The equipped weapon's condition, when a mod reports it; false hides it completely in every style, bar or weapon picture.
 bEnabled = true
-# bar|weapon: the weapon condition meter. weapon draws the equipped weapon's own picture (with its mods) bar-wide, darkening
+# nv uses a continuous CND bar in the Fallout 3 / New Vegas HUD and falls back to bar in other styles.
+# bar|weapon|nv: the weapon condition meter. weapon draws the equipped weapon's own picture (with its mods) beside ammo, darkening
 # from the muzzle as condition drops; the bar shows while the picture is made and for weapons without one.
 sStyle = "bar"
+# style|icon|text|both|none
+sLabel = "style"
+bShowPercent = false
+bSwapSides = false
 
 # XP Bar.
 [Experience]

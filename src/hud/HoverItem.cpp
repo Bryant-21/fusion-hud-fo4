@@ -76,6 +76,7 @@ namespace fusionhud::hoveritem {
                                                 FUSIONHUD_LIST_WORLD};
             const auto provided = pull::ItemRowOf(subject);
             item.condition = provided.condition.value_or(-1.0F);
+            item.conditionThreshold = provided.conditionThreshold;
             item.stars = provided.stars;
             item.unique = provided.unique;
             if (provided.weight) {

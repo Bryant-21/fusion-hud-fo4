@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "repair/Repair.h"
 #include "inspect/Inspect.h"
 #include "inspect/GameCursor.h"
 #include "inspect/Workbenches.h"
@@ -1080,7 +1081,7 @@ namespace fusionhud::inspect {
             // over, and the bench builds or scraps whatever is selected when it is answered.
             if (menu.menuObj.IsObject())
                 menu.menuObj.SetMember("mouseChildren",
-                                       Value{!menurefs::IsOpen<RE::ExamineConfirmMenu>() && !menurefs::IsOpen<RE::MessageBoxMenu>()});
+                                       Value{!fusionhud::repair::Showing() && !menurefs::IsOpen<RE::ExamineConfirmMenu>() && !menurefs::IsOpen<RE::MessageBoxMenu>()});
             auto list = StockList(menu);
             // The list clip also shows the mod slots; only the inventory's own list object reports an entry.
             Value selectedEntry;

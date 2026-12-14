@@ -35,6 +35,31 @@ namespace fusionui::fo76::hud {
 
         // Shadows: names drop 3 with blur 4, titles and descriptions drop 2 with blur 4; fanfare names add a #181c1d inner drop.
 
+        void LootConditionBar(float left, float top, float width, float condition, float threshold, ImU32 ink) {
+            const auto fill = core::inventory::ConditionBar(condition);
+            if (fill.dim <= 0) return;
+            const float end = left + width;
+            const float x = end - width * threshold;
+            left = end - width * fill.dim;
+            if (threshold > 0 && threshold < 1 && fill.bright == 0 && left < x + 2.5F) {
+                // Box uses inclusive coordinates. Keep three continuous pixels through the notch.
+                Box(left, top + 2, end, top + 4, ink);
+                for (int i = 0; i < 2; ++i) {
+                    const float half = 2.5F - i;
+                    for (float y : {top + i, top + 6 - i}) {
+                        if (x - half >= left) Box(left, y, std::min(end, x - half), y, ink);
+                        if (x + half <= end) Box(std::max(left, x + half), y, end, y, ink);
+                    }
+                }
+            } else {
+                Box(left, top, end, top + 6, ink);
+            }
+            if (fill.bright > 0) {
+                const auto contrast = (ink & IM_COL32_A_MASK) | ((~ink) & ~IM_COL32_A_MASK);
+                Box(end - width * fill.bright, top + 2, end, top + 4, contrast);
+            }
+        }
+
         void LootPanel(float left, float top, float right, float bottom, float alpha) {
             const auto scheme = theme::Scheme();
             Panel(left, top, right, bottom, Fade(modern::theme::SchemeFill(theme::SchemeLook(scheme, theme::LootBody, IM_COL32(8, 20, 26, 110))), alpha),
@@ -400,7 +425,7 @@ namespace fusionui::fo76::hud {
         if (revive.hold > 0) Meter(880, 840, 1040, 851, revive.hold, Tint(kCream), alpha);
     }
 
-    float StatsCard(float left, float top, float right, std::span<const fusionhud::hovercard::Stat> rows, float condition, ImU32 ink, float alpha) {
+    float StatsCard(float left, float top, float right, std::span<const fusionhud::hovercard::Stat> rows, float condition, float threshold, ImU32 ink, float alpha) {
         constexpr float kLine = 28;
         const int lines = static_cast<int>(rows.size()) + (condition >= 0);
         const float bottom = top + 8 + kLine * static_cast<float>(lines);
@@ -417,7 +442,7 @@ namespace fusionui::fo76::hud {
         if (condition >= 0) {
             Caps(left + 14, line + 2, 15, fusionhud::i18n::Text("$FusionHUD_ConditionCaps", "CONDITION"), hud, false, Align::Left, 0.0F, kDrop);
             Panel(right - 104, line + 4, right - 14, line + 14, 0, hud);
-            Box(right - 102, line + 6, right - 102 + 86 * std::clamp(condition, 0.0F, 1.0F), line + 12, hud);
+            LootConditionBar(right - 102, line + 6, 86, condition, threshold, hud);
         }
         return bottom;
     }
@@ -507,13 +532,13 @@ namespace fusionui::fo76::hud {
                 if (cnd && item.condition >= 0) {
                     const float x1 = right - kColumn * static_cast<float>(kinds.size()), x0 = x1 - 48;
                     Panel(x0, y + 16, x1, y + 26, 0, ink);
-                    Box(x1 - 2 - 44 * std::clamp(item.condition, 0.0F, 1.0F), y + 18, x1 - 2, y + 24, ink);
+                    LootConditionBar(x0 + 2, y + 18, 44, item.condition, item.conditionThreshold, ink);
                 }
                 right -= wide + 8;
             }
             if (!columns && item.condition >= 0) {
                 Panel(right - 90, y + 16, right, y + 26, 0, ink);
-                Box(right - 2 - 86 * std::clamp(item.condition, 0.0F, 1.0F), y + 18, right - 2, y + 24, ink);
+                LootConditionBar(right - 88, y + 18, 86, item.condition, item.conditionThreshold, ink);
                 right -= 100;
             }
             std::vector<std::pair<const char*, float>> flags;
@@ -592,7 +617,7 @@ namespace fusionui::fo76::hud {
         if (loot.components == LootComponents::Selected) facts.components = chosen.components;
         const auto rows = fusionhud::hovercard::Rows(loot.statsCard, facts, loot.cardRows);
         const float condition = loot.statsCard ? chosen.condition : -1.0F;
-        if (!rows.empty() || condition >= 0) StatsCard(left, 716 + down, panelRight, rows, condition, cream, alpha);
+        if (!rows.empty() || condition >= 0) StatsCard(left, 716 + down, panelRight, rows, condition, chosen.conditionThreshold, cream, alpha);
     }
 
     void ItemHoverDetails(const ItemHover& item, const Palette& palette, float alpha) {
@@ -613,7 +638,7 @@ namespace fusionui::fo76::hud {
         float keyY = below(67);
         const auto rows = fusionhud::hovercard::Rows(item.statsCard, fusionhud::hovercard::FactsOf(item), item.cardRows);
         if (!rows.empty() || item.condition >= 0)
-            keyY = StatsCard(950 + dx, below(29), 1270 + dx, rows, item.condition, kBody, alpha) + 10;
+            keyY = StatsCard(950 + dx, below(29), 1270 + dx, rows, item.condition, item.conditionThreshold, kBody, alpha) + 10;
         constexpr float kKey = 16, kAction = 17, kRing = 13;
         const auto ink = Fade(kBody, alpha);
         float hintX = 963 + dx;

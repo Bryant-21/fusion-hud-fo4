@@ -1,6 +1,7 @@
 #pragma once
 // The layout editor's own hide lives only in the editor; the layout it saves keeps every piece where and as it was.
 #include "core/HudLayout.h"
+#include "core/WeaponLayout.h"
 #include "fusionui/HudElements.h"
 
 #include <algorithm>
@@ -51,6 +52,8 @@ namespace fusionhud::layouteditor {
         for (std::size_t family = 0; family < hl::kFamilyCount; ++family) {
             hl::Write(document, static_cast<hl::Family>(family), hl::Layout{});
             hl::ClearExt(document, static_cast<hl::Family>(family));
+            for (const auto& entry : weaponlayout::entries)
+                document.Remove(hl::FamilyKey(static_cast<hl::Family>(family)), entry.legacy);
         }
     }
 

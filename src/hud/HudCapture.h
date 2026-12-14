@@ -92,6 +92,7 @@ struct LootRow {
     // QuickContainerItemData flags (FO4's names).
     bool favorite{}, legendary{}, tagged{}, better{}, quest{}, setItem{};
     float condition{-1};
+    float conditionThreshold{};
     std::string iconKey;
     double weight{-1}, value{-1};
     int glyph{-1};  // iconclass::Glyph (B21IconType); < 0 none

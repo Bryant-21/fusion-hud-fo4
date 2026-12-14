@@ -116,6 +116,8 @@ typedef struct FUSIONHUD_Weapon {
     float condition;
     const char* iconKey;
     float leftCondition;
+    uint32_t reservedV1; /* tail padding of the original 32-byte record */
+    float conditionThreshold, leftConditionThreshold; /* optional fractions, same claim as each hand */
 } FUSIONHUD_Weapon;
 
 /* The magicka bar, for mods with a magic system (fields merge like the rest: the first claim wins).
@@ -685,6 +687,7 @@ typedef struct FUSIONHUD_RepairFrame {
     int32_t kitCount;     /* confirm: the player's repair kits, shown as the "REPAIR KIT (n)" hint, which sends "kit";
                              < 0 hides the hint */
     const FUSIONHUD_RepairWay* ways;  /* confirm: `rowCount` entries, one per row; NULL: no costs, after = 100 % */
+    float conditionThreshold; /* optional fraction in (0,1), shared by before and after */
 } FUSIONHUD_RepairFrame;
 
 /* ---- Inspect card (UI thread: ExamineMenu's frame) ---- */
@@ -732,6 +735,7 @@ typedef struct FUSIONHUD_InspectItem {
     int32_t setItem, setActive;
     float chargeScale;
     int32_t unique; /* != 0 shows the unique gem after the name and stars */
+    float conditionThreshold; /* part of INSPECT_CONDITION, zero disables the marker */
 } FUSIONHUD_InspectItem;
 
 /* A hint on the Inspect card, drawn before the stock Exit hint. `key` is the keycap text, `gamepad` a BSButtonHintData
@@ -809,6 +813,8 @@ typedef struct FUSIONHUD_ItemRow {
     float condition;
     int32_t stars;
     int32_t unique;
+    uint32_t reservedV1; /* original tail padding */
+    float conditionThreshold; /* optional, claimed with condition */
 } FUSIONHUD_ItemRow;
 
 /* [ItemLists] in FusionHUD.toml (and each list's own switch): the list tools' switches (host API listOptions). `sort` 0 game, 1 name, 2 unit
@@ -1095,6 +1101,8 @@ typedef struct FUSIONHUD_FavoritesSlot {
     float condition;
     const char* art;
     int32_t leftHand;
+    uint32_t reservedV1;
+    float conditionThreshold;
 } FUSIONHUD_FavoritesSlot;
 
 /* ---- The provider ---- */

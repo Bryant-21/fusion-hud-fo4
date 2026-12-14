@@ -1,3 +1,6 @@
+#include "styles/WeaponPart.h"
+#include "styles/ConditionPresentation.h"
+#include "styles/ConditionFill.h"
 #include "styles/skyrim/Hud.h"
 #include "styles/HudCrosshair.h"
 #include "styles/HudWidgets.h"
@@ -216,6 +219,7 @@ namespace fusionui::styles::skyrim {
     }
 
     void RightGroup(const Right& right, const Palette& palette, float alpha, const Fades& fades) {
+        const fusionui::styles::ConditionPresentation display(right, true, true);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Weapon);
         const auto ink = [&](float fade) { return Fade(palette.hud, alpha * fade); };
@@ -237,13 +241,22 @@ namespace fusionui::styles::skyrim {
                 GlossFill(box, box.x + box.w * (1 - spent), box.x + box.w * (1 - ap.fill), stamina, meter(fades.ap, ap.alpha) * 0.4F);
             }
         }
+        float imageEnd = 1209;
         if (right.ammo) {
             const auto line = screens::hud::AmmoLine(right, 1, " / ", " | ");
             Text(1209, 657, 16, line, ink(fades.ammo), Align::Right, true, 0, 1);
-            if (!right.equippedArt.empty()) {
+            if (display.image) imageEnd = 1209 - TextWidth(16, line, true, 1) - 8;
+            else if (!right.equippedArt.empty()) {
+                fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                 const float x1 = 1209 - TextWidth(16, line, true, 1) - 8;
                 ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 110, 652, x1, 678), 652, x1, 678, ink(fades.ammo));
             }
+        }
+        if (display.image) {
+            fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
+            display.Draw(right, imageEnd, 110, 652, 678, [&](const auto& art, float value, float l, float t, float r, float b) {
+                ConditionArt(art, value, l, t, r, b, ink(display.Opacity(right, fades.condition, fades.ammo)));
+            });
         }
         if (right.explosives >= 0) {
             fusionui::fo4::hud::Part grenades(fusionui::fo4::hud::LayoutId::Grenades);
@@ -258,7 +271,8 @@ namespace fusionui::styles::skyrim {
         fusionui::fo4::hud::Part effectsPart(fusionui::fo4::hud::LayoutId::Effects);
         Anchor(Edge::Left);
         const float lift = core::hud::styles::MagickaDrawn() ? 48.0F : 0.0F;
-        if (right.condition >= 0) {
+        if (display.bar) {
+            fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition, true);
             const auto spans = screens::hud::ConditionSpans(right, 121.3F, 407.07F, 10);
             for (const auto& span : spans) {
                 const auto condition = screens::hud::ConditionMeter(span.condition);
@@ -266,13 +280,24 @@ namespace fusionui::styles::skyrim {
                 // The art stops above the CND caption; Skyrim's long bar is wider than a weapon of this height.
                 if (span.art) {
                     ConditionArt(*span.art, span.condition, span.x0, 604 - lift, span.x1, 643 - lift, ink(fades.condition));
+                } else if (span.threshold > 0 && !condition.overRepaired) {
+                    const MeterFrame frame(span.x0, 617.49F - lift, span.x1 - span.x0, 19.75F);
+                    const auto a = meter(fades.condition, charge.alpha);
+                    frame.Backing(a);
+                    const auto box = frame.Fill();
+                    fusionui::styles::ConditionFill(kit::Canvas(), At(box.x, box.y), At(box.x + box.w, box.y + box.h),
+                                                   charge.fill, span.threshold, Fade(kCondition.mid, a), 0);
+                    frame.Trim(Fade(kSilver, a));
                 } else {
                     Bar(span.x0, 617.49F - lift, span.x1 - span.x0, charge.fill, condition.overRepaired ? kOverRepaired : kCondition,
                         meter(fades.condition, charge.alpha), false, condition.overRepaired ? 1.0F : 0.0F);
                 }
             }
-            Weapon(right, 103, 627 - lift, 25, ink(fades.condition));
-            Text(264, 644 - lift, 14, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink(fades.condition), Align::Center);
+            if (display.icon) Weapon(right, 103, 627 - lift, 25, ink(fades.condition));
+            const bool paired = !display.percent.empty() || display.swap;
+            if (display.text) Text(paired ? (display.swap ? 407.0F : 121.0F) : 264.0F, 644 - lift, 14, fusionhud::i18n::Text("$ItemInfo_CND", "CND"),
+                                   ink(fades.condition), paired ? (display.swap ? Align::Right : Align::Left) : Align::Center);
+            if (!display.percent.empty()) Text(display.swap ? 121.0F : 407.0F, 644 - lift, 14, display.percent, ink(fades.condition), display.swap ? Align::Left : Align::Right);
         }
         for (std::size_t i = 0; i < right.effects.size(); ++i) {
             const auto& effect = right.effects[i];

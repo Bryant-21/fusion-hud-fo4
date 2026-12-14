@@ -46,6 +46,7 @@ namespace fusionhud::pull {
     struct Weapon {
         std::uint32_t set{};
         float condition{-1}, leftCondition{-1};
+        float conditionThreshold{}, leftConditionThreshold{};
         std::string iconKey;
     };
     Weapon EquippedWeapon();
@@ -145,6 +146,7 @@ namespace fusionhud::pull {
         std::optional<float> condition;
         bool setItem{}, setActive{};
         float chargeScale{1};
+        float conditionThreshold{};
         bool unique{};
         std::vector<InspectEffect> effects;
     };
@@ -163,6 +165,7 @@ namespace fusionhud::pull {
     void PressInspectHint(const std::string& provider, const std::string& id);
 
     struct FavoritesSlot {
+        float conditionThreshold{};
         std::optional<float> condition;
         std::string art;
         bool toLeftHand{};
@@ -179,6 +182,7 @@ namespace fusionhud::pull {
         std::optional<float> weight;
         std::optional<float> previewSize;
         std::optional<float> condition;
+        float conditionThreshold{};
         int stars{};
         bool unique{};
     };

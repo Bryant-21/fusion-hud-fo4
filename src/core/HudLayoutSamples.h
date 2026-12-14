@@ -49,6 +49,7 @@ namespace fusionhud::layoutsamples {
         s.right.hunger = 0.6F;
         s.right.thirst = 0.45F;
         s.right.condition = 0.8F;
+        s.right.conditionThreshold = 0.75F;
         s.right.ammo = {{24, 180}};
         s.right.explosives = 6;
         s.right.effects = {{"effect.chems"}, {"effect.drinkgeneric"}, {"effect.disease", true}};

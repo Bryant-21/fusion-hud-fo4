@@ -187,10 +187,20 @@ namespace fusionhud::config {
         constexpr std::array weaponConditionMaster{
             Toggle("WeaponCondition", "bEnabled", Text("$FusionHUD_OptWeaponCondition", "Weapon Condition"), Text("$FusionHUD_OptWeaponCondition_bEnabled_Help", "Show the equipped weapon's condition when a mod reports it."), true),
         };
-        constexpr std::array conditionStyles{Choice{"bar", Text("$FusionHUD_OptBar", "Bar")}, Choice{"weapon", Text("$FusionHUD_OptWeapon", "Weapon")}};
+        constexpr std::array conditionLabels{
+            Choice{"style", Text("$FusionHUD_OptCndStyle", "Style Default")},
+            Choice{"icon", Text("$FusionHUD_OptCndIcon", "Icon Only")},
+            Choice{"text", Text("$FusionHUD_OptCndText", "Text Only")},
+            Choice{"both", Text("$FusionHUD_OptCndBoth", "Icon and Text")},
+            Choice{"none", Text("$FusionHUD_OptCndNone", "Neither")}};
+        constexpr std::array conditionStyles{Choice{"bar", Text("$FusionHUD_OptBar", "Bar")}, Choice{"weapon", Text("$FusionHUD_OptWeapon", "Weapon")},
+                                             Choice{"nv", Text("$FusionHUD_OptNewVegas", "New Vegas")}};
         constexpr std::array weaponCondition{
-            Pick("WeaponCondition", "sStyle", Text("$FusionHUD_OptConditionDisplay", "Condition Display"), Text("$FusionHUD_OptWeaponCondition_sStyle_Help", "Show condition as the style's bar, or as a picture of the weapon that darkens."),
+            Pick("WeaponCondition", "sStyle", Text("$FusionHUD_OptConditionDisplay", "Condition Display"), Text("$FusionHUD_OptWeaponCondition_sStyle_Help", "Show a bar or a weapon image that darkens as condition drops. New Vegas uses a continuous bar with a threshold notch in the Fallout 3 / New Vegas HUD. Other HUD styles use their normal bar."),
                  "bar", conditionStyles),
+            Pick("WeaponCondition", "sLabel", Text("$FusionHUD_OptConditionLabel", "Bar Label"), Text("$FusionHUD_OptConditionLabelHelp", "Choose the icon and text shown with the condition bar. Weapon mode uses the equipped weapon image beside the ammo counter."), "style", conditionLabels),
+            Toggle("WeaponCondition", "bShowPercent", Text("$FusionHUD_OptCndPercent", "Show Percentage"), Text("$FusionHUD_OptCndPercentHelp", "Show remaining condition, including values above 100%."), false),
+            Toggle("WeaponCondition", "bSwapSides", Text("$FusionHUD_OptCndSwap", "Swap Sides"), Text("$FusionHUD_OptCndSwapHelp", "Exchange the positions of the label and percentage without reversing the bar."), false),
         };
         constexpr std::array weaponConditionGroups{Group{Text("$FusionHUD_OptDisplay", "Display"), weaponCondition}};
         constexpr std::array experienceMaster{

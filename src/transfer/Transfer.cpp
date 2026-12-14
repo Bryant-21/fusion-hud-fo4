@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "fusionui/screens/ConditionCards.h"
 #include "transfer/Transfer.h"
 #include "transfer/Preview.h"
 #include "transfer/core/TransferRules.h"
@@ -91,6 +92,7 @@ namespace fusionhud::transfer {
             int cardSide{-1};
             std::uint32_t cardIndex{};
             screens::Item card;
+            float cardThreshold{};
             ListOptions lists;
             std::array<Order, 2> orders{};
         };
@@ -720,7 +722,7 @@ namespace fusionhud::transfer {
                         row.GetMember("ItemCardInfoList", &info);
                         const FUSIONHUD_InspectSubject subject{sizeof(FUSIONHUD_InspectSubject), nullptr, stack.item->object,
                                                               stack.stack->extra.get(), 0, stack.owner.get(), stack.stackIndex, 1};
-                        auto item = inspect::StackCard(info, subject, Text(row, "text"), count);
+                        auto item = inspect::StackCard(info, subject, Text(row, "text"), count, snapshot.cardThreshold);
                         const auto base = RowItem(entry);
                         item.name = base.name;
                         item.legendaryStars = std::max(item.legendaryStars, base.legendaryStars);
@@ -1051,7 +1053,8 @@ namespace fusionhud::transfer {
                     }
                 }
                 const std::array<std::string, 2> queries{query_[0], query_[1]};
-                const auto result = screens::TradeMenu(tradeView, modal ? fo4::Nav{} : nav);
+                const auto* activeCard = swapped ? &items[swapped->side][swapped->row] : nullptr;
+                const auto result = screens::TradeMenu(tradeView, modal ? fo4::Nav{} : nav, activeCard, view_->cardThreshold);
                 if (swapped) items[static_cast<std::size_t>(swapped->side)][swapped->row] = std::move(swapped->item);
                 for (std::size_t side = 0; side < 2; ++side) {
                     const auto& list = side == 0 ? result.player : result.other;

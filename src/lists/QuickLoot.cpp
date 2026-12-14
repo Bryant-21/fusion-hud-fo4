@@ -289,7 +289,8 @@ namespace fusionhud::quickloot {
             row.components = lists::ComponentParts(item.object);
             row.locked = itemlocks::Locked(item.object, extra);
             // FO4's quick-loot rows carry no health: the condition is the one a provider decoded.
-            row.condition = hudrules::LootCondition(provided.condition.value_or(-1.0F), 1);
+            row.condition = provided.condition.value_or(-1.0F);
+            row.conditionThreshold = provided.conditionThreshold;
             const auto card = hoveritem::CardOf(*item.object, const_cast<RE::ExtraDataList*>(extra));
             row.damage = card.damage;
             row.armor = card.armor;

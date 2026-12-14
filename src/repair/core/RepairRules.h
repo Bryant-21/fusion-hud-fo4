@@ -24,6 +24,7 @@ namespace fusionhud::repair {
         std::vector<Row> rows;
         bool confirm{};  // the repair confirm for one item; its rows are the ways to repair it
         float before{1.0F};
+        float conditionThreshold{};
         int kitCount{-1};  // the REPAIR KIT (n) hint; < 0 hides it
     };
 
