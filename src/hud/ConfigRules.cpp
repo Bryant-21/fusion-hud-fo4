@@ -474,6 +474,7 @@ namespace fusionhud::config {
             Toggle("ItemLists", "bColumnSpeed", Text("$FusionHUD_OptColumnSpeed", "Melee Speed (SPD)"), kColumnHelp, true),
             Setting{"ItemLists", "sColumnNames", Text("$FusionHUD_OptColumnNames", "Column Names"), Text("$FusionHUD_OptItemLists_sColumnNames_Help", "Your own headings, as comma-separated ID>Label pairs: DMG>Damage, V/W>Ratio. IDs: WT VAL V/W QTY SWT DMG DPS ARM ROF RNG ACC HP RAD SPD."),
                     Kind::Text, ""},
+            Int("ItemLists", "iColumnsPerPage", Text("$FusionHUD_ColumnsPerPage", "Columns per Page"), Text("$FusionHUD_ColumnsPerPageHelp", "Show 3 to 6 data columns in trade, container and repair lists. More columns use tighter spacing."), "5", 3, 6, Applies::Live),
             Toggle("ItemLists", "bColumnDividers", Text("$FusionHUD_OptColumnDividers", "Column Dividers"), Text("$FusionHUD_OptItemLists_bColumnDividers_Help", "Thin lines between the columns, through the headings."), false),
         };
         constexpr std::array itemListCard{

@@ -397,6 +397,7 @@ bColumnSpeed = true
 sColumnNames = ""
 # Thin lines between the columns, through the headings.
 bColumnDividers = false
+iColumnsPerPage = 5
 # A DPS row on item cards that have none (weapons with a fire rate).
 bCardDPS = true
 # A value per weight row on item cards (items that weigh something).

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "styles/fo76/Inventory.h"
 #include "exchange/Exchange.h"
 #include "exchange/core/ExchangeRules.h"
 #include "fusionhud/Codec.h"
@@ -164,8 +165,8 @@ namespace fusionhud::exchange {
                     for (const auto at : listed[side]) stats.push_back(StatsOf(frame_.rows[at], which));
                     sorts[side] = lists::Pool(stats, lists.columns);
                     pools[side] = lists::BesidePrice(sorts[side]);
-                    page_[side] %= lists::ColumnPages(pools[side]);
-                    const auto columns = lists::PageColumns(pools[side], page_[side]);
+                    page_[side] %= lists::ColumnPages(pools[side], lists.pageSize);
+                    const auto columns = lists::PageColumns(pools[side], page_[side], lists.pageSize);
                     for (std::size_t i = 0; i < listed[side].size(); ++i) {
                         const auto at = listed[side][i];
                         const auto& row = frame_.rows[at];
@@ -235,13 +236,14 @@ namespace fusionhud::exchange {
                     {
                         panel.iconScale = lists.iconScale;
                         panel.columnDividers = lists.dividers;
-                        const auto columns = lists::PageColumns(pools[side], page_[side]);
+                        const auto columns = lists::PageColumns(pools[side], page_[side], lists.pageSize);
                         for (std::size_t c = 0; c < columns.size(); ++c) {
                             panel.headings.emplace_back(lists::ColumnLabel(columns[c], lists.names));
                             if (columns[c] == order_[side].sort) panel.sortedHeading = static_cast<int>(c);
                         }
+                        if (order_[side].sort == lists::Sort::Value) panel.sortedHeading = fusionui::fo76::kPriceHeading;
                         panel.descending = order_[side].descending;
-                        if (const auto pages = lists::ColumnPages(pools[side]); pages > 1) {
+                        if (const auto pages = lists::ColumnPages(pools[side], lists.pageSize); pages > 1) {
                             const auto page = page_[side] + 1;
                             panel.pager = std::vformat(fusionhud::i18n::Text("$FusionHUD_ColumnsPage", "Columns {}/{} >"), std::make_format_args(page, pages));
                         }
@@ -256,8 +258,9 @@ namespace fusionhud::exchange {
                 for (std::size_t side = 0; side < 2 && tools; ++side) {
                     const auto& list = side == 0 ? result.player : result.other;
                     if (list.pager) ++page_[side];
-                    const auto columns = lists::PageColumns(pools[side], page_[side]);
-                    if (list.heading >= 0 && static_cast<std::size_t>(list.heading) < columns.size())
+                    const auto columns = lists::PageColumns(pools[side], page_[side], lists.pageSize);
+                    if (list.heading == fusionui::fo76::kPriceHeading) order_[side] = lists::Click(order_[side], lists::Sort::Value);
+                    else if (list.heading >= 0 && static_cast<std::size_t>(list.heading) < columns.size())
                         order_[side] = lists::Click(order_[side], columns[static_cast<std::size_t>(list.heading)]);
                 }
                 if (confirming_) {
@@ -281,7 +284,7 @@ namespace fusionhud::exchange {
                             case Command::Sort: {
                                 const auto side = static_cast<std::size_t>(column_);
                                 order_[side] = lists::Next(order_[side], sorts[side]);
-                                page_[side] = lists::PageOf(pools[side], order_[side].sort, page_[side]);
+                                page_[side] = lists::PageOf(pools[side], order_[side].sort, page_[side], lists.pageSize);
                                 break;
                             }
                             case Command::Exit:

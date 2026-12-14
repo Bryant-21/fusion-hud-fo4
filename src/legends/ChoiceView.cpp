@@ -1,4 +1,13 @@
 #include "styles/RightCondition.h"
+#include "styles/ConditionLabel.h"
+#include "repair/core/RepairRules.h"
+#include "fusionui/screens/ConditionCards.h"
+#include "styles/fo76/Inventory.h"
+#include "hud/ItemIcons.h"
+#include "hud/ItemTint.h"
+#include "lists/Lists.h"
+#include <charconv>
+#include "fusionui/Icons.h"
 #include "legends/ChoiceView.h"
 #include "fusionui/FusionUI.h"
 #include "hud/UiText.h"
@@ -126,6 +135,282 @@ Input Draw(const Screen& screen, int& selected, std::span<const Hint> hints, boo
     input.cancel = nav.cancel;
     input.dx = nav.dx;
     input.next = ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false);
+    return input;
+}
+
+static void ServiceInventory(const repair::Frame& frame, repair::ServiceList& state, int& selected,
+                             Input& input, const fusionui::screens::Nav& nav, bool armed, const std::string& condition)
+{
+    namespace ui = fusionui::screens;
+    const auto options = lists::Settings();
+    ui::Panel panel{.title = frame.vendorName, .weight = frame.weight, .currencyAmount = frame.caps};
+    if (!frame.currencyIcon.empty()) panel.currency = frame.currencyIcon;
+    std::string adjustment;
+    auto adjustmentInk = fusionui::fo76::theme::MenuInk();
+    if (!frame.adjustmentLabel.empty()) {
+        adjustment = std::format("({} {}{}%)", frame.adjustmentLabel, frame.adjustmentPercent > 0 ? "+" : "", frame.adjustmentPercent);
+        if (frame.adjustmentPercent) adjustmentInk = ui::Delta{.good = frame.adjustmentPercent < 0}.Ink();
+    }
+    std::array<bool, 4> enabled{true};
+    for (const auto& row : frame.rows) enabled[row.category] = true;
+    if (!enabled[state.tab]) state.tab = 0;
+    const int tab = fusionui::fo76::TabBar(frame.tabs, state.tab, enabled, "C)", "V)",
+        {ImGuiKey_C, ImGuiKey_V, FUSIONUI_PAD_LB, FUSIONUI_PAD_RB});
+    if (armed && tab >= 0) {
+        state.tab = tab;
+        state.page = 0;
+        state.source = -1;
+        state.search.clear();
+    }
+    panel.search = options.search ? &state.search : nullptr;
+    panel.searchHint = i18n::Text("$FusionHUD_SearchHint", "Search...");
+    panel.columnDividers = options.dividers;
+    panel.iconScale = options.iconScale;
+    std::vector<int> indices;
+    std::vector<lists::Stats> stats;
+    for (std::size_t i = 0; i < frame.rows.size(); ++i) {
+        const auto& row = frame.rows[i];
+        if (state.tab && row.category != state.tab) continue;
+        if (state.damagedOnly && row.condition >= row.after) continue;
+        if (panel.search && !lists::Matches(row.name, state.search)) continue;
+        indices.push_back(static_cast<int>(i));
+        stats.push_back(row.numbers);
+    }
+    const auto pool = lists::BesidePrice(lists::Pool(stats, options.columns));
+    const auto pages = lists::ColumnPages(pool, options.pageSize);
+    if (state.cycleSort) {
+        state.cycleSort = false;
+        if (!state.sortCondition && state.order.sort == lists::Sort::Game) {
+            state.sortCondition = true;
+            state.order = {};
+        } else {
+            const auto found = std::ranges::find(pool, state.order.sort);
+            if (state.order.sort == lists::Sort::Value) state.order = {};
+            else if (state.sortCondition && !pool.empty()) state.order = {pool.front(), true};
+            else if (found != pool.end() && found + 1 != pool.end()) state.order = {*(found + 1), true};
+            else state.order = {lists::Sort::Value, true};
+            state.sortCondition = false;
+        }
+        state.page = lists::PageOf(pool, state.order.sort, state.page, options.pageSize);
+    }
+    state.page %= pages;
+    const auto columns = lists::PageColumns(pool, state.page, options.pageSize);
+    for (auto column : columns) {
+        if (state.order.sort == column) panel.sortedHeading = static_cast<int>(panel.headings.size());
+        panel.headings.push_back(lists::ColumnLabel(column, options.names));
+    }
+    if (state.sortCondition) panel.sortedHeading = fusionui::fo76::kConditionHeading;
+    else if (state.order.sort == lists::Sort::Value) panel.sortedHeading = fusionui::fo76::kPriceHeading;
+    panel.descending = state.order.descending;
+    if (pages > 1) {
+        const auto page = state.page + 1;
+        panel.pager = std::vformat(i18n::Text("$FusionHUD_ColumnsPage", "Columns {}/{} >"), std::make_format_args(page, pages));
+    }
+    if (const auto total = lists::TotalWeight(stats)) {
+        const auto weight = lists::Cell({.weight = *total, .count = 1}, lists::Sort::Weight);
+        panel.footnote = std::vformat(i18n::Text("$FusionHUD_ShownWeight", "SHOWN WT {}"), std::make_format_args(weight));
+    }
+    const auto keyOf = [&](int index) -> double {
+        const auto& row = frame.rows[index];
+        if (state.sortCondition) return row.condition;
+        if (state.order.sort == lists::Sort::Value) return row.price.empty() ? -1 : row.item.value;
+        return lists::Key(row.numbers, state.order.sort);
+    };
+    if (state.sortCondition || state.order.sort != lists::Sort::Game)
+        std::stable_sort(indices.begin(), indices.end(), [&](int a, int b) {
+            const auto x = keyOf(a);
+            const auto y = keyOf(b);
+            if (x < 0 || y < 0) return x >= 0 && y < 0;
+            return state.order.descending ? x > y : x < y;
+        });
+    std::vector<ui::Item> items;
+    std::vector<float> thresholds;
+    for (int index : indices) {
+        const auto& row = frame.rows[index];
+        auto& item = items.emplace_back(row.item);
+        if (item.name.empty()) item.name = row.name;
+        if (static_cast<std::size_t>(index) < state.pending.size() && state.pending[index])
+            item.name = std::format("[{}] {}", i18n::Text("$FusionHUD_TradeOffer", "Offer"), item.name);
+        if (options.icons && options.iconColors && !item.disabled) item.iconTint = itemtint::OfGlyph(row.iconKind);
+        if (!options.icons) item.iconKey.clear();
+        else if (!row.iconKey.empty()) item.iconRuns = itemicons::Find(row.iconKey).runs;
+        for (auto column : columns) item.cells.push_back(lists::Cell(row.numbers, column));
+        thresholds.push_back(row.threshold);
+    }
+    state.model.SetCount(static_cast<int>(items.size()));
+    const auto it = std::find(indices.begin(), indices.end(), state.source);
+    if (!indices.empty()) state.model.Select(it == indices.end() ? 0 : static_cast<int>(it - indices.begin()));
+    const auto result = fusionui::fo76::SingleInventoryPanel(panel, items, state.model,
+        !armed || ImGui::GetIO().WantTextInput ? ui::Nav{} : nav, 842, condition, thresholds, armed, frame.costLabel);
+    if (!adjustment.empty()) {
+        auto name = panel.title;
+        for (auto& c : name) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        const float x = 80.0F + kit::TextWidth(34.0F, name, true, 0.2F);
+        const float available = (885.2F - x) / Scale() - std::min(175.0F, TextWidth(17, frame.serviceSkill, true)) - 10;
+        if (available > 30)
+            Text(x / Scale(), 242 / Scale(), 14, adjustment, adjustmentInk, Align::Left, true, available);
+    }
+    if (result.pager) state.page = (state.page + 1) % pages;
+    if (result.heading == fusionui::fo76::kConditionHeading) {
+        const bool reverse = state.sortCondition && !state.order.descending;
+        state.sortCondition = !state.sortCondition || reverse;
+        state.order = {lists::Sort::Game, reverse};
+    } else if (result.heading == fusionui::fo76::kPriceHeading || static_cast<std::size_t>(result.heading) < columns.size()) {
+        state.sortCondition = false;
+        const auto key = result.heading == fusionui::fo76::kPriceHeading ? lists::Sort::Value : columns[result.heading];
+        state.order = lists::Click(state.order, key);
+    }
+    const int pos = result.activated >= 0 ? result.activated : state.model.Selected();
+    selected = state.source = pos >= 0 && pos < static_cast<int>(indices.size()) ? indices[pos] : -1;
+    input.accept = result.activated >= 0;
+
+}
+
+Input DrawService(const fusionhud::repair::Frame& frame, fusionhud::repair::ServiceList& state, int& selected, std::span<const Hint> hints, bool armed)
+{
+    const auto ink = fusionui::fo76::theme::MenuInk();
+    const auto accent = FamilyNow() == Family::Fallout76 ? fusionui::fo76::theme::Hud(fusionui::fo76::theme::Gold) : ink;
+    frames::MenuPlate(frame.serviceLabel.empty() ? frame.title : frame.serviceLabel);
+    const auto condition = fusionui::styles::ConditionLabel();
+    constexpr float top = 68, bottom = 628, pitch = 28;
+    const float width = std::min(Width() * 0.93F, 1300.0F), left = (Width() - width) / 2;
+    const bool trade = FamilyNow() == Family::Fallout76 && !frame.vendorName.empty();
+    const float panelW = trade ? 561.33F : width * 0.414F, listWidth = panelW - 22, listX = left + 11;
+    const auto nav = kit::ReadNav();
+    const int count = static_cast<int>(frame.rows.size());
+    Input input;
+    const auto cap = [&](float x, float y, ImU32 color) {
+        if (!frame.currencyIcon.empty()) fusionui::icons::Draw(kit::Canvas(), frame.currencyIcon, At(x, y), Px(15), color);
+    };
+    if (trade) {
+        ServiceInventory(frame, state, selected, input, nav, armed, condition);
+        Text((59.2F + 842 - 16) / Scale(), 239 / Scale(), 17, frame.serviceSkill, accent, Align::Right, true, 175);
+    } else {
+        const float header = frames::TitledPanel(left, top, panelW, bottom - top, frame.vendorName.empty() ? frame.title : frame.vendorName, ink, true);
+        const float listTop = header + 27, end = listX + listWidth;
+        const int visible = static_cast<int>((bottom - listTop - 42) / pitch);
+        const float barW = std::min(88.0F, listWidth * 0.21F), barX = end - 82 - barW;
+        Text(barX + barW / 2, header, 14, condition, ink, Align::Center, true, barW);
+        Text(end - 6, header, 14, frame.costLabel, ink, Align::Right, true, 76);
+        Line(listX, listTop - 4, end, listTop - 4, Fade(ink, 0.38F), 1);
+        Line(listX, bottom - 39, end, bottom - 39, Fade(ink, 0.38F), 1);
+        Text(end - 28, bottom - 31, 17, frame.notice, ink, Align::Right, true, listWidth - 34);
+        cap(end - 12, bottom - 20, ink);
+        std::vector<std::size_t> indices;
+        int cursor = 0;
+        for (int i = 0; i < count; ++i) {
+            if (state.damagedOnly && frame.rows[i].condition >= frame.rows[i].after) continue;
+            if (selected == i) cursor = static_cast<int>(indices.size());
+            indices.push_back(i);
+        }
+        const auto shown = static_cast<int>(indices.size());
+        if (shown) cursor = messagebox::Move(cursor, armed ? nav.dy + Wheel() : 0, shown);
+        const int first = messagebox::FirstVisible(cursor, shown, visible);
+        const auto meter = [](float x, float y, float w, float h, float value, float threshold, ImU32 color) {
+            auto* canvas = kit::Canvas();
+            canvas->AddRect(At(x, y), At(x + w, y + h), color, 0, 0, Px(1));
+            fusionui::styles::RightCondition(canvas, At(x + 3, y + 3), At(x + w - 3, y + h - 3), value, threshold, color);
+        };
+        float y = listTop;
+        for (int i = first; i < shown && i < first + visible; ++i, y += pitch) {
+            const auto& row = frame.rows[indices[i]];
+            const Rect box{listX, y, listWidth, pitch - 3};
+            bool clicked{};
+            const auto color = ListRow(box, i, cursor, armed, false, ink, clicked);
+            input.accept |= clicked;
+            auto name = row.name;
+            if (indices[i] < state.pending.size() && state.pending[indices[i]])
+                name = std::format("[{}] {}", i18n::Text("$FusionHUD_TradeOffer", "Offer"), name);
+            if (row.item.locked) name = "[L] " + name;
+            Text(listX + 7, TextTop(y, box.height, 16, false), 16, name, color, Align::Left, false, barX - listX - 15);
+            meter(barX, y + 6, barW, 13, row.condition, row.threshold, color);
+            const auto priceInk = row.insufficient && i != cursor ? IM_COL32(255, 140, 100, 255) : color;
+            Text(end - 22, TextTop(y, box.height, 16, true), 16, row.price, priceInk, Align::Right, true, 54);
+            cap(end - 10, y + 12, priceInk);
+        }
+        ScrollRule(listX - 6, listTop, visible * pitch, first, visible, shown, ink);
+        selected = shown ? static_cast<int>(indices[cursor]) : -1;
+    }
+    if (selected >= 0 && selected < count) {
+        const auto& row = frame.rows[static_cast<std::size_t>(selected)];
+        const float cx = left + (width + panelW) / 2, area = width - panelW - 44;
+        const float gap = std::clamp(area * 0.22F, 94.0F, 144.0F);
+        const float cardW = trade ? 289.0F / Scale() : (area - gap) / 2;
+        const bool quoted = row.repairable && !row.item.disabled && row.condition < row.after && !row.price.empty();
+        const float cardBottom = trade ? 909.3F / Scale() : bottom;
+        const auto card = [&](bool after) {
+            fusionui::screens::Item item;
+            item.condition = after ? row.after : row.condition;
+            item.weight = static_cast<float>(row.numbers.weight);
+            for (std::size_t j = 0; j < row.stats.size(); ++j) {
+                const auto& stat = row.stats[j];
+                const auto& amount = after ? stat.after : stat.before;
+                fusionui::screens::Delta delta;
+                if (after) {
+                    const auto parse = [](const std::string& text, int& number) {
+                        const auto end = text.data() + text.size();
+                        const auto result = std::from_chars(text.data(), end, number);
+                        return result.ec == std::errc{} && result.ptr == end;
+                    };
+                    int before{}, repaired{};
+                    if (parse(stat.before, before) && parse(stat.after, repaired) && before != repaired)
+                        delta = {std::format("{:+}", static_cast<long long>(repaired) - before), repaired > before};
+                }
+                if (stat.isValue) {
+                    item.valueDelta = delta;
+                    const auto parsed = std::from_chars(amount.data(), amount.data() + amount.size(), item.value);
+                    if (parsed.ec == std::errc{} && parsed.ptr == amount.data() + amount.size()) continue;
+                    item.value = -1;
+                }
+                item.stats.push_back({stat.label, amount, {}, stat.icon, 0, delta});
+            }
+            const float center = !quoted ? cx : cx + (after ? 1 : -1) * (cardW + gap) / 2;
+            const std::string_view heading = quoted ? std::string_view(after ? frame.afterLabel : frame.beforeLabel) : std::string_view{};
+            if (trade)
+                return fusionui::fo76::TitledItemCard(item, center * Scale(), cardBottom * Scale(), row.threshold, heading) / Scale();
+            const float y = fusionui::screens::ItemCard(item, center * Scale(), cardBottom * Scale(),
+                fusionui::screens::CardLook::Trade, row.threshold) / Scale();
+            Text(center, y - 26, 18, heading, accent, Align::Center, true, cardW);
+            return y;
+        };
+        const float beforeTop = card(false);
+        const float cardY = !quoted ? beforeTop : std::min(beforeTop, card(true)), mid = (cardBottom + cardY) / 2;
+        Text(cx, trade ? 100.0F : top, 21, row.name, accent, Align::Center, true, area);
+        const auto display = ImGui::GetIO().DisplaySize;
+        if (display.x > 0 && display.y > 0) {
+            const auto center = At(cx, ((trade ? 100.0F : top) + cardY + 8) / 2);
+            input.modelX = center.x / display.x;
+            input.modelY = center.y / display.y;
+            input.modelSize = Px(std::min(264.0F, cardY - (trade ? 100.0F : top) - 94)) / display.y;
+        }
+        if (quoted) {
+            const float x0 = cx - gap / 2 + 9, x1 = cx + gap / 2 - 22;
+            const float delta = std::round(row.after * 100) - std::round(row.condition * 100);
+            Text(cx, mid - 53, 18, std::format("{:+.0f}%", delta), fusionui::screens::Delta{}.Ink(), Align::Center, true, gap - 8);
+            Box(x0, mid - 19, x1 - x0, 38, IM_COL32(0, 0, 0, 150));
+            const auto pay = fusionhud::i18n::Text("$FusionHUD_YouPay", "You pay");
+            const float center = (x0 + x1) / 2;
+            const float labelW = std::min(TextWidth(14, pay, true), x1 - x0 - 20);
+            Line(x0, mid - 19, center - labelW / 2 - 5, mid - 19, ink, 2);
+            Line(center + labelW / 2 + 5, mid - 19, x1, mid - 19, ink, 2);
+            Text(center, mid - 28, 14, pay, ink, Align::Center, true, x1 - x0 - 20);
+            Line(x0, mid + 19, x1, mid + 19, ink, 2);
+            Line(x0, mid - 19, x0, mid + 19, ink, 2);
+            kit::Canvas()->AddTriangleFilled(At(x1, mid - 24), At(x1 + 15, mid), At(x1, mid + 24), ink);
+            const auto& amount = row.price.empty() ? row.value : row.price;
+            const float icon = frame.currencyIcon.empty() ? 0.0F : 21.0F;
+            const float amountW = x1 - x0 - icon - 8;
+            const float start = center - (std::min(TextWidth(18, amount, true), amountW) + icon) / 2;
+            cap(start + 8, mid + 4, ink);
+            Text(start + icon, TextTop(mid - 12, 32, 18, true), 18, amount, ink, Align::Left, true, amountW);
+        }
+
+    }
+    input.hint = ScreenHints(hints, ink, armed);
+    if (!armed) return {};
+    if (trade && ImGui::GetIO().WantTextInput) return {};
+    if (!trade) input.accept |= nav.accept;
+    input.cancel = nav.cancel;
     return input;
 }
 

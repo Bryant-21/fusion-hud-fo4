@@ -171,6 +171,7 @@ namespace fusionhud::pipboylist {
                 out.SetMember("search", Value(options.search));
                 out.SetMember("sort", Value(static_cast<std::uint32_t>(order.sort)));
                 out.SetMember("descending", Value(order.descending));
+                out.SetMember("pageSize", Value(static_cast<std::uint32_t>(options.pageSize)));
                 out.SetMember("folders", Value(options.folders));
                 out.SetMember("foldersLast", Value(options.foldersLast));
                 // Read tracking: rows carry readMark (1 read, 2 marked); a read row draws at readAlpha.

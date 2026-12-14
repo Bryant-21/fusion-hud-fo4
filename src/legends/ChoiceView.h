@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+namespace fusionhud::repair { struct Frame; struct ServiceList; }
 namespace fusionhud::legends::view {
 struct Row {
     std::string label, value;
@@ -21,11 +22,13 @@ struct Input {
     int hint = -1;
     bool accept{}, cancel{}, next{};
     int dx{};
+    float modelX{}, modelY{}, modelSize{};
 };
 
 Input Draw(const Screen& screen, int& selected, std::span<const fusionui::fo4::Hint> hints, bool armed);
 // FNV's levelup_menu.xml / trait_menu.xml layout; `status` is the point counter under the description.
 Input DrawChoice(const Screen& screen, int& selected, std::span<const fusionui::fo4::Hint> hints, bool armed);
+Input DrawService(const fusionhud::repair::Frame& frame, fusionhud::repair::ServiceList& state, int& selected, std::span<const fusionui::fo4::Hint> hints, bool armed);
 struct AllocateRow {
     std::string label;
     int value{};

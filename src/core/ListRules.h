@@ -114,7 +114,9 @@ namespace fusionhud::lists {
         bool descending{};
         bool operator==(const Order&) const = default;
     };
-    inline Order Click(Order order, Sort sort) { return {sort, order.sort == sort ? !order.descending : sort >= Sort::Weight}; }
+    inline Order Click(Order order, Sort sort) { const bool first = sort >= Sort::Weight;
+        if (order.sort != sort) return {sort, first};
+        return order.descending == first ? Order{sort, !first} : Order{}; }
     // Indexed by Sort.
     using Columns = std::array<bool, kSortCount>;
     inline constexpr Columns kAllColumns = [] {
@@ -137,14 +139,14 @@ namespace fusionhud::lists {
         return pool;
     }
     inline constexpr std::size_t kColumnsPerPage = 3;
-    inline std::size_t ColumnPages(std::span<const Sort> pool) { return std::max<std::size_t>(1, (pool.size() + kColumnsPerPage - 1) / kColumnsPerPage); }
-    inline std::span<const Sort> PageColumns(std::span<const Sort> pool, std::size_t page) {
-        const auto first = std::min(page % ColumnPages(pool) * kColumnsPerPage, pool.size());
-        return pool.subspan(first, std::min(kColumnsPerPage, pool.size() - first));
+    inline std::size_t ColumnPages(std::span<const Sort> pool, std::size_t limit = kColumnsPerPage) { return std::max<std::size_t>(1, (pool.size() + limit - 1) / limit); }
+    inline std::span<const Sort> PageColumns(std::span<const Sort> pool, std::size_t page, std::size_t limit = kColumnsPerPage) {
+        const auto first = std::min(page % ColumnPages(pool, limit) * limit, pool.size());
+        return pool.subspan(first, std::min(limit, pool.size() - first));
     }
-    inline std::size_t PageOf(std::span<const Sort> pool, Sort sort, std::size_t page) {
+    inline std::size_t PageOf(std::span<const Sort> pool, Sort sort, std::size_t page, std::size_t limit = kColumnsPerPage) {
         const auto found = std::ranges::find(pool, sort);
-        return found == pool.end() ? page : static_cast<std::size_t>(found - pool.begin()) / kColumnsPerPage;
+        return found == pool.end() ? page : static_cast<std::size_t>(found - pool.begin()) / limit;
     }
     inline Order Next(Order order, std::span<const Sort> pool) {
         std::vector<Sort> modes{Sort::Game, Sort::Name};
@@ -318,6 +320,7 @@ namespace fusionhud::lists {
         Sort sort{Sort::Game};
         Columns columns{kAllColumns};
         ColumnNames names;
+        std::size_t pageSize{5};
         bool dividers{}, radBadge{true}, favoriteNumbers{true};
         bool cardDps{true}, cardValuePerWeight{true}, cardFormId{};
         float iconScale{1};
@@ -351,6 +354,7 @@ namespace fusionhud::lists {
             for (auto column = static_cast<std::size_t>(Sort::Weight); column < kSortCount; ++column)
                 out.columns[column] = ini.GetBool("ItemLists", kSwitches[column], true);
             out.names = ParseColumnNames(ini.GetString("ItemLists", "sColumnNames", std::string()));
+            out.pageSize = static_cast<std::size_t>(std::clamp<std::int64_t>(ini.GetInt("ItemLists", "iColumnsPerPage", 5), 3, 6));
             out.dividers = ini.GetBool("ItemLists", "bColumnDividers", false);
             out.radBadge = ini.GetBool("ItemLists", "bRadBadge", true);
             out.favoriteNumbers = ini.GetBool("ItemLists", "bFavoriteNumbers", true);

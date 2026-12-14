@@ -175,7 +175,7 @@ namespace fusionhud::transfer {
     }
 
     // Complete: accept the one-item offer a per-item barter just made (and drop it again if the engine refused).
-    enum class Command { Transfer, Complete, AcceptTrade, ResetTrade, TakeAll, YButton, ToggleEquip, Lock, Sort, Tab, Focus, Quantity, Inspect, Exit, Bulk, Invest };
+    enum class Command { Transfer, Complete, AcceptTrade, ResetTrade, TakeAll, YButton, ToggleEquip, Lock, Sort, Tab, Focus, Quantity, Inspect, Exit, Bulk, Invest, Repair };
     // A selection move or a quantity change only updates the pickpocket odds; rebuilding both lists for each made
     // scrolling a large inventory stutter.
     inline bool ChangesRows(Command command) { return command != Command::Focus && command != Command::Quantity; }
@@ -202,6 +202,7 @@ namespace fusionhud::transfer {
         std::size_t page{};
         bool plainCurrency{};
         Columns columns{};
+        std::size_t pageSize{};
         bool cells{}, iconColors{};
         bool operator==(const PanelKey&) const = default;
     };
@@ -362,7 +363,7 @@ namespace fusionhud::transfer {
         return field >= 0 && field < static_cast<int>(keys.size()) ? keys[static_cast<std::size_t>(field)] : keys[0];
     }
 
-    enum class Action { None, Transfer, TakeAll, EquipOrStore, Lock, Sort, Inspect, Exit, TransferUnused, TransferAid, ToPlayer, ToContainer, Invest, AcceptTrade, ResetTrade };
+    enum class Action { None, Transfer, TakeAll, EquipOrStore, Lock, Sort, Inspect, Exit, TransferUnused, TransferAid, ToPlayer, ToContainer, Invest, AcceptTrade, ResetTrade, Repair };
 
     struct HintSpec {
         std::uint32_t pad;
