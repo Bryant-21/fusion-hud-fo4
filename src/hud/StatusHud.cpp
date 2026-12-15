@@ -1519,7 +1519,10 @@ void Track(std::uint64_t token)
     static REL::Relocation<void**> caster{ids::ViewCaster::Singleton};
     static REL::Relocation<RE::ObjectRefHandle* (*)(void*, RE::ObjectRefHandle*)> pick{ids::ViewCaster::QActivatePickRef};
     RE::ObjectRefHandle handle;
-    if (*caster) pick(*caster, &handle);
+    if (*caster) {
+        const auto* result = pick(*caster, &handle);
+        if (result && result != &handle) handle = *result;
+    }
     // FO4 reds the stock rollover when activating the crosshair's reference is a crime (the "Steal" verb's own test).
     const auto picked = handle.get();
     const bool crime = picked && picked->IsCrimeToActivate();
@@ -2062,10 +2065,11 @@ fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, con
             frame.hold = hud::Hold{.title = capture.rolloverName, .action = capture.holdAction, .key = capture.holdKey, .progress = holdProgress,
                                    .secondKey = capture.secondKey, .secondAction = capture.secondAction, .crime = CrimeToActivate(),
                                    .pad = capture.holdPad, .secondPad = capture.secondPad};
-            frame.hold->extra = RolloverExtras();
+            if (!capture.holdAction.empty() || !capture.secondAction.empty()) frame.hold->extra = RolloverExtras();
             fadingHold = frame.hold;
         }
     } else fadingHold.reset();
+    if (frame.hold && (conversationMode || menurefs::IsOpen("DialogueMenu"))) frame.hold->extra.clear();
     ApplyContextual(frame, capture, delta);
     return frame;
 }
@@ -2079,6 +2083,7 @@ struct Rollover {
 
 std::vector<fusionui::screens::hud::RolloverHint> RolloverExtras()
 {
+    if (conversationMode || menurefs::IsOpen("DialogueMenu")) return {};
     if (rollover.extras) return *rollover.extras;
     const auto pick = ActivatePick();
     auto hints = pull::RolloverHints(pick.get());
@@ -2282,6 +2287,7 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
         const auto* open = stock.quickLoot->hints.empty() ? nullptr : &stock.quickLoot->hints.front();
         extras.itemHover = hudrules::QuickLootPrompt(stock.quickLoot->title, open ? std::string_view{open->key} : std::string_view{},
                                                      open ? open->pad : hud::kNoPad);
+        if (open) extras.itemHover->extra = RolloverExtras();
         leases.quickLoot = true;
     } else if (quickLootEnabled && stock.quickLoot) {
         hud::QuickLoot loot{.title = stock.quickLoot->title, .selected = -1,
@@ -2328,6 +2334,16 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
         loot.search = quickloot::SearchText();
         loot.searching = quickloot::Searching();
         for (const auto& hint : stock.quickLoot->hints) loot.hints.push_back({hint.key, hint.label, hint.pad});
+        // Workbench activation uses QuickContainerWidget even when it has no inventory rows.
+        if (!loot.hints.empty()) {
+            for (const auto& extra : RolloverExtras()) {
+                if (extra.progress >= 0 || std::ranges::any_of(loot.hints, [&](const auto& own) {
+                        return (!extra.key.empty() && own.key == extra.key) ||
+                               (extra.pad != hud::kNoPad && own.pad == extra.pad);
+                    })) continue;
+                loot.hints.push_back({extra.key, extra.action, extra.pad});
+            }
+        }
         loot.statsCard = quickLootStats;
         loot.pageRows = lists::Settings().quickLootRows;
         loot.fit = quickLootFit;
@@ -2366,7 +2382,7 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
             item.secondAction = stock.hoverSecondHint->label;
             item.secondPad = stock.hoverSecondHint->pad;
         }
-        item.extra = RolloverExtras();
+        if (stock.hoverHint || stock.hoverSecondHint) item.extra = RolloverExtras();
         extras.itemHover = std::move(item);
         leases.rollover = itemPromptUp = true;
     } else {
