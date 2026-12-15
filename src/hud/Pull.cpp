@@ -501,13 +501,25 @@ namespace fusionhud::pull {
                                                                 FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, workbench) && hint->workbench != 0,
                                                                 FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, keyboard) ? hint->keyboard : 0});
                                        }};
+        BenchMode bench;
         const auto merged = providers::Merge<FUSIONHUD_InspectFrame>(providers::Snapshot(), fields, [&](const P& p, FUSIONHUD_InspectFrame& out) {
             if (!p.inspectFrame) return false;
             host.provider = Copy(p.name);
             p.inspectFrame(p.user, &subject, &out, &sink);
+            if (subject.workbench && bench.provider.empty() && out.bench) {
+                const auto& b = *out.bench;
+                BenchMode mode{host.provider, Copy(b.corner), Copy(b.header), Copy(b.primary), Copy(b.secondary),
+                               b.primaryEnabled != 0, b.secondaryEnabled != 0, {}};
+                for (uint32_t i = 0; b.costs && i < b.count && i < 128; ++i) {
+                    const auto& c = b.costs[i];
+                    mode.rows.push_back({Copy(c.name) + " " + std::to_string(c.have) + "/" + std::to_string(c.need),
+                                         c.have < c.need, b.tagged && b.tagged[i] != 0});
+                }
+                bench = std::move(mode);
+            }
             return true;
         });
-        return {(merged.set & FUSIONHUD_INSPECT_HIDE) && merged.hide, std::move(host.rows)};
+        return {(merged.set & FUSIONHUD_INSPECT_HIDE) && merged.hide, std::move(host.rows), std::move(bench)};
     }
 
     void PressInspectHint(const std::string& provider, const std::string& id) {

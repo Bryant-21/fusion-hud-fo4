@@ -343,6 +343,7 @@ namespace fusionhud::repair {
                 fusionui::fo4::BeginMenu("##fusionhud-repair", 0.0F, fusionui::fo4::kFo76Stage);
                 const auto press = fusionui::screens::ConfirmPanel({.header = frame_.title, .before = frame_.before, .options = options,
                                                                     .notice = frame_.notice, .confirm = confirm.c_str(),
+                                                                    .alt = frame_.alternateLabel.empty() ? nullptr : frame_.alternateLabel.c_str(),
                                                                     .alt2 = kit.empty() ? nullptr : kit.c_str(), .cancel = cancel.c_str()},
                                                                    selected_, fusionui::fo4::ReadNav(), frame_.conditionThreshold);
                 fusionui::fo4::EndMenu();
@@ -350,6 +351,7 @@ namespace fusionhud::repair {
                 using Press = fusionui::screens::RepairPress;
                 if (press == Press::Cancel) Send(owner, frame_.revision, "close", 0);
                 else if (press == Press::Confirm && CanRepair(frame_, selected_)) Send(owner, frame_.revision, "repair", static_cast<std::uint32_t>(selected_));
+                else if (press == Press::Alt && !frame_.alternateLabel.empty()) Send(owner, frame_.revision, "alternate", 0);
                 else if (press == Press::Alt2) Send(owner, frame_.revision, "kit", 0);
             }
 
@@ -383,6 +385,8 @@ namespace fusionhud::repair {
             const bool confirm = FUSIONHUD_HAS(FUSIONHUD_RepairFrame, &c, ways);
             if (confirm) {
                 frame.confirm = c.confirm != 0;
+                if (frame.confirm && FUSIONHUD_HAS(FUSIONHUD_RepairFrame, &c, alternateLabel))
+                    frame.alternateLabel = codec::Text(c.alternateLabel);
                 frame.before = c.before;
                 if (FUSIONHUD_HAS(FUSIONHUD_RepairFrame, &c, conditionThreshold)) frame.conditionThreshold = c.conditionThreshold;
                 frame.kitCount = c.kitCount;

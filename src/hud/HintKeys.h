@@ -1,7 +1,18 @@
 #pragma once
 #include "core/HintKeys.h"
+#include <bitset>
 
 namespace fusionhud::hintkeys {
+    class MenuLetters {
+    public:
+        using Keys = std::bitset<128>;
+        static bool Allowed();
+        bool Event(std::uint32_t key);
+        Keys Sample(Keys assigned);
+    private:
+        Keys tracked_, held_, pending_;
+    };
+
     // The keyboard keys the open menus read through the control map.
     std::vector<std::uint32_t> MenuKeys();
     bool Typing();

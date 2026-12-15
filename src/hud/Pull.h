@@ -157,9 +157,16 @@ namespace fusionhud::pull {
         std::uint32_t keyboard{};  // 0: the provider reads its own key and pad button
         bool operator==(const InspectHint&) const = default;
     };
+    struct BenchMode {
+        struct Row { std::string name; bool missing, tagged; };
+        std::string provider, corner, header, primary, secondary;
+        bool primaryEnabled{}, secondaryEnabled{};
+        std::vector<Row> rows;
+    };
     struct InspectFrame {
         bool hide{};
         std::vector<InspectHint> hints;
+        BenchMode bench;
     };
     InspectFrame InspectFrameOf(const FUSIONHUD_InspectSubject& subject);
     void PressInspectHint(const std::string& provider, const std::string& id);

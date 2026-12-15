@@ -726,6 +726,8 @@ typedef struct FUSIONHUD_RepairFrame {
     /* Nonempty localized hint opts into repairAction("barter") after discard confirmation.
        The provider closes its window and opens barter for its own vendor. */
     const char* barterLabel;
+    /* Optional confirm-panel action. A nonempty label enables repairAction("alternate") without closing. */
+    const char* alternateLabel;
 } FUSIONHUD_RepairFrame;
 
 /* ---- Inspect card (UI thread: ExamineMenu's frame) ---- */
@@ -800,9 +802,20 @@ typedef struct FUSIONHUD_InspectHintSink {
 
 /* `hide` takes the card off screen for now (the provider's own dialog shows over Inspect). */
 enum { FUSIONHUD_INSPECT_HIDE = 1u };
+/* Optional inventory-level workbench mode. Rows are copied before the next provider.
+   Primary and secondary replace the stock Activate and Rename actions. */
+typedef struct FUSIONHUD_BenchMode {
+    const char *corner, *header, *primary, *secondary;
+    int32_t primaryEnabled, secondaryEnabled;
+    uint32_t count;
+    const FUSIONHUD_RepairCost* costs;
+    const int32_t* tagged;
+} FUSIONHUD_BenchMode;
+
 typedef struct FUSIONHUD_InspectFrame {
     uint32_t size, set;
     int32_t hide;
+    const FUSIONHUD_BenchMode* bench;
 } FUSIONHUD_InspectFrame;
 
 /* ---- Item lists (Pip-Boy inventory, transfer window, quick loot, workbench; main thread) ---- */

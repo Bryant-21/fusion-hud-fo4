@@ -16,6 +16,8 @@
 #include "RE/H/HUDMenuUtils.h"
 #include "fusionui/Common.h"
 #include "hud/HintKeys.h"
+#include "lists/Typing.h"
+#include "repair/Repair.h"
 #include "hud/InputHandlers.h"
 
 #include <RE/C/ControlMap.h>
@@ -38,6 +40,14 @@ struct Pending {
 };
 std::mutex g_mutex;
 std::optional<Pending> g_pending;
+hintkeys::MenuLetters g_letters;
+
+bool LettersAllowed()
+{
+    return hintkeys::MenuLetters::Allowed() && !repair::Showing() &&
+           !lists::typing::Active(lists::typing::Target::Pipboy);
+}
+
 std::vector<pull::Hotkey> g_hotkeys;  // this frame's hints, for the input thread
 std::vector<hotkeypads::Pad> g_pads;  // what the pad fires now: [0] the view switch, [i] hint i - 1; empty: nothing
 std::atomic_uint64_t g_generation{};
@@ -419,10 +429,27 @@ public:
             Value args[]{entries, Value(HintColor())};
             if (!menuObj.Invoke("SetHints", nullptr, args, 2)) Hide();
         }
+        hintkeys::MenuLetters::Keys assigned;
+        if (focused && !pending && menuObj.IsObject() && uiMovie && LettersAllowed())
+            for (const auto& key : hotkeys)
+                if (ReadsKey(key) && key.enabled && key.keyboard >= 'A' && key.keyboard <= 'Z')
+                    assigned.set(key.keyboard);
+        std::optional<pull::Hotkey> fallback;
         {
             std::lock_guard lock(g_mutex);
+            const auto fire = g_letters.Sample(assigned);
+            if (fire.any())
+                for (const auto& key : hotkeys)
+                    if (ReadsKey(key) && key.enabled && key.keyboard < fire.size() && fire[key.keyboard]) {
+                        fallback = key;
+                        break;
+                    }
             g_hotkeys = std::move(hotkeys);
             g_pads = std::move(pads);
+        }
+        if (fallback && HintsLive(fallback->flags)) {
+            spdlog::info("Pip-Boy key fallback {}: {} {}", fallback->key, fallback->provider, fallback->id);
+            Press(*fallback);
         }
         WaitForGameplay();
         if (RE::UI::GetSingleton() && !menurefs::IsOpen<RE::PipboyMenu>() && !IsPending()) Hide();
@@ -492,6 +519,7 @@ public:
                 {
                     std::lock_guard lock(g_mutex);
                     g_pending.reset();
+                    g_letters.Sample({});
                 }
                 if (auto* queue = RE::UIMessageQueue::GetSingleton()) queue->AddMessage(kName, RE::UI_MESSAGE_TYPE::kShow);
             } else if (!IsPending()) {
@@ -536,11 +564,13 @@ public:
             std::lock_guard lock(g_mutex);
             for (const auto& hotkey : g_hotkeys)
                 if (hotkey.enabled && (hotkey.flags & (FUSIONHUD_HOTKEY_STAT | FUSIONHUD_HOTKEY_KEYBOARD)) && hotkey.keyboard && hotkey.keyboard == code) {
+                    if (ReadsKey(hotkey) && !g_letters.Event(code)) return;
                     pressed = hotkey;
                     break;
                 }
         }
         if (!pressed || !HintsLive(pressed->flags) || (ReadsKey(*pressed) && hintkeys::Typing())) return;
+        if (ReadsKey(*pressed) && code >= 'A' && code <= 'Z' && !LettersAllowed()) return;
         Press(*pressed);
         writable->disabled = true;
         swallow_.Fired(code, event->QReleased());

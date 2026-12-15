@@ -1,4 +1,6 @@
 #include "pch.h"
+#include "inspect/BenchMode.h"
+#include "repair/Repair.h"
 #include "hud/ButtonBar.h"
 #include "core/ContextualHud.h"
 #include "core/HintBarMirror.h"
@@ -116,6 +118,11 @@ namespace fusionhud::buttonbar {
                 if (read.visible) {
                     read.text = stock::String(hint, "ButtonText");
                     read.pcKey = stock::String(hint, "PCKey");
+                    if (inspect::benchActive) {
+                        const auto key = hintbar::BareKey(read.pcKey);
+                        if (inspect::benchAlternate && (key == "E" || key == "T")) read.visible = false;
+                        else if (key == "E") read.pcKey = inspect::ActivateLabel();
+                    }
                     read.secondaryPcKey = stock::String(hint, "SecondaryPCKey");
                     std::tie(read.controller, read.secondaryController) = stock::PadNames(hint);
                     read.disabled = stock::Flag(hint, "ButtonDisabled");
@@ -222,6 +229,10 @@ namespace fusionhud::buttonbar {
                     }
                 extraPress = g_extraPress;
             }
+            if (inspect::benchAlternate && repair::Showing()) {
+                press.reset();
+                pressExtra.reset();
+            }
             const int slot = pressExtra ? *pressExtra / kSlotStride : -1;
             const bool extraPressed = slot >= 0 && slot < buttonbar::kExtraSlots && rule.mirror && extraPress[slot];
             if (extraPressed) extraPress[slot](*pressExtra % kSlotStride);
@@ -237,7 +248,26 @@ namespace fusionhud::buttonbar {
             // Under a message box the Pip-Boy's own hint row stays empty too.
             g_mirroring = shown || messageBox;
             const auto translate = [](std::string_view key) { return fusionframework::translations::Translate(key); };
-            Publish(shown ? hintbar::Merge(hintbar::Mirror(stockHints, translate), extra) : std::vector<hintbar::Hint>{});
+            auto hints = shown ? hintbar::Merge(hintbar::Mirror(stockHints, translate), extra) : std::vector<hintbar::Hint>{};
+            if (shown && inspect::benchAlternate) {
+                // Move whole hints so each click retains its provider and action index.
+                auto before = std::find_if(hints.begin(), hints.end(), [](const auto& hint) {
+                    return hint.stock < 0 || hint.key == "TAB" || hint.key == "Tab";
+                });
+                for (const auto& key : {inspect::ActivateLabel(), std::string{"T"}}) {
+                    const auto action = std::find_if(before, hints.end(), [&](const auto& hint) {
+                        return hint.extra >= 0 && hint.key == key;
+                    });
+                    if (action != hints.end()) before = std::rotate(before, action, action + 1);
+                }
+            }
+            if (shown && inspect::benchActive) {
+                const auto back = std::ranges::find_if(hints, [](const auto& hint) {
+                    return hint.stock >= 0 && (hint.key == "TAB" || hint.key == "Tab");
+                });
+                if (back != hints.end()) std::rotate(back, back + 1, hints.end());
+            }
+            Publish(std::move(hints));
             g_opener.Step(g_overlay);
         }
 
