@@ -193,7 +193,8 @@ namespace fusionhud::config {
             Choice{"text", Text("$FusionHUD_OptCndText", "Text Only")},
             Choice{"both", Text("$FusionHUD_OptCndBoth", "Icon and Text")},
             Choice{"none", Text("$FusionHUD_OptCndNone", "Neither")}};
-        constexpr std::array conditionStyles{Choice{"bar", Text("$FusionHUD_OptBar", "Bar")}, Choice{"weapon", Text("$FusionHUD_OptWeapon", "Weapon")}};
+        constexpr std::array conditionStyles{Choice{"bar", Text("$FusionHUD_OptBar", "Bar")}, Choice{"weapon", Text("$FusionHUD_OptWeapon", "Weapon")},
+                                             Choice{"nv", Text("$FusionHUD_OptNewVegas", "New Vegas")}};
         constexpr std::array weaponCondition{
             Pick("WeaponCondition", "sStyle", Text("$FusionHUD_OptConditionDisplay", "Condition Display"), Text("$FusionHUD_OptWeaponCondition_sStyle_Help", "Show condition as the style's bar, or as a picture of the weapon that darkens."),
                  "bar", conditionStyles),
