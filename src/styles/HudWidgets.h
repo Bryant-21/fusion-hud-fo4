@@ -118,6 +118,9 @@ namespace fusionui::styles::hudDraw {
     inline float NoticeTop(float preferred, NoticeGroup group = NoticeGroup::Notices) {
         return common::ContextSlot<core::hud::styles::NoticeReservations>().Top(ImGui::GetFrameCount(), preferred, group);
     }
+    inline float BelowClock(bool right, float preferred) {
+        return common::ContextSlot<core::hud::styles::ClockReservation>().Below(ImGui::GetFrameCount(), right, preferred);
+    }
     // Kept in screen pixels: the card's part and the notice's part can sit under different transforms (4:3, a moved part).
     inline void NoticeCard(float top, float right, float bottom) {
         const auto pixel = At(right, top);

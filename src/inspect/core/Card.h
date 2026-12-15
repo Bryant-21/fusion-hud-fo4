@@ -1,4 +1,5 @@
 #pragma once
+#include "core/WeaponDps.h"
 #include "fusionui/Abi.h"
 #include "fusionui/screens/Inventory.h"
 
@@ -49,6 +50,7 @@ namespace fusionhud::inspect {
         // The engine's own number, before stock formatting; absent when the row sent text.
         std::optional<double> number;
         std::vector<Component> components;
+        std::string icon;  // before the value
     };
 
     // DamageIcon's type for damage over time that no resistance covers.
@@ -97,6 +99,7 @@ namespace fusionhud::inspect {
         // Items in the selected stack; above one the card adds a stack weight row.
         int count{1};
         bool setItem{}, setActive{};
+        double fireRateMult{kFireRateMult};
     };
 
     struct RowPart {
@@ -126,6 +129,7 @@ namespace fusionhud::inspect {
         double duration{};
         std::vector<Component> components;
         std::optional<double> number;  // the engine's own value, before formatting
+        std::string icon;
     };
 
     struct StarredLine {

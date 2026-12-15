@@ -231,7 +231,7 @@ void PlaceScreen()
         }
     }
     if (screenShade) {
-        screenShade->SetAppCulled(!fullscreen || !options.blackBackground || options.solidBlack);
+        screenShade->SetAppCulled(!options.blackBackground || options.solidBlack);
         screenShade->local = shadeBase;
         screenShade->local.scale *= placement.scale;
         screenShade->local.translate = pivot + (shadeBase.translate - pivot) * placement.scale;

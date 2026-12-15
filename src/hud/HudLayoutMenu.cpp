@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "hud/HudLayoutMenu.h"
 #include "hud/Client.h"
+#include "hud/ClockWidget.h"
 #include "hud/SettingsMenu.h"
 #include "fusionui/Common.h"
 #include "fusionui/Icons.h"
@@ -59,6 +60,7 @@ void Register() { fusionui::Register(menu, {.name = "FusionHUDLayout", .modal = 
 
 void Open()
 {
+    clockwidget::Sync();  // turned on a moment ago with the game paused, it is listed already
     fusionui::Close(settingsmenu::Page());
     OpenWhenClosed(settingsmenu::Page(), menu, "opened");
 }

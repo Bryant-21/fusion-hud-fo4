@@ -92,6 +92,7 @@ struct LootRow {
     // QuickContainerItemData flags (FO4's names).
     bool favorite{}, legendary{}, tagged{}, better{}, quest{}, setItem{};
     float condition{-1};
+    float conditionThreshold{};
     std::string iconKey;
     double weight{-1}, value{-1};
     int glyph{-1};  // iconclass::Glyph (B21IconType); < 0 none
@@ -109,6 +110,7 @@ struct QuickLoot {
     std::vector<LootRow> rows;
     std::vector<Hint> hints;
     bool bracketed{true};
+    bool chilled{};  // a food mod's fridge icon beside the name
 };
 
 // HUDMenu's centre and world-marker clips the extras replace. A part whose stock clips are missing or renamed
@@ -121,6 +123,7 @@ struct Extras {
     std::optional<QuickLoot> quickLoot;
     // The rollover (activate prompt) while it shows; whether an item is under the crosshair is hoveritem::Read's.
     bool hoverShown{}, hoverTagged{};
+    float hoverCondition{-1};  // a condition mod's own bar in it
     std::string hoverName;
     std::optional<Hint> hoverHint, hoverSecondHint;
 };
@@ -178,7 +181,8 @@ std::optional<Capture> Read(Scaleform::GFx::Value& root, Scaleform::GFx::Value* 
 bool StockParts(Scaleform::GFx::Value& clip, int levels, std::vector<Scaleform::GFx::Value>& out);
 // The children of HUDCrosshair_mc's colour-quad clips (CrosshairClips_mc and the four ticks), not the clips: FO4
 // composites the HUD only inside those quads, and HUDFramework hosts its widgets under the crosshair and stretches the
-// quads over them. False when a clip is missing.
-bool CrosshairArt(Scaleform::GFx::Value& crosshair, std::vector<Scaleform::GFx::Value>& out);
+// quads over them. A clip another mod made inside CrosshairClips_mc (AAF puts its whole window there) is left alone.
+// False when a clip is missing, or when neither HUDFramework (`hosting`) nor such a clip is there to spare.
+bool CrosshairArt(Scaleform::GFx::Value& crosshair, bool hosting, std::vector<Scaleform::GFx::Value>& out);
 Extras ReadExtras(Scaleform::GFx::Value& root, Found& found);
 }

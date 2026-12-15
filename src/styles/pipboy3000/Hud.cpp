@@ -1,3 +1,6 @@
+#include "styles/WeaponPart.h"
+#include "styles/ConditionPresentation.h"
+#include "styles/ConditionFill.h"
 #include "styles/pipboy3000/Hud.h"
 #include "core/HudStyles.h"
 #include "hud/HudRules.h"
@@ -129,16 +132,18 @@ namespace fusionui::styles::pipboy3000 {
             Anchor(Edge::Right);
             if (health.radiation || health.radsGained > 0) {
                 const auto red = Fade(RadsInk(palette), radsAlpha);
-                Ruler(979, 1238, 35, health.rads, true, red);
+                const float drop = BelowClock(true, 0);
+                Ruler(979, 1238, 35 + drop, health.rads, true, red);
                 if (health.radsGained > 0) {
-                    Text(1232, 60, 15, fusionhud::i18n::Text("$RADS", "RADS"), red, Align::Right);
-                    Text(1232 - TextWidth(15, fusionhud::i18n::Text("$RADS", "RADS")) - 4, 52, 27, std::format("+{}", health.radsGained), red, Align::Right);
+                    Text(1232, 60 + drop, 15, fusionhud::i18n::Text("$RADS", "RADS"), red, Align::Right);
+                    Text(1232 - TextWidth(15, fusionhud::i18n::Text("$RADS", "RADS")) - 4, 52 + drop, 27, std::format("+{}", health.radsGained), red, Align::Right);
                 }
             }
         });
     }
 
     void RightGroup(const Right& right, const Palette& palette, float alpha, const Fades& fades) {
+        const fusionui::styles::ConditionPresentation display(right, false, true);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Weapon);
         Shadowed([&] {
@@ -170,20 +175,34 @@ namespace fusionui::styles::pipboy3000 {
                 const float size = line.size() > 10 ? 17.0F : 22.0F;
                 Text(1232, 667 + (22 - size) / 2, size, line, Fade(palette.hud, alpha * fades.ammo), Align::Right);
                 if (!right.equippedArt.empty()) {
+                    fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                     const float x1 = 1232 - TextWidth(size, line) - 6;
                     ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, 1116, 664, x1, 690), 664, x1, 690,
                                  Fade(palette.hud, alpha * fades.ammo));
                 }
             }
-            ink = Fade(palette.hud, alpha * fades.condition);
-            if (right.condition >= 0) Text(956, 670, 15, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink);
-            for (const auto& span : screens::hud::ConditionSpans(right, 1001, 1103, 6)) {
-                const auto look = screens::hud::ConditionMeter(span.condition);
-                if (span.art) {
-                    ConditionArt(*span.art, span.condition, span.x0, 664, span.x1, 688, ink);
-                } else {
-                    Segments(span.x0, 673, span.x1 - span.x0, look.fill, ink, 12);
-                    if (look.overRepaired) Art("fnv.hud.repair_pips", span.x0, 663, span.x1 - span.x0, 9, ink);
+            if (right.condition >= 0) {
+                fusionhud::weaponlayout::Part layer(fusionhud::weaponlayout::Slot::Condition);
+                ink = Fade(palette.hud, alpha * fades.condition);
+                if (display.icon) Weapon(right, 1001 - (display.swap && !display.percent.empty() ? 88 : display.text ? 61 : 17), 679, 22, ink);
+                if (!display.percent.empty()) Text(display.swap ? 997 : 1103, display.swap ? 670 : 691, 15, display.percent, ink, Align::Right, true, display.swap ? 74.0F : 100.0F);
+                if (display.text) {
+                    const auto label = fusionhud::i18n::Text("$ItemInfo_CND", "CND");
+                    if (display.swap) Text(1103, 691, 15, label, ink, Align::Right, true, 70);
+                    else Text(956, 670, 15, label, ink);
+                }
+                for (const auto& span : screens::hud::ConditionSpans(right, 1001, 1103, 6)) {
+                    const auto look = screens::hud::ConditionMeter(span.condition);
+                    if (span.art) {
+                        ConditionArt(*span.art, span.condition, span.x0, 664, span.x1, 688, ink);
+                    } else if (span.threshold > 0 && !look.overRepaired) {
+                        // A continuous bar: the ticks' own gaps would hide the notch.
+                        Box(span.x0, 673, span.x1 - span.x0, 12, Fade(ink, 0.25F));
+                        fusionui::styles::ConditionFill(kit::Canvas(), At(span.x0, 673), At(span.x1, 685), span.condition, span.threshold, ink, 0);
+                    } else {
+                        Segments(span.x0, 673, span.x1 - span.x0, look.fill, ink, 12);
+                        if (look.overRepaired) Art("fnv.hud.repair_pips", span.x0, 663, span.x1 - span.x0, 9, ink);
+                    }
                 }
             }
             if (right.explosives >= 0) {
@@ -281,7 +300,7 @@ namespace fusionui::styles::pipboy3000 {
                     icons::Draw(list, mark, At(x, y), Px(size * grow), color, 1, false, downward ? std::numbers::pi_v<float> : 0.0F);
                     HeightArrow(list, At, x + 9 * grow, y - 5, y + 5, marker.height, 2, color);
                 } else if (rules::IsPowerArmorIconKey(marker.icon) || (rules::IsMapIconKey(marker.icon) && (!marker.isLocation || compass.locationIcons)))
-                    MarkerIcon(marker.icon, x, middle(692.5F + below, 15), 15 * grow, Fade(color, marker.alpha * UndiscoveredAlpha(marker)));
+                    MarkerIcon(marker.icon, x, middle(688 + below, 15), 15 * grow, Fade(color, marker.alpha * UndiscoveredAlpha(marker)));
                 else if (marker.isLocation) {
                     const float y = 681 + below;
                     list->AddTriangleFilled(place(0, 0, y), place(4.5F, 8, y), place(-4.5F, 8, y), color);
@@ -333,7 +352,7 @@ namespace fusionui::styles::pipboy3000 {
         Shadowed([&] {
             Anchor(Edge::Left);
             const auto [ink, objectiveInk] = core::hud::styles::QuestTrackerInk(palette.hud, alpha);
-            float y = 70;
+            float y = BelowClock(false, 70);
             for (const auto& quest : quests) {
                 if (quest.event) DownIcon("hud.quest", 52, y + 8, 18, ink);
                 else QuestMark(quest, 52, y + 8, 18, ink, std::numbers::pi_v<float>);  // points down, like the world marker

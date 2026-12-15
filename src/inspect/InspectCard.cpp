@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "fusionui/screens/ConditionCards.h"
 #include "inspect/Inspect.h"
 #include "inspect/GameCursor.h"
 #include "inspect/Rename.h"
@@ -40,15 +41,17 @@ namespace fusionhud::inspect {
         constexpr std::array<const char*, 5> kStockElements{"ItemCardList_mc", "CurrentModsBase_mc", "ItemName_tf",
                                                             "LegendaryItemDescription_tf", "ButtonHintBar_mc"};
         // The workbench keeps its lists; the stats card hugs the left edge (the card clamps its width to twice its centre)
-        // and ends at 292 of 1280, clear of the stock list that starts near 308; bottom 611 of 720 like FO4's.
+        // and ends at 292 of 1280, clear of the stock list that starts near 308.
         constexpr float kWorkbenchCardX = 150.0F * 1.5F;
-        constexpr float kWorkbenchCardBottom = 611.0F * 1.5F;
+        // Its last row level with the stock list's sixth: rows 28 apart from 450.6, and the card's 12 margin.
+        constexpr float kWorkbenchCardBottom = (450.6F + 28.0F * 6 + 12.0F) * 1.5F;
 
         // Reading the stock rows and the providers is only worth it for a while after a cheap key changes, while the
         // stock movie settles.
         std::string g_cheapKey;
         std::string g_signature;
         int g_settleFrames{};
+        std::chrono::steady_clock::time_point g_nextCardCheck{};
         constexpr int kSettleFrames = 60;
         bool g_active{};
         bool g_suspended{};
@@ -60,12 +63,14 @@ namespace fusionhud::inspect {
             std::uint64_t revision{};
             bool workbench{};
             bool renaming{};
+            float threshold{};
             fusionui::screens::Item item;
             std::vector<HintText> hints;
         };
         std::mutex g_mutex;
         View g_view;
         fusionui::screens::Item g_item;
+        float g_threshold{};
         std::vector<HintText> g_hints;
         bool g_workbench{};
         bool g_renaming{};
@@ -145,6 +150,9 @@ namespace fusionhud::inspect {
                 source.rightTag = Text(box, "tag");
                 source.rightValue = Text(box, "value");
             }
+            // Native Equipment Condition's card script draws these beside its CND.
+            if (const double rate = Member(row, "necWearRate", -1.0); rate >= 0.0) source.value += std::format(" (x{:.1f})", rate);
+            if (Flag(row, "necFridge", false)) source.icon = "damage.cold";
             return source;
         }
 
@@ -636,6 +644,7 @@ namespace fusionhud::inspect {
             g_view.workbench = g_workbench;
             g_view.renaming = g_renaming;
             g_view.item = g_item;
+            g_view.threshold = g_threshold;
             g_view.hints = g_hints;
             ++g_view.revision;
         }
@@ -676,14 +685,14 @@ namespace fusionhud::inspect {
                 int clicked = -1;
                 // The fo76 style's bench (WorkbenchList.cpp) has its own ITEM STATS place.
                 if (local_.workbench && style::Family() == fusionui::modern::theme::Family::Fallout76)
-                    fusionui::screens::ItemCard(local_.item, 457.2F, 929.8F, fusionui::screens::CardLook::Inspect);
-                else if (local_.workbench) fusionui::screens::ItemCard(local_.item, kWorkbenchCardX, kWorkbenchCardBottom);
+                    fusionui::screens::ItemCard(local_.item, 457.2F, 929.8F, fusionui::screens::CardLook::Inspect, local_.threshold);
+                else if (local_.workbench) fusionui::screens::ItemCard(local_.item, kWorkbenchCardX, kWorkbenchCardBottom, fusionui::screens::CardLook::Inspect, local_.threshold);
                 else if (local_.renaming) {
                     // The stock rename types into ItemName_tf; the card's own title steps aside meanwhile.
                     auto item = local_.item;
                     item.name.clear();
-                    clicked = fusionui::screens::InspectCard(item, hints);
-                } else clicked = fusionui::screens::InspectCard(local_.item, hints);
+                    clicked = fusionui::screens::InspectCard(item, hints, local_.threshold);
+                } else clicked = fusionui::screens::InspectCard(local_.item, hints, local_.threshold);
                 fusionui::fo4::EndMenu();
                 cursor::Draw(frame);
                 if (clicked < 0 || clicked >= static_cast<int>(local_.hints.size())) return;
@@ -783,8 +792,10 @@ namespace fusionhud::inspect {
                 g_cheapKey = cheapKey;
                 g_settleFrames = kSettleFrames;
             }
-            if (g_settleFrames > 0) {
-                --g_settleFrames;
+            const auto now = std::chrono::steady_clock::now();
+            if (g_settleFrames > 0 || (!blocked && now >= g_nextCardCheck)) {
+                if (g_settleFrames > 0) --g_settleFrames;
+                g_nextCardCheck = now + std::chrono::milliseconds(250);
                 auto rows = ReadRows(info);
                 auto mods = ReadMods(menu.menuObj);
                 auto extra = pull::InspectItemOf(subject);
@@ -794,7 +805,7 @@ namespace fusionhud::inspect {
                                              extra.condition.value_or(-1.0F), extra.setItem, extra.setActive, extra.chargeScale,
                                              extra.effects.size(), extra.unique, deltas);
                 for (const auto& effect : extra.effects) signature += std::format("\n{}\t{}\t{}", effect.stars, effect.name, effect.text);
-                if (signature != g_signature) {
+                if (signature != g_signature || g_threshold != extra.conditionThreshold) {
                     g_signature = std::move(signature);
                     if (!menu.inspectMode && workbenches::IsRecipeBench(menu)) ClearComparison(rows);
                     else CompareDamage(rows, OriginalDamage(menu));
@@ -809,6 +820,7 @@ namespace fusionhud::inspect {
                     input.setActive = extra.setActive;
                     for (auto* weapon : {&input.weapon, &input.compareWeapon})
                         if (*weapon) (*weapon)->chargeBonus *= extra.chargeScale;
+                    input.fireRateMult = lists::FireRateMult();
                     auto card = BuildCard(input);
                     RateDerivedRows(card);
                     fusionui::screens::Item item;
@@ -822,6 +834,7 @@ namespace fusionhud::inspect {
                         }
                     AddCardExtras(item, object);
                     g_item = std::move(item);
+                    g_threshold = extra.conditionThreshold;
                     changed = true;
                 }
             }
@@ -924,9 +937,10 @@ namespace fusionhud::inspect {
 
     }
 
-    fusionui::screens::Item StackCard(const Value& cardInfo, const FUSIONHUD_InspectSubject& subject, std::string_view title, int count) {
+    fusionui::screens::Item StackCard(const Value& cardInfo, const FUSIONHUD_InspectSubject& subject, std::string_view title, int count, float& threshold) {
         auto* object = static_cast<RE::TESBoundObject*>(const_cast<void*>(subject.object));
         const auto extra = pull::InspectItemOf(subject);
+        threshold = extra.conditionThreshold;
         const auto label = pull::LabelOf(std::string(title));
         CardInput input{.title = label.text, .rows = ReadRows(cardInfo), .count = std::max(count, 1)};
         if (object) ReadFacts(*object, static_cast<const RE::ExtraDataList*>(subject.extra), input);
@@ -939,6 +953,7 @@ namespace fusionhud::inspect {
         input.setActive = extra.setActive;
         for (auto* weapon : {&input.weapon, &input.compareWeapon})
             if (*weapon) (*weapon)->chargeBonus *= extra.chargeScale;
+        input.fireRateMult = lists::FireRateMult();
         auto card = BuildCard(input);
         RateDerivedRows(card);
         fusionui::screens::Item item;

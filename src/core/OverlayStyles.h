@@ -40,11 +40,12 @@ namespace fusionui::core::hud::styles {
     };
     // 1080-line units, notices over `free`, meters under `floor`; `stood` (0: new card) keeps the text from jumping when a notice goes.
     struct FoundItemPlace { float modelTop, side, textTop; };
-    inline FoundItemPlace PlaceFoundItem(float free, float floor, float textHeight, bool model, float stood = 0) {
+    // `icon`: the room an icon takes over the text.
+    inline FoundItemPlace PlaceFoundItem(float free, float floor, float textHeight, bool model, float stood = 0, float icon = 0) {
         constexpr float kTextTop = 397, kSide = 352, kSmallest = 90, kOver = 184.0F / 352;  // kOver: the model's share over the text
         float side = model ? std::min({kSide, (floor - textHeight - free) / kOver, floor - free, (floor - stood) / (1 - kOver)}) : 0;
         if (side < kSmallest) side = 0;
-        const float textTop = std::min(std::max({kTextTop, stood, free + side * kOver}), floor - textHeight);
+        const float textTop = std::min(std::max({kTextTop, stood, free + side * kOver + icon}), floor - textHeight);
         return {textTop - side * kOver, side, textTop};
     }
     struct Lane { float x, y, width; };
@@ -72,6 +73,34 @@ namespace fusionui::core::hud::styles {
     private:
         void Fresh(int currentFrame) {
             if (frame != currentFrame) { bottoms = {}; card.reset(); frame = currentFrame; }
+        }
+    };
+
+    // The topmost piece each style keeps in an upper corner, in the style's own units (fo76: 1920, the rest: 1280).
+    inline float CornerTop(modern::theme::Family family, bool right) {
+        using modern::theme::Family;
+        switch (family) {
+        case Family::Fallout4: return right ? 78.0F : 36.0F;
+        case Family::Fallout3:
+        case Family::NewVegas: return right ? 35.0F : 70.0F;
+        case Family::Skyrim: return right ? 40.0F : 56.95F;
+        case Family::Starfield: return right ? 25 / 1.5F : 75.05F / 1.5F;
+        default: return right ? 62.0F : 120.0F;  // the tracker's 72 is its title's cap top, the text box starts above it
+        }
+    }
+
+    // How far the clock widget moves its corner's pieces down. All move as far, so they keep the style's spacing.
+    struct ClockReservation {
+        int frame{-1};
+        std::array<float, 2> drops{};
+        void Set(int currentFrame, bool right, float bottom, float cornerTop) {
+            frame = currentFrame;
+            drops = {};
+            drops[right] = std::max(0.0F, bottom + 12 - cornerTop);
+        }
+        float Below(int currentFrame, bool right, float preferred) const {
+            // The layout editor draws other elements, the clock too, after the HUD's own pieces: theirs is last frame's.
+            return currentFrame - frame <= 1 ? preferred + drops[right] : preferred;
         }
     };
 

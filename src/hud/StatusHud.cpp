@@ -10,6 +10,7 @@
 #include "core/ItemMark.h"
 #include "core/HoverCardRules.h"
 #include "core/ItemCondition.h"
+#include "hud/ClockWidget.h"
 #include "hud/Crosshair.h"
 #include "hud/CrosshairTargetRules.h"
 #include "hud/CompassRelations.h"
@@ -155,6 +156,9 @@ std::vector<std::string> replacedEffectCategories;
 struct IconKeyword { std::uint32_t id; const char* icon; const RE::BGSKeyword* keyword; };
 std::array<IconKeyword, 2> iconKeywords{{{0x249F30, "DrinkSodaIcon", nullptr}, {0x0F4AED, "DrinkGenericIcon", nullptr}}};
 std::mutex weaponIconMutex;
+float conditionThreshold{}, leftConditionThreshold{};
+fusionui::screens::hud::ConditionLabel conditionLabel{};
+bool conditionPercent{}, conditionSwap{};
 std::vector<fusionui::screens::hud::IconRun> weaponRuns;
 int weaponRunsGrid{};
 std::vector<fusionui::screens::hud::IconRun> conditionArt;
@@ -253,7 +257,7 @@ struct Leases {
     bool rollover{}, quickLoot{}, crosshair{}, explosives{}, floating{}, rewardNotice{}, enemyMeter{};
     bool messages{}, objectives{}, location{}, subtitles{}, vaultBoys{}, experience{}, levelUpMovie{}, perkVaultBoy{};
     bool fatigue{}, flashlight{}, tutorial{}, powerArmorWarning{}, limbFigure{};
-    bool powerArmor{};
+    bool powerArmor{}, condition{};
     hudcapture::Found found;
 };
 
@@ -291,6 +295,14 @@ bool Suppress(double generation, Value& root, const Leases& leases)
                 }
             }
         Value optional;
+        // Native Equipment Condition's weapon bar, while our meter shows the same condition. Its children, as that mod fades
+        // the bar itself.
+        if (const Value bar{"NEC_Condition_mc"}; leases.condition && right.Invoke("getChildByName", &optional, &bar, 1) && optional.IsDisplayObject())
+            for (std::uint32_t i = 0, count = static_cast<std::uint32_t>(Number(optional, "numChildren")); i < count; ++i) {
+                Value child;
+                const Value index{i};
+                if (optional.Invoke("getChildAt", &child, &index, 1) && child.IsDisplayObject()) clips.push_back(child);
+            }
         if (!leases.powerArmor && right.GetMember("OverheatMeter_mc", &optional) && optional.IsDisplayObject()) clips.push_back(optional);
         if (leases.hold) {
             // Its children too, so FO4's fade of the rollover keeps running for the FO4 style.
@@ -325,8 +337,9 @@ bool Suppress(double generation, Value& root, const Leases& leases)
         // HUDFramework sets root.HUDFramework and parents its widgets under the crosshair in power armor and once a
         // workshop menu has opened.
         Value framework, crosshair;
-        if (!root.GetMember("HUDFramework", &framework) || !framework.IsDisplayObject() || !center.GetMember("HUDCrosshair_mc", &crosshair) ||
-            !crosshair.IsDisplayObject() || !hudcapture::CrosshairArt(crosshair, clips))
+        const bool hosting = root.GetMember("HUDFramework", &framework) && framework.IsDisplayObject();
+        if (!center.GetMember("HUDCrosshair_mc", &crosshair) || !crosshair.IsDisplayObject() ||
+            !hudcapture::CrosshairArt(crosshair, hosting, clips))
             add(center, "HUDCrosshair_mc");
         add(center, "HitIndicator_mc");
     }
@@ -1224,6 +1237,7 @@ void Sample(std::uint64_t token)
         subtitlesEnabled = ini->GetBool("Subtitles", "bEnabled", true);
         fusionui::screens::hud::SetSubtitleBackground(ini->GetBool("Subtitles", "bBackground", false));
         experienceEnabled = ini->GetBool("Experience", "bEnabled", true);
+        clockwidget::Sync();
         const auto gameBool = [](const char* name) {
             const auto* setting = RE::GetINISetting(name);
             return !setting || setting->GetType() != RE::Setting::SETTING_TYPE::kBinary || setting->GetBinary();
@@ -1294,6 +1308,14 @@ void Sample(std::uint64_t token)
         conditionEnabled = ini->GetBool("WeaponCondition", "bEnabled", true);
         conditionArtEnabled = ini->GetString("WeaponCondition", "sStyle", "bar") == "weapon";
         showEquippedWeapon = ini->GetBool("Status", "bShowEquippedWeapon", false);
+        {
+            using Label = fusionui::screens::hud::ConditionLabel;
+            const auto label = ini->GetString("WeaponCondition", "sLabel", "style");
+            std::scoped_lock lock(weaponIconMutex);
+            conditionLabel = label == "icon" ? Label::Icon : label == "text" ? Label::Text : label == "both" ? Label::Both : label == "none" ? Label::None : Label::Style;
+            conditionPercent = ini->GetBool("WeaponCondition", "bShowPercent", false);
+            conditionSwap = ini->GetBool("WeaponCondition", "bSwapSides", false);
+        }
         magickaSetting = ini->GetString("Status", "sMagickaBar", "auto");
         itemHoverDetails = ini->GetBool("ItemHover", "bEnabled", true);
         itemHoverStats = ini->GetBool("ItemHover", "bStats", true);
@@ -1467,6 +1489,8 @@ void Sample(std::uint64_t token)
     std::scoped_lock lock(weaponIconMutex);
     if (token == epoch && loaded) {
         durability = equippedWeapon.set & FUSIONHUD_WEAPON_CONDITION ? equippedWeapon.condition : -1.0F;
+        conditionThreshold = equippedWeapon.conditionThreshold;
+        leftConditionThreshold = equippedWeapon.leftConditionThreshold;
         conditionArt = std::move(art);
         equippedArt = std::move(shownArt);
         leftDurability = leftWorn ? equippedWeapon.leftCondition : -1.0F;
@@ -1930,11 +1954,16 @@ fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, con
         for (const auto& effect : effectIcons) keyworded.push_back({effect.icon, effect.negative, effect.remaining});
         right.effects = hudrules::Effects(effectStacks, keyworded, replacedEffectCategories, capture.effectFrames);
     }
-    right.condition = durability;
-    right.leftCondition = leftDurability;
     right.weaponIcon = "hud.condition";
     {
         std::scoped_lock lock(weaponIconMutex);
+        right.condition = durability;
+        right.leftCondition = leftDurability;
+        right.conditionThreshold = conditionThreshold;
+        right.leftConditionThreshold = leftConditionThreshold;
+        right.conditionLabel = conditionLabel;
+        right.conditionPercent = conditionPercent;
+        right.conditionSwap = conditionSwap;
         right.weaponRuns = weaponRuns;
         right.weaponRunsGrid = weaponRunsGrid;
         right.conditionArt = conditionArt;
@@ -2258,6 +2287,7 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
         hud::QuickLoot loot{.title = stock.quickLoot->title, .selected = -1,
                             .weight = hudrules::LootWeightText(stock.quickLoot->bracketed, carryWeight, maxCarryWeight)};
         loot.framed = stock.quickLoot->bracketed;
+        loot.chilled = stock.quickLoot->chilled;
         for (const auto& row : stock.quickLoot->rows) {
             if (row.selected) loot.selected = static_cast<int>(loot.rows.size());
             const auto label = pull::LabelOf(row.text);
@@ -2266,7 +2296,7 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
             const bool more = label.text == "...";
             loot.rows.push_back({.text = label.text, .count = more ? 1 : row.count, .components = row.components, .favorite = row.favorite,
                                  .setBonus = row.setItem, .better = row.better, .quest = row.quest, .tagged = row.tagged,
-                                 .stars = mark.stars, .condition = row.condition,
+                                 .stars = mark.stars, .condition = row.condition, .conditionThreshold = row.conditionThreshold,
                                  .weight = static_cast<float>(row.weight),
                                  .value = row.value >= 0 ? static_cast<int>(std::lround(row.value)) : -1,
                                  .tint = itemtint::OfGlyph(row.glyph), .unique = mark.unique});
@@ -2317,6 +2347,7 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
         item.stars = mark.stars;
         item.unique = mark.unique;
         item.tagged = stock.hoverTagged;
+        if (item.condition < 0) item.condition = stock.hoverCondition;
         item.crime = CrimeToActivate();
         item.statsCard = itemHoverStats;
         item.valuePerWeight = cardValuePerWeight;
@@ -2509,7 +2540,11 @@ void Paint(RE::IMenu& menu, float delta = 0)
                     compassLabels = BuildCompass(*capture, target ? &*target : nullptr);
                 }
             const bool holding = frame && frame->hold && frame->hold->progress >= 0;
-            if (shown) extras = BuildExtras(root, delta, holding, frame.has_value(), riding, overlays, leases);
+            if (shown) {
+                extras = BuildExtras(root, delta, holding, frame.has_value(), riding, overlays, leases);
+                extras->clock = clockwidget::Now();
+                extras->clockHidden = InHUDMode(hudMenu, "VATS");
+            }
             // The Pip-Boy's and dialogue's HUD modes hide the compass (so `shown` is false) but FO4 keeps its notification
             // group up over them: messages, the quest notice and its Vault Boy, tutorials, subtitles. Each part reads its
             // stock fade, so it draws only while FO4's would; the providers' toasts stay out (no overlays).
@@ -2571,6 +2606,7 @@ void Paint(RE::IMenu& menu, float delta = 0)
     leases.frame = drawing || talking;
     leases.powerArmor = RE::PowerArmor::PlayerInPowerArmor() && !powerArmorNormalHud;
     leases.hold = hold;
+    leases.condition = durability >= 0;
     leases.objectivePopup = !objectivePopups;
     leases.enemyMeter = extrasDrawing && nameplates::Any();
     leases.experience = experienceEnabled && (drawing || extrasDrawing);
@@ -2594,10 +2630,10 @@ void Paint(RE::IMenu& menu, float delta = 0)
         HideStockBoxes(static_cast<RE::HUDMenu&>(menu), root, hiding && leases.frame && !leases.powerArmor, hiding && leases.tutorial);
     if (hiding) menu.uiMovie->Capture();
     // A FusionUI modal hides this HUD (kHidesHud) but no game menu hides FO4's, which showed through (B21_Vehicles' salvage
-    // menu). The Console case matches kHidesHud's: FusionTools' console keeps the HUD up.
+    // menu). Another mod's screen is the same. The Console case matches kHidesHud's: FusionTools' console keeps the HUD up.
     static bool modalHid = false;
     const bool modal = loaded && !menurefs::IsOpen("Console") &&
-                       (menurefs::IsOpen("FUSIONUI_CursorMenu") || menurefs::IsOpen("FUSIONUI_PauseCursorMenu"));
+                       (menurefs::IsOpen("FUSIONUI_CursorMenu") || menurefs::IsOpen("FUSIONUI_PauseCursorMenu") || menurefs::OtherModScreenOpen());
     if (root.IsDisplayObject() && (modal || modalHid)) {
         root.SetMember("visible", Value{!modal});
         modalHid = modal;
@@ -2755,6 +2791,7 @@ void BeforeLoad()
     {
         std::scoped_lock lock(weaponIconMutex);
         durability = leftDurability = -1;
+        conditionThreshold = leftConditionThreshold = 0;
         weaponRuns.clear();
         explosiveRuns.clear();
         conditionArt.clear();
@@ -2812,6 +2849,19 @@ void AfterLoad()
     ++epoch;
     loaded = true;
 }
+void PreviewEquipment(fusionui::screens::hud::Right& right)
+{
+    std::scoped_lock lock(weaponIconMutex);
+    right.weaponIcon = "hud.condition";
+    right.weaponRuns = weaponRuns;
+    right.weaponRunsGrid = weaponRunsGrid;
+    right.equippedArt = !equippedArt.empty() ? equippedArt : !conditionArt.empty() ? conditionArt : weaponRuns;
+    if (right.equippedArt.empty()) {
+        right.equippedArt = {{1, 0, 13}, {0, 1, 15}, {0, 2, 12}, {1, 3, 4}, {7, 3, 1},
+                             {1, 4, 3}, {4, 4, 4}, {0, 5, 4}, {0, 6, 3}};
+    }
+}
+
 bool IsReady() { return loaded && hudReady; }
 bool RewardsShown() { return loaded && rewardsShown; }
 bool StockQuestNotices() { return loaded && stockQuestNotices; }
@@ -2826,6 +2876,8 @@ bool NoticesOverMenu()
     if (menurefs::IsOpen("WorkshopMenu")) return !menurefs::IsOpen("PauseMenu");
     // And over lockpicking: FO4's messages and prompt panel ("Hold [V] to open Workshop menu." after workshop mode) stay up.
     if (menurefs::IsOpen("LockpickingMenu")) return !menurefs::IsOpen("PauseMenu");
+    // And over a terminal, where a page often starts or completes a quest.
+    if (menurefs::IsOpen("TerminalMenu")) return !menurefs::IsOpen("PauseMenu");
     // FO4 keeps a conversation's HUD mode on after DialogueMenu closes (up to about a second with the dialogue camera), and
     // sets it for lines spoken without the menu; going by the menu alone showed FO4's subtitles then.
     if (!conversationMode && !menurefs::IsOpen("DialogueMenu")) return false;

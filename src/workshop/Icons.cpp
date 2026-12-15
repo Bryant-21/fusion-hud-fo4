@@ -252,11 +252,14 @@ void Render()
 // (WorkshopMenuNode::VisitSelectedChildren).
 const RE::BGSArtObject* ArtOf(const RE::TESNPC& npc)
 {
+    static std::unordered_map<const RE::TESNPC*, const RE::BGSArtObject*> known;
     auto* data = RE::TESDataHandler::GetSingleton();
     if (!data) return nullptr;
+    const auto [found, fresh] = known.try_emplace(&npc);
+    if (!fresh) return found->second;
     for (const auto* art : data->GetFormArray<RE::BGSArtObject>())
         for (std::uint32_t i = 0; art && i < npc.numKeywords; ++i)
-            if (npc.keywords[i] && art->HasKeyword(npc.keywords[i])) return art;
+            if (npc.keywords[i] && art->HasKeyword(npc.keywords[i])) return found->second = art;
     return nullptr;
 }
 

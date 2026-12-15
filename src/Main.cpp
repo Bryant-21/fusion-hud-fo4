@@ -57,6 +57,7 @@
 #include "transfer/Transfer.h"
 #include "workshop/Modify.h"
 #include "workshop/Placement.h"
+#include "workshop/SendSettler.h"
 #include "workshop/Workshop.h"
 
 static_assert(COMMONLIB_RUNTIMECOUNT == 3);
@@ -143,6 +144,7 @@ namespace {
             fusionhud::exchange::Install();
             fusionhud::repair::Install();
             fusionhud::workshop::Install();
+            fusionhud::sendsettler::Install();
             fusionhud::death::Install();
             fusionhud::loading::Install();
             fusionhud::menus::Install();

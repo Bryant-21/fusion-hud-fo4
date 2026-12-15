@@ -77,7 +77,7 @@ namespace fusionui::styles::overlays {
             namespace sf = starfield;
             Anchor(Edge::Right);
             constexpr float kTextRight = (1825 - 5) / 1.5F, kWrap = 378 / 1.5F, kSize = 12, kPitch = 21 / 1.5F, kPlate = 41 / 1.5F;
-            float top = 25 / 1.5F;
+            float top = BelowClock(true, 25 / 1.5F);
             for (const auto& message : list.messages) {
                 const float a = alpha * message.alpha;
                 const auto text = sf::Upper(message.text);
@@ -129,6 +129,7 @@ namespace fusionui::styles::overlays {
 
         core::hud::styles::Lane Lane(core::hud::styles::Lane lane) {
             Anchor(lane.x > 800 ? Edge::Right : lane.x > 400 ? Edge::Center : Edge::Left);
+            if (lane.y < 250) lane.y = BelowClock(lane.x > 800, lane.y);
             return lane;
         }
 
@@ -151,8 +152,9 @@ namespace fusionui::styles::overlays {
             if (FamilyNow() == Family::Skyrim && reward.kind == RewardKind::Discovered) {
                 Anchor(Edge::Right);
                 const auto locationInk = Fade(palette.hud, alpha * NoticeAlpha(SkyrimLocation, reward.age, 24, 1));
-                Text(1205.65F, 54.2F, 22, reward.title + (reward.header.empty() ? "" : " " + reward.header), locationInk, Align::Right, false, 351.95F, 1);
-                Lines(855.7F, 92, 350, reward.lines, locationInk, 13);
+                const float drop = BelowClock(true, 0);
+                Text(1205.65F, 54.2F + drop, 22, reward.title + (reward.header.empty() ? "" : " " + reward.header), locationInk, Align::Right, false, 351.95F, 1);
+                Lines(855.7F, 92 + drop, 350, reward.lines, locationInk, 13);
                 return true;
             }
             if (FamilyNow() == Family::Starfield && reward.kind == RewardKind::Discovered) {
@@ -767,7 +769,7 @@ namespace fusionui::styles::overlays {
         const auto anchors = Anchors();
         const bool skyrim = FamilyNow() == Family::Skyrim;
         const float y = !left ? (skyrim ? NoticeTop(130, NoticeGroup::Center) : 130.0F)
-                      : anchors.questGroup == NoticeGroup::Quest ? anchors.vaultBoy : NoticeTop(anchors.vaultBoy, anchors.questGroup);
+                      : anchors.questGroup == NoticeGroup::Quest ? std::max(anchors.vaultBoy, BelowClock(false, anchors.messages)) : NoticeTop(anchors.vaultBoy, anchors.questGroup);
         if (slot.preview) {
             const auto ink = Fade(palette.hud, alpha);
             kit::Canvas()->AddRect(At(x, y), At(x + width, y + height), ink, 0, 0, Px(1.5F));
@@ -788,7 +790,7 @@ namespace fusionui::styles::overlays {
             switch (FamilyNow()) {
             case Family::Skyrim:
                 Anchor(Edge::Right);
-                Text(1205, 40, 18, location.text, ink, Align::Right, false, 420);
+                Text(1205, BelowClock(true, 40), 18, location.text, ink, Align::Right, false, 420);
                 break;
             case Family::Starfield:
                 // hudmessagesmenu LocationTextAnim: LocationText_tf ($MAIN_Font 36, #39ABC2) centred under the place's

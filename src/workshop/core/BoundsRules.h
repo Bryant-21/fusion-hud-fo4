@@ -94,16 +94,31 @@ inline std::optional<Point> ConstrainCamera(const BuildVolume& volume, Point req
     return Finite(world) && Contains(volume, world) ? std::optional{world} : std::nullopt;
 }
 
-// The build camera may rise this far above a build volume: Sanctuary's boxes end about 1000 units over the ground.
+// The build camera may rise this far above the build volumes: Sanctuary's boxes end about 1000 units over the ground.
 inline constexpr float kCameraHeadroom = 4096;
 
-inline BuildVolume RaisedForCamera(BuildVolume volume, float headroom = kCameraHeadroom)
+struct GroundArea { float minX{}, minY{}, maxX{}, maxY{}; };
+
+// Where the build camera may fly: outdoors over the loaded cells, past which the ground has no objects or collision;
+// indoors (no `loaded`) this far around the build area.
+inline BuildVolume CameraRoom(std::span<const BuildVolume> volumes, std::optional<GroundArea> loaded)
 {
-    const float half = headroom / 2;
-    const auto up = volume.axes[2];
-    volume.center = {volume.center.x + up.x * half, volume.center.y + up.y * half, volume.center.z + up.z * half};
-    volume.radii.z += half;
-    return volume;
+    constexpr float kEdge = 256, kAround = 4096;
+    constexpr float infinity = std::numeric_limits<float>::infinity();
+    Point low{infinity, infinity, infinity}, high{-infinity, -infinity, -infinity};
+    for (const auto& volume : volumes) {
+        for (int world = 0; world < 3; ++world) {
+            float reach{};
+            for (int axis = 0; axis < 3; ++axis) reach += std::abs(volume.axes[axis][world]) * volume.radii[axis];
+            low[world] = std::min(low[world], volume.center[world] - reach);
+            high[world] = std::max(high[world], volume.center[world] + reach);
+        }
+    }
+    const auto ground = loaded ? GroundArea{loaded->minX + kEdge, loaded->minY + kEdge, loaded->maxX - kEdge, loaded->maxY - kEdge}
+                               : GroundArea{low.x - kAround, low.y - kAround, high.x + kAround, high.y + kAround};
+    high.z += kCameraHeadroom;
+    return {{(ground.minX + ground.maxX) / 2, (ground.minY + ground.maxY) / 2, (low.z + high.z) / 2},
+        {(ground.maxX - ground.minX) / 2, (ground.maxY - ground.minY) / 2, (high.z - low.z) / 2}};
 }
 
 // A workshop's build area is all its linked primitives together (Sanctuary has five boxes).

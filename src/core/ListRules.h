@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/QuickLootRules.h"
+#include "core/WeaponDps.h"
 #include "hud/UiText.h"
 
 namespace fusionhud::lists {
@@ -56,7 +57,7 @@ namespace fusionhud::lists {
         int damageType{-1};
         std::string_view word;
     };
-    inline Stats CardStats(std::span<const StatRow> rows) {
+    inline Stats CardStats(std::span<const StatRow> rows, double fireRateMult = kFireRateMult) {
         Stats stats;
         for (const auto& row : rows) {
             if (row.text == "$speed") stats.speedWord = SpeedWordOf(row.word);
@@ -71,7 +72,7 @@ namespace fusionhud::lists {
             else if (row.text == "$rad" || row.text == "Rads" || row.id == "Stats_Rads") add(stats.rads);
             else if (row.text == "DPS" || row.id == "DPS") stats.dps = row.value;
         }
-        if (stats.dps < 0 && stats.damage >= 0 && stats.fireRate >= 0) stats.dps = stats.damage * stats.fireRate / 60.0;
+        if (stats.dps < 0 && stats.damage >= 0 && stats.fireRate >= 0) stats.dps = WeaponDps(stats.damage, stats.fireRate, fireRateMult);
         for (const auto member : kStatFields)
             if (!ValidStat(stats.*member)) stats.*member = -1;
         return stats;
@@ -114,7 +115,9 @@ namespace fusionhud::lists {
         bool descending{};
         bool operator==(const Order&) const = default;
     };
-    inline Order Click(Order order, Sort sort) { return {sort, order.sort == sort ? !order.descending : sort >= Sort::Weight}; }
+    inline Order Click(Order order, Sort sort) { const bool first = sort >= Sort::Weight;
+        if (order.sort != sort) return {sort, first};
+        return order.descending == first ? Order{sort, !first} : Order{}; }
     // Indexed by Sort.
     using Columns = std::array<bool, kSortCount>;
     inline constexpr Columns kAllColumns = [] {
@@ -137,14 +140,14 @@ namespace fusionhud::lists {
         return pool;
     }
     inline constexpr std::size_t kColumnsPerPage = 3;
-    inline std::size_t ColumnPages(std::span<const Sort> pool) { return std::max<std::size_t>(1, (pool.size() + kColumnsPerPage - 1) / kColumnsPerPage); }
-    inline std::span<const Sort> PageColumns(std::span<const Sort> pool, std::size_t page) {
-        const auto first = std::min(page % ColumnPages(pool) * kColumnsPerPage, pool.size());
-        return pool.subspan(first, std::min(kColumnsPerPage, pool.size() - first));
+    inline std::size_t ColumnPages(std::span<const Sort> pool, std::size_t limit = kColumnsPerPage) { return std::max<std::size_t>(1, (pool.size() + limit - 1) / limit); }
+    inline std::span<const Sort> PageColumns(std::span<const Sort> pool, std::size_t page, std::size_t limit = kColumnsPerPage) {
+        const auto first = std::min(page % ColumnPages(pool, limit) * limit, pool.size());
+        return pool.subspan(first, std::min(limit, pool.size() - first));
     }
-    inline std::size_t PageOf(std::span<const Sort> pool, Sort sort, std::size_t page) {
+    inline std::size_t PageOf(std::span<const Sort> pool, Sort sort, std::size_t page, std::size_t limit = kColumnsPerPage) {
         const auto found = std::ranges::find(pool, sort);
-        return found == pool.end() ? page : static_cast<std::size_t>(found - pool.begin()) / kColumnsPerPage;
+        return found == pool.end() ? page : static_cast<std::size_t>(found - pool.begin()) / limit;
     }
     inline Order Next(Order order, std::span<const Sort> pool) {
         std::vector<Sort> modes{Sort::Game, Sort::Name};
@@ -210,7 +213,7 @@ namespace fusionhud::lists {
         const auto value = Key(stats, sort);
         if (!std::isfinite(value) || value < 0) return "--";
         const int decimals = sort == Sort::Weight || sort == Sort::StackWeight || sort == Sort::Speed ? 2
-            : sort == Sort::Ratio || sort == Sort::DPS                                               ? 1
+            : sort == Sort::Ratio || (sort == Sort::DPS && value < 1000)                             ? 1
                                                                                                      : 0;
         char buffer[32]{};
         const auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, decimals);
@@ -318,6 +321,7 @@ namespace fusionhud::lists {
         Sort sort{Sort::Game};
         Columns columns{kAllColumns};
         ColumnNames names;
+        std::size_t pageSize{kColumnsPerPage};
         bool dividers{}, radBadge{true}, favoriteNumbers{true};
         bool cardDps{true}, cardValuePerWeight{true}, cardFormId{};
         float iconScale{1};
@@ -351,6 +355,7 @@ namespace fusionhud::lists {
             for (auto column = static_cast<std::size_t>(Sort::Weight); column < kSortCount; ++column)
                 out.columns[column] = ini.GetBool("ItemLists", kSwitches[column], true);
             out.names = ParseColumnNames(ini.GetString("ItemLists", "sColumnNames", std::string()));
+            out.pageSize = static_cast<std::size_t>(std::clamp<std::int64_t>(ini.GetInt("ItemLists", "iColumnsPerPage", 3), 3, 6));
             out.dividers = ini.GetBool("ItemLists", "bColumnDividers", false);
             out.radBadge = ini.GetBool("ItemLists", "bRadBadge", true);
             out.favoriteNumbers = ini.GetBool("ItemLists", "bFavoriteNumbers", true);

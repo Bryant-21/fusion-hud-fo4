@@ -93,6 +93,11 @@ namespace fusionhud::itemtint {
         return static_cast<int>(ic::Classify(item));
     }
 
+    bool ArmorPiece(const RE::TESBoundObject* object) {
+        namespace ic = transfer::iconclass;
+        return object && object->Is(RE::ENUM_FORM_ID::kARMO) && ic::ArmorPiece(static_cast<ic::Glyph>(GlyphOf(object)));
+    }
+
     std::vector<std::string> ColorSetNames() {
         std::vector<std::string> names{std::string(colorsets::kDefaultName)};
         std::error_code error;

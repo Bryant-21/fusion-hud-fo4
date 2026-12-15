@@ -115,11 +115,31 @@ bEnabled = true
 # bar|weapon: the weapon condition meter. weapon draws the equipped weapon's own picture (with its mods) bar-wide, darkening
 # from the muzzle as condition drops; the bar shows while the picture is made and for weapons without one.
 sStyle = "bar"
+# style|icon|text|both|none: what stands beside the bar. style is each HUD style's own (an icon, CND or both).
+sLabel = "style"
+# The condition as a percentage beside the bar (over 100 % when over-repaired).
+bShowPercent = false
+# The label and the percentage change places; the bar keeps its direction.
+bSwapSides = false
 
 # XP Bar.
 [Experience]
 # XP gains and level-ups from the game drawn in the HUD's style; false keeps the game's own XP meter.
 bEnabled = true
+
+# Day, Date & Time.
+[Clock]
+# The game's weekday, date and time in an upper corner of the HUD, in every style; off by default. The layout editor
+# (Edit HUD Layout) moves, scales and hides it, and keeps a place per style for each corner.
+bEnabled = false
+# right|left: the upper corner. What the style shows there (quest tracker, messages, currency) moves down under it.
+sCorner = "right"
+# Each part on its own.
+bWeekday = true
+bDate = true
+bTime = true
+# 12|24: "2:05 PM" or "14:05".
+sTimeFormat = "12"
 
 # Advanced Compass: every key below needs bEnabled (and [Status] bEnabled); all off by default.
 [Compass]
@@ -392,6 +412,8 @@ bColumnSpeed = true
 sColumnNames = ""
 # Thin lines between the columns, through the headings.
 bColumnDividers = false
+# 3 to 6: the number columns shown at once in the transfer, barter and vendor lists; the pager shows the rest.
+iColumnsPerPage = 3
 # A DPS row on item cards that have none (weapons with a fire rate).
 bCardDPS = true
 # A value per weight row on item cards (items that weigh something).
@@ -489,7 +511,7 @@ bEnabled = true
 bOpenInQuickBoy = true
 # Quick-Boy style: 0 = offset to one side, sized by fScale; 1 = fullscreen, centred and as large as the screen allows.
 iStyle = 0
-# Fullscreen style only: a mostly solid dark shadow behind Quick-Boy, with a faint hint of the world at the edges.
+# A mostly solid dark shadow behind Quick-Boy, with a faint hint of the world at the edges.
 bBlackBackground = false
 # Solid black behind Quick-Boy in either style, hiding the world completely, instead of the dark shadow.
 bSolidBlackBackground = false
@@ -624,9 +646,10 @@ bScreenEffect = true
 # Workshop.
 [Workshop]
 # The workshop build menu in the HUD's style (FO76's build menu: categories, item tiles, the requirement card and a
-# 3D preview); false leaves it to Fallout 4 or another UI mod.
+# 3D preview) and its Send Settler list; false leaves both to Fallout 4 or another UI mod.
 bEnabled = true
-# FO76's build menu whatever the HUD style; false draws it in the HUD style (Fallout 4's look under the FO4 style).
+# FO76's build menu whatever the HUD style; false draws it in the HUD style (Fallout 4's look under the FO4 style), so it
+# changes nothing under the Fallout 76 styles. For Fallout 4's own build menu set bEnabled = false.
 bFo76Style = true
 # Q switches between Build and Modify as in Fallout 76, and M tags for search (keyboard only); false keeps M for it.
 bModifyOnQ = true
@@ -641,10 +664,12 @@ fMaxGrabDistance = 6144
 # terrain, water and overlap waived while the object is inside the build area). Back to Snap when the workshop closes.
 # "<virtual key>,0".
 sPlacementKey = "82,0"
-# A free camera inside the workshop's build area: V (or View) toggles it, the right stick click looks down from above,
-# the left stick click switches between camera and menu controls. WASD or the sticks move and look, Alt and Ctrl or the
-# D-pad rise and fall, Shift moves faster.
+# A free camera while you build: V (or View) toggles it, the right stick click looks down from above, the left stick
+# click switches between camera and menu controls. WASD or the sticks move and look, Alt and Ctrl or the D-pad rise and
+# fall, Sprint (D-pad right) moves faster. It can leave the build area, but you still build only inside it.
 bBuildCamera = true
+# Sprint (D-pad right) switches the camera between fast and slow; false flies fast only while it is held.
+bBuildCameraFastToggle = true
 # Keys besides V, "<virtual key>,0": toggle the camera (F8), look down from above (F9), camera or menu controls (F10).
 sBuildCameraKey = "119,0"
 sBuildSkyCameraKey = "120,0"
@@ -735,6 +760,8 @@ bEnabled = true
 # you with show. auto and banner: the reward banner in every style, legendary items with their turning model. traditional
 # turns it off: the game's own Inspect window for a pickup, its "<item> added" message for a reward.
 sRewardPresentation = "auto"
+# model|icon|none: what the reward banner shows with the item's name: its turning 3D model, its icon, or nothing.
+sRewardItemArt = "model"
 # A "+N" popup beside the currency icon when you gain caps (with FO4's barter "caps received" sound), or a mod's own
 # currency. Shows with bEnabled off too.
 bCurrencyPopups = true

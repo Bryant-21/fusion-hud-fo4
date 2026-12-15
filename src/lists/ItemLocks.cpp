@@ -327,7 +327,7 @@ namespace fusionhud::itemlocks {
         auto* ui = RE::UI::GetSingleton();
         auto menu = ui ? menurefs::Get<RE::PipboyMenu>() : nullptr;
         using Value = Scaleform::GFx::Value;
-        Value pageID, page, list, entries, entry, node, selected;
+        Value pageID, page, list, entry, node;
         const auto dataPage = [](const Value& data, Value& out) {
             return data.IsObject() && data.GetMember("CurrentPage", &out) && out.IsNumber();
         };
@@ -336,7 +336,7 @@ namespace fusionhud::itemlocks {
         if (!menu || !menu->OnStack()) return fail("no Pip-Boy menu");
         if (menu->disableInputCounter || menu->showingModalMessage || menu->pipboyHiddenByAnotherMenu) return fail("the Pip-Boy is blocked");
         // The page getter is on the AS3 PipboyMenu at root.Menu_mc (menuObj first, as MapAreas does); dataObj has no
-        // CurrentPage in game. Only inventory rows resolve through PipboyNodeOf below, so no page number is needed.
+        // CurrentPage in game. Only inventory rows resolve through PipboyRowOf below, so no page number is needed.
         if (dataPage(menu->dataObj, pageID) && pageID.GetNumber() != 1) return fail("not the INV page");
         if (!(menu->menuObj.IsObject() && menu->menuObj.GetMember("CurrentPage", &page) && page.IsObject())) {
             Value root;
@@ -345,29 +345,21 @@ namespace fusionhud::itemlocks {
                 return fail("no CurrentPage on menuObj or root.Menu_mc");
         }
         if (!page.GetMember("List_mc", &list) || !list.IsObject()) return fail("no CurrentPage.List_mc");
-        if (!list.GetMember("entryList", &entries) || !entries.IsArray()) return fail("no List_mc.entryList");
-        // AS3 int/uint members arrive as Int/UInt, not Number (selectedIndex never passed IsNumber).
+        // AS3 int/uint members arrive as Int/UInt, not Number (nodeID never passed IsNumber).
         const auto number = [](const Value& v) -> std::optional<double> {
             if (v.IsNumber()) return v.GetNumber();
             if (v.IsInt()) return v.GetInt();
             if (v.IsUInt()) return v.GetUInt();
             return {};
         };
-        const auto index = list.GetMember("selectedIndex", &selected) ? number(selected) : std::nullopt;
-        if (!index) return fail("no List_mc.selectedIndex");
-        if (*index < 0 || *index >= entries.GetArraySize() || !entries.GetElement(static_cast<std::uint32_t>(*index), &entry)) return fail("selectedIndex out of range");
+        // Never entryList[selectedIndex]: a list that sorts its own rows (FallUI) answers with the game's index, another row's.
+        if (!list.GetMember("selectedEntry", &entry) || !entry.IsObject()) return fail("no row is selected");
         const auto nodeID = entry.GetMember("nodeID", &node) ? number(node) : std::nullopt;
         if (!nodeID) return fail("the entry has no nodeID");
-        const auto found = lists::PipboyNodeOf(static_cast<std::uint32_t>(*nodeID));
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!found) return fail("no inventory item for the nodeID");
-        if (!player || !player->inventoryList) return fail("no player inventory");
-        const auto item = lists::ItemCopy(found->handle);
-        if (!item || item->object != found->object) return fail("the item handle went stale");
-        const auto* stack = StackAt(*item, found->stackIndex);
-        if (!stack || stack != found->stack) return fail("the stack went stale");
+        const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(*nodeID));
+        if (!row.stack) return fail(row.missing);
         if (said != "found") spdlog::info("pipboy selection: {}", said = "found");
-        return Stack{found->object, stack->extra.get(), found->stackIndex};
+        return Stack{row.item->object, row.stack->extra.get(), row.stackIndex};
     }
 
     void Import(const std::uint32_t* triples, std::uint32_t count) {

@@ -1,3 +1,6 @@
+#include "styles/WeaponPart.h"
+#include "styles/ConditionPresentation.h"
+#include "styles/RightCondition.h"
 #include "styles/fo76/Hud.h"
 #include "styles/fo76/HudExtras.h"
 #include "core/HudStyles.h"
@@ -138,6 +141,7 @@ namespace fusionui::fo76::hud {
     }
 
     void RightGroup(const Right& right, const Palette& palette, float base, const Fades& fades) {
+        const fusionui::styles::ConditionPresentation display(right, true, false);
 
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Weapon);
         Anchor(Edge::Right);
@@ -163,6 +167,7 @@ namespace fusionui::fo76::hud {
             const float cap = line.size() > 16 ? 21.0F : 26.0F;
             Caps(1838, 898, cap, line, Fade(palette.hud, base * fades.ammo), true, Align::Right, 0.0F, kDrop);
             if (!right.equippedArt.empty()) {
+                fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                 const float x1 = 1838 - CapsWidth(cap, line, true) - 14;
                 ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 170, 884, x1, 915), 884, x1, 915, palette.hud,
                              base * fades.ammo, kDrop);
@@ -174,13 +179,27 @@ namespace fusionui::fo76::hud {
         // Condition and survival rows share one bar: 128 x 11, fill inset 2, icon centre 23 from the bar, rows 37 apart.
         constexpr Inset kBar{.side = 2, .top = 2, .bottom = 2, .rim = false};
         if (right.condition >= 0) {
+            fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition);
             Shifted moved(0, rowY);
-            if (!right.weaponRuns.empty()) Runs(right.weaponRuns, right.weaponRunsGrid, 1467, 932, 34, palette.hud, alpha, kDrop);
-            else Icon(right.weaponIcon, 1467, 932, 26, palette.hud, alpha, kDrop);
+            const float iconX = display.swap ? 1641.0F : 1467.0F;
+            const float captionX = display.swap ? (display.icon ? 1665.0F : 1626.0F) : (display.icon ? 1443.0F : 1482.0F);
+            if (display.text)
+                Caps(captionX, 919, 17, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), hud, true, display.swap ? Align::Left : Align::Right, 0, kDrop);
+            if (!display.percent.empty())
+                Caps(display.swap ? 1482.0F : 1626.0F, 919, 18, display.percent, hud, false, display.swap ? Align::Right : Align::Left, 0, kDrop);
+            if (display.icon && !right.weaponRuns.empty()) Runs(right.weaponRuns, right.weaponRunsGrid, iconX, 932, 34, palette.hud, alpha, kDrop);
+            else if (display.icon) Icon(right.weaponIcon, iconX, 932, 26, palette.hud, alpha, kDrop);
             for (const auto& span : screens::hud::ConditionSpans(right, 1490, 1618, 8)) {
                 const auto condition = ConditionMeter(span.condition);
                 if (span.art) {
                     ConditionArt(*span.art, span.condition, span.x0, 915, span.x1 + 1, 950, palette.hud, alpha, kDrop);
+                    continue;
+                }
+                if (span.threshold > 0 && span.condition <= 1) {
+                    Meter(span.x0, 926, span.x1, 937, 0, palette.hud, alpha, true, kBar);
+                    const auto shift = GroupShift();
+                    fusionui::styles::RightCondition(fo4::Canvas(), fo4::Stage(span.x0 + 2 + shift.x, 928 + shift.y),
+                        fo4::Stage(span.x1 - 2 + shift.x, 935 + shift.y), span.condition, span.threshold, Fade(palette.hud, alpha));
                     continue;
                 }
                 Meter(span.x0, 926, span.x1, 937, condition.fill, palette.hud, alpha, true, kBar);
@@ -378,7 +397,7 @@ namespace fusionui::fo76::hud {
         Anchor(Edge::Right);
         constexpr float kRight = 1847, kIconX = 1868.5F, kObjectiveCap = 16.4F, kFit = 585;
         // Cap tops: each objective 28 below the title; the next title 42 below the last objective, 64 past an event divider.
-        float title = 72;
+        float title = fusionui::styles::hudDraw::BelowClock(true, 72);
         for (std::size_t i = 0; i < quests.size() && i < 4; ++i) {
             const auto& quest = quests[i];
             // The Fallout 76 scheme draws its own inks: a #F5CB5B title over full-strength cream objectives; the gold

@@ -13,6 +13,8 @@
 #include <RE/E/ExtraLinkedRefChildren.h>
 #include <RE/F/FreeCameraState.h>
 #include <RE/C/ControlMap.h>
+#include <RE/G/GridCellArray.h>
+#include <RE/T/TES.h>
 #include <RE/W/Workshop.h>
 #include "fusionframework/Hooks.h"
 #include <atomic>
@@ -51,7 +53,8 @@ struct Area {
     RE::BGSPrimitive::PRIMITIVE_TYPE type{};
 };
 std::vector<Area> areas;
-std::vector<BuildVolume> volumes, cameraVolumes;
+std::vector<BuildVolume> volumes;
+BuildVolume room;  // where the camera may fly
 RE::BSTPoint2<float> rotation;
 CameraSession session;
 std::atomic<std::uint64_t> generation{};
@@ -60,6 +63,7 @@ std::atomic_bool active{};
 std::atomic_uint32_t cameraKey{}, skyKey{}, controlsKey{};
 std::atomic_bool menuControls{};
 std::atomic_bool enabled{};
+std::atomic_bool fastToggles{true};
 auto lastUpdate = Clock::now();
 
 struct Input {
@@ -76,7 +80,7 @@ bool Same(Point a, Point b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 void ClearInput()
 {
     const std::lock_guard lock(inputMutex);
-    input = {};
+    input = {.fast = input.fast && fastToggles};
 }
 
 void Stop(std::string_view reason = "requested")
@@ -84,7 +88,10 @@ void Stop(std::string_view reason = "requested")
     if (active) spdlog::info("workshop camera: stopped ({})", reason);
     active = false;
     menuControls = false;
-    ClearInput();
+    {
+        const std::lock_guard lock(inputMutex);
+        input = {};
+    }
     const auto failures = restoration.Restore();
     if (failures) spdlog::error("workshop camera: {} restoration operations failed", failures);
 }
@@ -94,7 +101,6 @@ bool ReadVolumes(RE::TESObjectREFR& ref)
 {
     areas.clear();
     volumes.clear();
-    cameraVolumes.clear();
     static auto* keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x0B91E6);  // WorkshopLinkedPrimitive
     auto* children = ref.extraList ? ref.extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
     if (!keyword || !children) return false;
@@ -119,7 +125,6 @@ bool ReadVolumes(RE::TESObjectREFR& ref)
         volume.shape = shape == RE::BGSPrimitive::PRIMITIVE_TYPE::kBox ? VolumeShape::Box : VolumeShape::Ellipsoid;
         if (!Valid(volume, 1) || !RE::Workshop::IsLocationWithinBuildableArea(ref, Convert(volume.center))) continue;
         volumes.push_back(volume);
-        cameraVolumes.push_back(RaisedForCamera(volume));
         areas.push_back({trigger->GetHandle(), Convert(trigger->GetPosition()), Convert(trigger->data.angle),
             Convert(primitive->radii), trigger->refScale, shape});
     }
@@ -161,11 +166,16 @@ std::string_view SessionFailure()
 }
 bool ValidSession() { return SessionFailure().empty(); }
 
-// The camera flies above the boxes too, so the engine judges the build area's point nearest it: below it, inside.
-bool OverBuildArea(RE::TESObjectREFR& ref, Point camera)
+// The grid moves only with the player's cell, and leaving that ends the session.
+std::optional<GroundArea> LoadedGround()
 {
-    const auto inside = ConstrainCamera(volumes, camera);
-    return inside && RE::Workshop::IsLocationWithinBuildableArea(ref, Convert(*inside));
+    const auto* tes = RE::TES::GetSingleton();
+    const auto* grid = tes && world ? tes->gridCells : nullptr;
+    if (!grid) return std::nullopt;
+    constexpr float kCell = 4096;
+    const auto half = static_cast<std::int32_t>(grid->dimension / 2);
+    return GroundArea{(grid->centerX - half) * kCell, (grid->centerY - half) * kCell,
+        (grid->centerX + half + 1) * kCell, (grid->centerY + half + 1) * kCell};
 }
 
 bool Owns(const RE::FreeCameraState* state)
@@ -184,9 +194,7 @@ void GetRotation(const RE::FreeCameraState* state, RE::NiQuaternion& result)
 void GetTranslation(const RE::FreeCameraState* state, RE::NiPoint3& result)
 {
     if (Owns(state)) {
-        const auto constrained = ConstrainCamera(cameraVolumes, position);
-        const auto ref = workshop.get();
-        if (constrained && ref && OverBuildArea(*ref, *constrained)) lastSafe = *constrained;
+        if (const auto constrained = ConstrainCamera(room, position)) lastSafe = *constrained;
         position = lastSafe;
         const_cast<RE::FreeCameraState*>(state)->translation = Convert(lastSafe);
     }
@@ -340,7 +348,7 @@ bool ReadInput(const RE::InputEvent& event)
             }
         }
         if (held) {
-            *held = button->QPressed();
+            *held = held == &input.fast ? FastAfter(input.fast, fastToggles, button->QPressed(), button->QJustPressed()) : button->QPressed();
             // Shift pressed in the menu and let go in the camera: the workshop menu must see it come up.
             return held != &input.fast || event.device != RE::INPUT_DEVICE::kKeyboard || button->QPressed();
         }
@@ -394,6 +402,7 @@ public:
             generation = session.Begin(workshopID);
             const auto config = settings::Effective();
             enabled = config->GetBool("Workshop", "bBuildCamera", true);
+            fastToggles = config->GetBool("Workshop", "bBuildCameraFastToggle", true);
             cameraKey = pipboy::keys::ParseKey(config->GetString("Workshop", "sBuildCameraKey", "119,0"));
             skyKey = pipboy::keys::ParseKey(config->GetString("Workshop", "sBuildSkyCameraKey", "120,0"));
             controlsKey = pipboy::keys::ParseKey(config->GetString("Workshop", "sBuildCameraControlsKey", "121,0"));
@@ -434,7 +443,6 @@ void Reset()
     workshop = {};
     areas.clear();
     volumes.clear();
-    cameraVolumes.clear();
     playerCell = nullptr;
     world = nullptr;
     enabled = false;
@@ -479,8 +487,9 @@ bool Toggle()
     });
     camera->ToggleFreeCameraMode(false);
     if (camera->currentState.get() != free.get()) { Stop(); return refuse("the free camera did not switch on"); }
-    const auto constrained = ConstrainCamera(cameraVolumes, Convert(free->translation));
-    if (!constrained || !OverBuildArea(*ref, *constrained)) { Stop(); return refuse("the camera start is outside the build area"); }
+    room = CameraRoom(volumes, LoadedGround());
+    const auto constrained = ConstrainCamera(room, Convert(free->translation));
+    if (!constrained) { Stop(); return refuse("no room for the camera"); }
     auto* manager = RE::BSInputEnableManager::GetSingleton();
     if (!manager || !manager->AllocateNewLayer(inputLayer, "FusionHUDBuildCamera") || !inputLayer) { Stop(); return false; }
     restoration.Add([] { inputLayer.reset(); });
@@ -502,11 +511,11 @@ bool Toggle()
 bool Overhead()
 {
     if (!active && !Toggle()) return false;
-    const auto holding = std::ranges::find_if(cameraVolumes, [](const BuildVolume& box) { return Contains(box, position); });
-    const auto& volume = holding != cameraVolumes.end() ? *holding : cameraVolumes.front();
-    const auto target = ConstrainCamera(volume, ToWorld(volume, {0, 0, volume.radii.z - 64}));
-    const auto ref = workshop.get();
-    if (!target || !ref || !OverBuildArea(*ref, *target)) return false;
+    const auto inside = ConstrainCamera(volumes, position);
+    const auto nearest = inside ? std::ranges::find_if(volumes, [&](const BuildVolume& box) { return Contains(box, *inside); }) : volumes.end();
+    if (nearest == volumes.end()) return false;
+    const auto target = ConstrainCamera(room, ToWorld(*nearest, {0, 0, nearest->radii.z + kCameraHeadroom - 64}));
+    if (!target) return false;
     position = lastSafe = *target;
     rotation.x = std::numbers::pi_v<float> / 2 - 0.001F;
     ClearInput();

@@ -5,6 +5,7 @@
 #include "core/HintBarMirror.h"
 #include "lists/Parts.h"
 #include "lockterm/Stock.h"
+#include "messagebox/core/MessageBox.h"
 
 #include <algorithm>
 #include <format>
@@ -236,6 +237,8 @@ std::optional<QuickLoot> ReadQuickLoot(Value& center)
     Value brackets;
     QuickLoot loot{String(field, "text"), {}, Hints(bar),
                    !Member(header, "BracketPairHolder_mc", brackets) || Boolean(brackets, "visible")};
+    // Native Equipment Condition's.
+    if (Value fridge; Named(name, "NEC_FridgeIcon_mc", fridge)) loot.chilled = Boolean(fridge, "visible");
     if (auto rows = quickloot::Rows()) {
         loot.rows = std::move(*rows);
         return loot;
@@ -280,16 +283,27 @@ bool StockParts(Value& clip, int levels, std::vector<Value>& out)
         });
 }
 
-bool CrosshairArt(Value& crosshair, std::vector<Value>& out)
+bool CrosshairArt(Value& crosshair, bool hosting, std::vector<Value>& out)
 {
     Value base, clips, ticks;
     std::vector<Value> holders;
     if (!Member(crosshair, "CrosshairBase_mc", base) || !Member(base, "CrosshairClips_mc", clips) || !Member(base, "CrosshairTicks_mc", ticks))
         return false;
-    holders.push_back(clips);
+    std::vector<Value> art;
+    bool foreign = false;
+    for (std::uint32_t i = 0, count = Children(clips); i < count; ++i)
+        if (Value child; ChildAt(clips, i, child)) {
+            if (hudrules::ForeignClip(child.HasMember("numChildren"), child.HasMember("totalFrames"), {}, {})) foreign = true;
+            else art.push_back(child);
+        }
+    static std::optional<bool> logged;
+    if (std::exchange(logged, foreign) != foreign)
+        spdlog::info("status HUD: crosshair {}", foreign ? "holds another mod's clip, which stays up" : "holds no other mod's clip");
+    if (!hosting && !foreign) return false;
     for (const char* name : {"Up", "Down", "Left", "Right"})
         if (Value tick; Member(ticks, name, tick)) holders.push_back(tick);
         else return false;
+    out.insert(out.end(), art.begin(), art.end());
     for (auto& holder : holders)
         for (std::uint32_t i = 0, count = Children(holder); i < count; ++i)
             if (Value child; ChildAt(holder, i, child)) out.push_back(child);
@@ -470,6 +484,12 @@ Extras ReadExtras(Value& root, Found& found)
         extras.hoverShown = Shown(rollover);
         if (extras.hoverShown) {
             extras.hoverName = Text(rollover, "RolloverName_tf");
+            // Native Equipment Condition's bar, the only place it offers a loose food's freshness: both boxes are 1 unit wide
+            // before scaling.
+            if (Value meter, fill, track; Named(rollover, "NEC_PickupCondition_mc", meter) && Boolean(meter, "visible") &&
+                                          Named(meter, "NEC_ConditionFill_mc", fill) && Named(meter, "NEC_ConditionTrack_mc", track))
+                if (const double full = Number(track, "scaleX"); full > 0)
+                    extras.hoverCondition = static_cast<float>(std::clamp(Number(fill, "scaleX") / full, 0.0, 1.0));
             Value tagged;
             extras.hoverTagged = Member(rollover, "TaggedForSearchIcon_mc", tagged) && Boolean(tagged, "visible");
             if (auto hints = Hints(bar); !hints.empty()) {
@@ -508,6 +528,9 @@ Notices ReadNotices(Value& root)
             Rows(clip, "HUDMessageItemInternal_mc", notices.messages, [](Value& item, Value& inner, Notices::Message& row) {
                 Value icon;
                 row.text = Text(inner, "MessageText_tf");
+                // A HUD replacer that draws the words in a clip of its own leaves a dot here; the row's data still holds them.
+                if (Value data; row.text == "." && item.GetMember("data", &data) && data.IsObject())
+                    row.text = messagebox::TextFromHtml(String(data, "messageText"));
                 row.radio = Member(inner, "RadioStationIcon_mc", icon) && Boolean(icon, "visible");
                 return true;
             });

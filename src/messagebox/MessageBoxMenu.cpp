@@ -50,7 +50,7 @@ namespace fusionhud::messagebox {
             Value body, field, buttons;
             // The field's htmlText keeps the engine's button glyphs, which bodyText (Body_tf.text) flattens to bare letters.
             if (menuObj.GetMember("Body_tf", &field) && field.IsDisplayObject() && field.GetMember("htmlText", &body) && body.IsString())
-                view.body = CleanBody(TextFromHtml(body.GetString()));
+                view.body = CleanBody(TextFromHtml(body.GetString(), true, true));
             else if (menuObj.GetMember("bodyText", &body) && body.IsString()) view.body = CleanBody(body.GetString());
             indices.clear();
             if (menuObj.GetMember("buttonArray", &buttons) && buttons.IsArray()) {
@@ -111,7 +111,7 @@ namespace fusionhud::messagebox {
                 }
                 answer_.age += frame.deltaSeconds;
                 fusionui::fo4::BeginMenu("##fusionhud-message-box", 0.0F, fusionui::fo4::kFo76Stage);
-                const int pressed = messagebox::Draw(view, selected_, answer_.Armed(), static_cast<int>(view.buttons.size()) - 1);
+                const int pressed = messagebox::Draw(view, selected_, answer_.Armed(), CancelButton(view.buttons));
                 fusionui::fo4::EndMenu();
                 if (pressed >= 0) {
                     held_ = pressed;

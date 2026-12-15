@@ -105,6 +105,13 @@ namespace {
         return found == groups.end() ? nullptr : &*found;
     }
 
+    bool Covers(const RE::InventoryUserUIInterfaceEntry& native, const Group& group) {
+        const auto& entry = reinterpret_cast<const Entry&>(native);
+        return group.handle == entry.invHandle.id && std::ranges::all_of(group.indices, [&](std::uint16_t index) {
+            return std::ranges::find(entry.stackIndex, index) != entry.stackIndex.end();
+        });
+    }
+
     // A stacked row's count is the sum of its sources' (display, quantities and Take All read it).
     std::uint32_t EntryCount(const RE::InventoryUserUIInterfaceEntry* entry) {
         if (g_sourceCounts) return g_entryCount(entry);
@@ -305,17 +312,24 @@ namespace {
         if (GetSettings().stackItems) StackEntries(menu->containerInv, g_containerOwners, g_containerGroups, true);
     }
 
+    // TransferItem's answer for an item that is gone. Its 0 (no container) ends the engine's Take All, and another corpse
+    // that is gone must not keep the rest from being taken.
+    constexpr std::uint32_t kNothingMoved = 1;
+
     // ContainerMenu::TransferItem reads containerRef for RemoveItem, the pickup event and the 3D refresh of the corpse, so
     // pointing it at the owner for the call makes the engine do the rest.
     std::uint32_t TransferItem(RE::ContainerMenu* menu, const RE::InventoryUserUIInterfaceEntry& entry, std::uint32_t count, bool fromContainer) {
         std::lock_guard lock(g_groupsMutex);
+        // Take All merges every row of an item into one entry, which then covers several groups.
+        Groups groups;
         if (fromContainer)
-            if (const auto* found = FindGroup(g_containerGroups, entry)) {
-                const auto group = *found;
-                const auto saved = menu->containerRef;
-                SourceCounts sourceCounts;
-                std::uint32_t result{};
-                const auto moved = TakeAcrossSources(group.sources, count, SourceCount, [&](const Source& source, std::uint32_t amount) {
+            std::ranges::copy_if(g_containerGroups, std::back_inserter(groups), [&](const Group& group) { return Covers(entry, group); });
+        if (!groups.empty()) {
+            const auto saved = menu->containerRef;
+            SourceCounts sourceCounts;
+            std::uint32_t moved{}, result{};
+            for (const auto& group : groups)
+                moved += TakeAcrossSources(group.sources, count, SourceCount, [&](const Source& source, std::uint32_t amount) {
                     SourceEntry actual{source};
                     const auto before = actual.Count();
                     menu->containerRef = source.owner;
@@ -323,16 +337,16 @@ namespace {
                     const auto after = SourceCount(source);
                     return before > after ? before - after : 0u;
                 });
-                menu->containerRef = saved;
-                return moved ? 4u : result;
-            }
+            menu->containerRef = saved;
+            return moved ? 4u : std::max(result, kNothingMoved);
+        }
         const auto owner = fromContainer ? g_containerOwners.find(entry.invHandle.id) : g_containerOwners.end();
         if (owner == g_containerOwners.end()) return g_transferItem(menu, entry, count, fromContainer);
         const auto saved = menu->containerRef;
         menu->containerRef = owner->second;
         const auto result = g_transferItem(menu, entry, count, fromContainer);
         menu->containerRef = saved;
-        return result;
+        return std::max(result, kNothingMoved);
     }
 
     bool SelectedIsForeign(void* model, RE::ObjectRefHandle& owner) {

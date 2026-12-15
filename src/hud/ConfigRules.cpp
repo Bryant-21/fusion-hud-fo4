@@ -41,7 +41,7 @@ namespace fusionhud::config {
         constexpr std::array elementChoices{Choice{"on", Text("$FusionHUD_OptOn", "On")}, Choice{"hud", Text("$FusionHUD_OptHudOnly", "HUD Only")}, Choice{"hints", Text("$FusionHUD_OptPipBoyHotkeyHintsOnly", "Pip-Boy Hotkey Hints Only")}, Choice{"off", Text("$FusionHUD_OptOff", "Off")}};
         constexpr std::array hintsOnly{
             Override{"Workshop", "bEnabled", false},
-            Override{"Status", "bEnabled", false}, Override{"Status", "bObjectivePopups", true}, Override{"Notifications", "bEnabled", false}, Override{"LocationName", "bEnabled", false}, Override{"Subtitles", "bEnabled", false}, Override{"Experience", "bEnabled", false}, Override{"WeaponCondition", "bEnabled", false},
+            Override{"Status", "bEnabled", false}, Override{"Status", "bObjectivePopups", true}, Override{"Notifications", "bEnabled", false}, Override{"LocationName", "bEnabled", false}, Override{"Subtitles", "bEnabled", false}, Override{"Experience", "bEnabled", false}, Override{"WeaponCondition", "bEnabled", false}, Override{"Clock", "bEnabled", false},
             Override{"Crosshair", "bEnabled", false}, Override{"DamageNumbers", "bEnabled", false}, Override{"ItemHover", "bEnabled", false},
             Override{"ItemHover", "bStats", false}, Override{"Healthbars", "bEnemies", false},
             Override{"Healthbars", "bAllies", false}, Override{"Healthbars", "bNeutrals", false},
@@ -187,12 +187,34 @@ namespace fusionhud::config {
         constexpr std::array weaponConditionMaster{
             Toggle("WeaponCondition", "bEnabled", Text("$FusionHUD_OptWeaponCondition", "Weapon Condition"), Text("$FusionHUD_OptWeaponCondition_bEnabled_Help", "Show the equipped weapon's condition when a mod reports it."), true),
         };
+        constexpr std::array conditionLabels{
+            Choice{"style", Text("$FusionHUD_OptCndStyle", "Style Default")},
+            Choice{"icon", Text("$FusionHUD_OptCndIcon", "Icon Only")},
+            Choice{"text", Text("$FusionHUD_OptCndText", "Text Only")},
+            Choice{"both", Text("$FusionHUD_OptCndBoth", "Icon and Text")},
+            Choice{"none", Text("$FusionHUD_OptCndNone", "Neither")}};
         constexpr std::array conditionStyles{Choice{"bar", Text("$FusionHUD_OptBar", "Bar")}, Choice{"weapon", Text("$FusionHUD_OptWeapon", "Weapon")}};
         constexpr std::array weaponCondition{
             Pick("WeaponCondition", "sStyle", Text("$FusionHUD_OptConditionDisplay", "Condition Display"), Text("$FusionHUD_OptWeaponCondition_sStyle_Help", "Show condition as the style's bar, or as a picture of the weapon that darkens."),
                  "bar", conditionStyles),
+            Pick("WeaponCondition", "sLabel", Text("$FusionHUD_OptConditionLabel", "Bar Label"), Text("$FusionHUD_OptConditionLabelHelp", "Choose the icon and text shown with the condition bar."), "style", conditionLabels),
+            Toggle("WeaponCondition", "bShowPercent", Text("$FusionHUD_OptCndPercent", "Show Percentage"), Text("$FusionHUD_OptCndPercentHelp", "Show remaining condition, including values above 100%."), false),
+            Toggle("WeaponCondition", "bSwapSides", Text("$FusionHUD_OptCndSwap", "Swap Sides"), Text("$FusionHUD_OptCndSwapHelp", "Exchange the positions of the label and percentage without reversing the bar."), false),
         };
         constexpr std::array weaponConditionGroups{Group{Text("$FusionHUD_OptDisplay", "Display"), weaponCondition}};
+        constexpr std::array clockMaster{
+            Toggle("Clock", "bEnabled", Text("$FusionHUD_OptClock", "Day, Date & Time"), Text("$FusionHUD_OptClock_bEnabled_Help", "The game's weekday, date and time in an upper corner of the HUD. Move, resize or hide it in each style with Edit HUD Layout."), false),
+        };
+        constexpr std::array clockCorners{Choice{"right", Text("$FusionHUD_OptUpperRight", "Upper Right")}, Choice{"left", Text("$FusionHUD_OptUpperLeft", "Upper Left")}};
+        constexpr std::array clockTimes{Choice{"12", Text("$FusionHUD_Opt12Hour", "12-Hour (AM / PM)")}, Choice{"24", Text("$FusionHUD_Opt24Hour", "24-Hour")}};
+        constexpr std::array clockRows{
+            Pick("Clock", "sCorner", Text("$FusionHUD_OptCorner", "Corner"), Text("$FusionHUD_OptClock_sCorner_Help", "The upper corner it sits in. What the style shows there, such as the quest tracker, moves down."), "right", clockCorners),
+            Toggle("Clock", "bWeekday", Text("$FusionHUD_OptWeekday", "Weekday"), Text("$FusionHUD_OptClock_bWeekday_Help", "Show the day of the week."), true),
+            Toggle("Clock", "bDate", Text("$FusionHUD_OptDate", "Date"), Text("$FusionHUD_OptClock_bDate_Help", "Show the day, month and year."), true),
+            Toggle("Clock", "bTime", Text("$FusionHUD_OptTime", "Time"), Text("$FusionHUD_OptClock_bTime_Help", "Show the time of day."), true),
+            Pick("Clock", "sTimeFormat", Text("$FusionHUD_OptTimeFormat", "Time Format"), Text("$FusionHUD_OptClock_sTimeFormat_Help", "2:05 PM or 14:05."), "12", clockTimes),
+        };
+        constexpr std::array clockGroups{Group{Text("$FusionHUD_OptDisplay", "Display"), clockRows}};
         constexpr std::array experienceMaster{
             Toggle("Experience", "bEnabled", Text("$FusionHUD_OptFusionXPBar", "Fusion XP Bar"), Text("$FusionHUD_OptExperience_bEnabled_Help", "Draw XP gains and level-ups in the HUD's style instead of Fallout 4's XP meter."), true),
         };
@@ -464,6 +486,7 @@ namespace fusionhud::config {
             Toggle("ItemLists", "bColumnSpeed", Text("$FusionHUD_OptColumnSpeed", "Melee Speed (SPD)"), kColumnHelp, true),
             Setting{"ItemLists", "sColumnNames", Text("$FusionHUD_OptColumnNames", "Column Names"), Text("$FusionHUD_OptItemLists_sColumnNames_Help", "Your own headings, as comma-separated ID>Label pairs: DMG>Damage, V/W>Ratio. IDs: WT VAL V/W QTY SWT DMG DPS ARM ROF RNG ACC HP RAD SPD."),
                     Kind::Text, ""},
+            Int("ItemLists", "iColumnsPerPage", Text("$FusionHUD_ColumnsPerPage", "Columns per Page"), Text("$FusionHUD_ColumnsPerPageHelp", "Show 3 to 6 data columns in trade, container and repair lists. More columns use tighter spacing."), "3", 3, 6, Applies::Live),
             Toggle("ItemLists", "bColumnDividers", Text("$FusionHUD_OptColumnDividers", "Column Dividers"), Text("$FusionHUD_OptItemLists_bColumnDividers_Help", "Thin lines between the columns, through the headings."), false),
         };
         constexpr std::array itemListCard{
@@ -574,7 +597,7 @@ namespace fusionhud::config {
             Toggle("QuickBoy", "bOpenInQuickBoy", Text("$FusionHUD_OptOpenInQuickBoy", "Open in Quick-Boy"), Text("$FusionHUD_OptQuickBoy_bOpenInQuickBoy_Help", "Open the Pip-Boy in Quick-Boy; off opens the arm Pip-Boy."), true),
             Pick("QuickBoy", "iStyle", Text("$FusionHUD_OptQuickBoyStyle", "Quick-Boy Style"), Text("$FusionHUD_OptQuickBoy_iStyle_Help", "Offset sits to one side at Quick-Boy Size. Fullscreen centres it, as large as the screen allows."), "0",
                  quickBoyStyles),
-            Toggle("QuickBoy", "bBlackBackground", Text("$FusionHUD_OptQuickBoyBlackBackground", "Black Background"), Text("$FusionHUD_OptQuickBoy_bBlackBackground_Help", "Fullscreen style only: a mostly solid dark shadow behind Quick-Boy, with a faint hint of the world at the edges."), false),
+            Toggle("QuickBoy", "bBlackBackground", Text("$FusionHUD_OptQuickBoyBlackBackground", "Black Background"), Text("$FusionHUD_OptQuickBoy_bBlackBackground_Help", "A mostly solid dark shadow behind Quick-Boy, with a faint hint of the world at the edges."), false),
             Toggle("QuickBoy", "bSolidBlackBackground", Text("$FusionHUD_OptQuickBoySolidBlackBackground", "Solid Black Background"), Text("$FusionHUD_OptQuickBoy_bSolidBlackBackground_Help", "Solid black behind Quick-Boy in either style, hiding the world, instead of the dark shadow."), false),
             Toggle("QuickBoy", "bBlurBackground", Text("$FusionHUD_OptQuickBoyBlurBackground", "Blur Background"), Text("$FusionHUD_OptQuickBoy_bBlurBackground_Help", "Blur the world behind Quick-Boy, as behind the arm Pip-Boy."), false, Applies::NextUse),
             Float("QuickBoy", "fOpacity", Text("$FusionHUD_OptQuickBoyOpacity", "Quick-Boy Opacity"), Text("$FusionHUD_OptQuickBoy_fOpacity_Help", "1.0 is solid; lower lets the world show through the whole Quick-Boy, down to 0.3."), "1.0", 0.3, 1.0, 0.05, Applies::NextUse),
@@ -693,14 +716,16 @@ namespace fusionhud::config {
                    true, Applies::NextUse),
         };
         constexpr std::array workshopCamera{
-            Toggle("Workshop", "bBuildCamera", Text("$FusionHUD_OptBuildCamera", "Build Camera"), Text("$FusionHUD_OptWorkshop_bBuildCamera_Help", "A free camera inside the workshop's build area; V or View toggles it."),
+            Toggle("Workshop", "bBuildCamera", Text("$FusionHUD_OptBuildCamera", "Build Camera"), Text("$FusionHUD_OptWorkshop_bBuildCamera_Help", "A free camera while you build; V or View toggles it. It can leave the build area, but you still build only inside it."),
+                   true, Applies::NextUse),
+            Toggle("Workshop", "bBuildCameraFastToggle", Text("$FusionHUD_OptBuildCameraFastToggle", "Toggle Camera Speed"), Text("$FusionHUD_OptWorkshop_bBuildCameraFastToggle_Help", "Press Sprint (D-pad right on a pad) once to fly fast and again to slow down. Off: fast only while you hold it."),
                    true, Applies::NextUse),
             Bind("Workshop", "sBuildCameraKey", Text("$FusionHUD_OptToggleBuildCamera", "Toggle Build Camera"), Text("$FusionHUD_OptWorkshop_sBuildCameraKey_Help", "Besides V, while building."), "119,0"),
             Bind("Workshop", "sBuildSkyCameraKey", Text("$FusionHUD_OptOverheadBuildCamera", "Overhead Build Camera"), Text("$FusionHUD_OptWorkshop_sBuildSkyCameraKey_Help", "Look down from inside the build area."), "120,0"),
             Bind("Workshop", "sBuildCameraControlsKey", Text("$FusionHUD_OptBuildCameraMenuControls", "Build Camera / Menu Controls"), Text("$FusionHUD_OptWorkshop_sBuildCameraControlsKey_Help", "Keep the free camera in place while browsing the build menu."), "121,0"),
         };
         constexpr std::array workshopStyle{
-            Toggle("Workshop", "bFo76Style", Text("$FusionHUD_OptFO76BuildMenu", "FO76 Build Menu"), Text("$FusionHUD_OptWorkshop_bFo76Style_Help", "Draw the build menu in FO76's style whatever the HUD style."),
+            Toggle("Workshop", "bFo76Style", Text("$FusionHUD_OptFO76BuildMenu", "FO76 Build Menu in Every Style"), Text("$FusionHUD_OptWorkshop_bFo76Style_Help", "Off: the build menu is drawn in your HUD style, so with a Fallout 76 style nothing changes. For Fallout 4's own build menu, turn off Workshop Menu."),
                    true, Applies::NextUse),
             Toggle("Workshop", "bModifyOnQ", Text("$FusionHUD_OptModifyOnQ", "Q Switches Build / Modify"), Text("$FusionHUD_OptWorkshop_bModifyOnQ_Help", "Q switches between Build and Modify as in Fallout 76, and M tags for search."),
                    true, Applies::Live),
@@ -757,7 +782,7 @@ namespace fusionhud::config {
                    false, Applies::Live),
             Int("Workbench", "iPerkCards", Text("$FusionHUD_PerkCards", "Perk Cards"),
                 Text("$FusionHUD_OptWorkbench_iPerkCards_Help", "How many required-perk cards the highlighted mod shows, 2 to 8; Fallout 4 shows 2."), "4", 2, 8, Applies::Live),
-            Toggle("Workbench", "bModSubtitles", Text("$FusionHUD_OptModDescriptions", "Mod Descriptions"),
+            Toggle("Workbench", "bModSubtitles", Text("$FusionHUD_OptModDescriptions", "Descriptions Under Mod Names"),
                    Text("$FusionHUD_OptWorkbench_bModSubtitles_Help", "Each mod's description as a dim line under its name at weapon, armor, power armor and robot benches."),
                    true, Applies::Live),
         };
@@ -825,9 +850,13 @@ namespace fusionhud::config {
         };
         constexpr std::array rewardPresentations{Choice{"auto", Text("$FusionHUD_OptAutomatic", "Automatic")}, Choice{"traditional", Text("$FusionHUD_OptTraditional", "Traditional")},
                                                  Choice{"banner", Text("$FusionHUD_OptRewardBanner", "Reward Banner")}};
+        constexpr std::array rewardItemArt{Choice{"model", Text("$FusionHUD_OptItemArtModel", "3D Model")}, Choice{"icon", Text("$FusionHUD_OptItemArtIcon", "Icon")},
+                                           Choice{"none", Text("$FusionHUD_OptNone", "None")}};
         constexpr std::array rewards{
             Pick("Notifications", "sRewardPresentation", Text("$FusionHUD_OptRewardPresentation", "Reward Presentation"), Text("$FusionHUD_OptNotifications_sRewardPresentation_Help", "How mod rewards show: the game's pickup message or Fallout 76's reward banner."),
                  "auto", rewardPresentations),
+            Pick("Notifications", "sRewardItemArt", Text("$FusionHUD_OptRewardItemArt", "Reward Banner Item"), Text("$FusionHUD_OptNotifications_sRewardItemArt_Help", "What the reward banner shows with a legendary or unique item's name: its turning 3D model, its icon, or nothing."),
+                 "model", rewardItemArt),
             Toggle("Notifications", "bCurrencyPopups", Text("$FusionHUD_OptCurrencyPopups", "Currency Popups"), Text("$FusionHUD_OptNotifications_bCurrencyPopups_Help", "A \"+N\" popup beside the currency icon when you gain caps, or a mod's own currency."), true),
         };
         constexpr std::array messagesLinks{Link("Status", "bObjectivePopups", Text("$FusionHUD_OptFallout4ObjectivePopups", "Fallout 4 Objective Popups"))};
@@ -876,6 +905,7 @@ namespace fusionhud::config {
             Feature{"power-armor-hud", "Status", Text("$FusionHUD_OptPowerArmorHUD", "Power Armor HUD"), Text("$FusionHUD_OptPowerArmorHUD_Summary", "The helmet display, or the normal HUD in power armor."), "hud", {}, powerArmorHudGroups},
             Feature{"weapon-condition", "WeaponCondition", Text("$FusionHUD_OptWeaponCondition", "Weapon Condition"), Text("$FusionHUD_OptWeaponCondition_Summary", "The equipped weapon's condition, as a bar or the weapon's own picture."), "hud", weaponConditionMaster, weaponConditionGroups},
             Feature{"xp-bar", "Experience", Text("$FusionHUD_OptXPBar", "XP Bar"), Text("$FusionHUD_OptExperience_Summary", "XP gains and level-ups in the HUD's style."), "hud", experienceMaster, {}},
+            Feature{"clock", "Clock", Text("$FusionHUD_OptClock", "Day, Date & Time"), Text("$FusionHUD_OptClock_Summary", "The game's weekday, date and time in an upper corner."), "hud", clockMaster, clockGroups},
             Feature{"advanced-compass", "Compass", Text("$FusionHUD_OptCompass", "Compass"), Text("$FusionHUD_OptCompass_Summary", "Distances, labels, height arrows, coloured dots and lootable corpses."), "compass", advancedCompassMaster, advancedCompassGroups, {}, "Compass"},
             Feature{"quest-tracker", "Status", Text("$FusionHUD_OptQuestTracker", "Quest Tracker"), Text("$FusionHUD_OptQuestTracker_Summary", "Objectives on screen, their timers and popups."), "compass", {}, questTrackerGroups},
             Feature{"world-markers", "WorldMarkers", Text("$FusionHUD_OptWorldMarkers", "World Markers"), Text("$FusionHUD_OptWorldMarkers_Summary", "Quest, location, companion and enemy markers in the world."), "compass", worldMarkers, worldMarkerGroups, {}, "World Markers"},
@@ -938,6 +968,7 @@ namespace fusionhud::config {
             std::pair<std::string_view, std::string_view>{"ContextualHUD/sCrosshair", "hide reticle"},
             std::pair<std::string_view, std::string_view>{"ContextualHUD/sQuests", "hide objectives"},
             std::pair<std::string_view, std::string_view>{"xp-bar", "experience level up"},
+            std::pair<std::string_view, std::string_view>{"clock", "clock hour calendar day am pm watch"},
             std::pair<std::string_view, std::string_view>{"advanced-compass", "radar"},
             std::pair<std::string_view, std::string_view>{"quest-tracker", "objectives missions"},
             std::pair<std::string_view, std::string_view>{"world-markers", "objective waypoint floating icons"},

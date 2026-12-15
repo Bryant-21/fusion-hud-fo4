@@ -44,6 +44,12 @@ inline float LookPitch(float pitch, float mouseY, float stickY, float seconds, b
     return std::clamp(pitch - (invertY ? -look : look), -limit, limit);
 }
 
+// `fast` after a press, repeat or release of the speed key.
+inline bool FastAfter(bool fast, bool toggles, bool pressed, bool justPressed)
+{
+    return toggles ? fast != justPressed : pressed;
+}
+
 class Restoration {
     std::vector<std::function<void()>> actions;
 public:

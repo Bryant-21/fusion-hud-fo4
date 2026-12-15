@@ -1,5 +1,8 @@
 #pragma once
+#include <array>
 #include "hud/UiText.h"
+#include "core/ListRules.h"
+#include "fusionui/screens/Inventory.h"
 #include "fusionui/screens/InventoryModals.h"
 
 #include <algorithm>
@@ -10,6 +13,19 @@
 #include <vector>
 
 namespace fusionhud::repair {
+    struct ServiceList {
+        fusionui::screens::ListModel model;
+        std::string search;
+        std::size_t page{};
+        lists::Order order;
+        int source{-1}, tab{};
+        bool damagedOnly{}, sortCondition{}, cycleSort{};
+        bool confirmLeave{}, confirmAll{}, switchOnLeave{};
+        int confirmSelected{};
+        std::vector<bool> pending;
+        std::uint64_t revision{};
+    };
+    struct Stat { std::string label, before, after, icon; bool isValue{}; };
     struct Row {
         std::string name;
         float condition{};
@@ -17,13 +33,31 @@ namespace fusionhud::repair {
         std::string value;  // replaces the percentage
         float after{1.0F};  // confirm: the condition this repair leaves
         std::vector<fusionui::screens::ConfirmComponent> costs;
+        float threshold{};
+        std::string balance, effect;
+        bool insufficient{};
+        std::vector<Stat> stats;
+        std::string price;
+        lists::Stats numbers;
+        std::string iconKey;
+        int category{};
+        int iconKind{};
+        fusionui::screens::Item item;
     };
     struct Frame {
         std::uint64_t revision{};
         std::string title, help, notice;
         std::vector<Row> rows;
+        bool service{}, checkout{}, barter{}, locks{};
+        std::string onlyDamaged, showFull, allPattern;
+        std::string adjustmentLabel, barterLabel;
+        int adjustmentPercent{};
+        std::array<std::string, 4> tabs;
+        std::string beforeLabel, afterLabel, currencyIcon, costLabel;
+        std::string serviceLabel, vendorName, caps, weight, serviceSkill, repairAllLabel;
         bool confirm{};  // the repair confirm for one item; its rows are the ways to repair it
         float before{1.0F};
+        float conditionThreshold{};
         int kitCount{-1};  // the REPAIR KIT (n) hint; < 0 hides it
     };
 

@@ -36,11 +36,12 @@ namespace fusionhud::workshop {
     inline bool BlocksWorkshop(std::string_view menu, bool takesInput) {
         return takesInput && menu != "WorkshopMenu" && menu != "CursorMenu" && menu != "ButtonBarMenu";
     }
-    // A question over the workshop (Fusion HUD draws message boxes natively, as FusionUI modals over everything): it
+    // A question over the workshop (Fusion HUD draws these natively, as FusionUI modals over everything): it
     // takes the input, but the menu keeps drawing under it with the stock menu hidden. Stepping aside for one showed
     // the stock workshop behind the first-visit tutorial box.
     inline bool OnlyCoversWorkshop(std::string_view menu) {
-        return menu == "MessageBoxMenu" || menu == "ExamineConfirmMenu" || menu == "FUSIONUI_CursorMenu";
+        return menu == "MessageBoxMenu" || menu == "ExamineConfirmMenu" || menu == "Workshop_CaravanMenu" ||
+               menu == "FUSIONUI_CursorMenu";
     }
 
     struct Presence {
@@ -170,11 +171,14 @@ namespace fusionhud::workshop {
     };
     inline std::vector<RecipeGroup> GroupRecipes(std::span<const std::uintptr_t> keys) {
         std::vector<RecipeGroup> groups;
+        std::unordered_map<std::uintptr_t, std::size_t> groupOf;
         for (std::size_t i = 0; i < keys.size(); ++i) {
-            const auto found = keys[i] ? std::ranges::find_if(groups, [&](const RecipeGroup& group) { return keys[group.lead] == keys[i]; })
-                                       : groups.end();
-            if (found == groups.end()) groups.push_back({i, {i}});
-            else found->members.push_back(i);
+            if (keys[i])
+                if (const auto [found, fresh] = groupOf.try_emplace(keys[i], groups.size()); !fresh) {
+                    groups[found->second].members.push_back(i);
+                    continue;
+                }
+            groups.push_back({i, {i}});
         }
         return groups;
     }
@@ -278,12 +282,42 @@ namespace fusionhud::workshop {
         bool operator==(const TileKey&) const = default;
     };
 
+    struct SubCategory {
+        CategoryKey key;
+        std::string label;
+        CategoryKey firstChild;  // empty path: a folder of recipes
+    };
+
     struct Category {
         CategoryKey key;
         std::string label, icon;
-        std::vector<std::pair<CategoryKey, std::string>> subs;
+        std::vector<SubCategory> subs;
         bool enabled{true};
     };
+
+    // A tab's folders nest (build mods go eight deep and repeat names such as Walls in every set), so only the folders
+    // beside the open one are listed, under the folder that holds them. `tab` lists every folder below it, in tree order.
+    inline Category LevelOf(const Category& tab, const CategoryKey& open) {
+        const auto below = [](const std::vector<std::uint32_t>& path, const std::vector<std::uint32_t>& folder) {
+            return path.size() == folder.size() + 1 && std::equal(folder.begin(), folder.end(), path.begin());
+        };
+        Category level{.key = tab.key, .label = tab.label, .icon = tab.icon, .enabled = tab.enabled};
+        const auto& root = tab.key.path;
+        if (open.kind == CategoryKey::Kind::Folder && open.path.size() > root.size() + 1 && std::equal(root.begin(), root.end(), open.path.begin())) {
+            level.key.path.assign(open.path.begin(), open.path.end() - 1);
+            if (const auto parent = std::ranges::find(tab.subs, level.key, &SubCategory::key); parent != tab.subs.end())
+                level.label = "< " + parent->label;
+        }
+        for (auto sub = tab.subs.begin(); sub != tab.subs.end(); ++sub) {
+            if (!below(sub->key.path, level.key.path)) continue;
+            level.subs.push_back({sub->key, sub->label, {}});
+            if (const auto child = std::next(sub); child != tab.subs.end() && below(child->key.path, sub->key.path)) {
+                level.subs.back().firstChild = child->key;
+                level.subs.back().label += " >";
+            }
+        }
+        return level;
+    }
 
     struct Tile {
         TileKey key;
@@ -384,6 +418,7 @@ namespace fusionhud::workshop {
 
     struct Settlement {
         float people{}, food{}, water{}, power{}, defense{}, beds{}, happiness{}, happinessTarget{};
+        float robots{};  // part of people, but they neither eat, drink nor sleep
     };
 
     struct MenuData {
@@ -511,13 +546,22 @@ namespace fusionhud::workshop {
                 case Key::NextCategory: input.cycle = 1; break;
                 default: return {};
             }
-            const auto step = fusionui::core::camp::Step(ui.nav, Shape(data, ui), input);
+            const auto shape = Shape(data, ui);
+            const bool enter = input.accept || (shape.horizontalStrips ? input.dy < 0 : input.dx > 0);
+            if (enter && ui.nav.focus == camp::Focus::Categories && ui.nav.sub >= 0) {
+                const auto& sub = data.categories[static_cast<std::size_t>(ui.nav.category)].subs[static_cast<std::size_t>(ui.nav.sub)];
+                if (!sub.firstChild.path.empty()) {
+                    ui.nav.item = ui.nav.firstItem = 0;
+                    return {{.act = Act::Category, .category = sub.firstChild}};
+                }
+            }
+            const auto step = fusionui::core::camp::Step(ui.nav, shape, input);
             ui.nav = step.state;
             if (step.back) return {{.act = Act::Exit}};
             if (step.categoryChanged) {
                 const auto& category = data.categories[static_cast<std::size_t>(ui.nav.category)];
                 return {{.act = Act::Category,
-                         .category = ui.nav.sub >= 0 ? category.subs[static_cast<std::size_t>(ui.nav.sub)].first : category.key}};
+                         .category = ui.nav.sub >= 0 ? category.subs[static_cast<std::size_t>(ui.nav.sub)].key : category.key}};
             }
             const auto* tile = Focused(data, ui);
             if (step.itemChanged && tile) return {{.act = Act::Select, .tile = tile->key}};
@@ -571,7 +615,7 @@ namespace fusionhud::workshop {
             const auto& category = data.categories[static_cast<std::size_t>(c)];
             int sub = category.key == data.open ? -1 : -2;
             for (int s = 0; sub == -2 && s < static_cast<int>(category.subs.size()); ++s)
-                if (category.subs[static_cast<std::size_t>(s)].first == data.open) sub = s;
+                if (category.subs[static_cast<std::size_t>(s)].key == data.open) sub = s;
             if (sub == -2) continue;
             if (nav.category != c || nav.sub != sub) {
                 nav.category = c;
@@ -730,26 +774,59 @@ namespace fusionhud::workshop {
     }
 
     // FO4's settlement bar: PEOPLE, FOOD, WATER, POWER, DEFENSE, BEDS, HAPPINESS (trend toward its target), SIZE (the
-    // budget). Food, water and beds short of the people, and defense under food + water, show as warnings as in vanilla.
+    // budget). Food, water and beds short of the people who need them, and defense under food + water, show as warnings as
+    // in vanilla.
     inline std::vector<camp::SettlementStat> SettlementStats(const MenuData& data) {
         if (!data.settlement) return {};
         const auto& s = *data.settlement;
+        const float needs = s.people - s.robots;
         const auto whole = [](float value) { return std::to_string(std::lround(std::max(value, 0.0F))); };
         const int trend = std::lround(s.happinessTarget) > std::lround(s.happiness) ? 1 : std::lround(s.happinessTarget) < std::lround(s.happiness) ? -1 : 0;
         // FO4's bar with its icons (FusionUI's settlement.* keys); the size is the BUDGET bar above, so no SIZE entry.
         return {{fusionhud::i18n::Text("$PEOPLE", "PEOPLE"), whole(s.people), 0, false, "settlement.people"},
-                {fusionhud::i18n::Text("$FOOD", "FOOD"), whole(s.food), 0, s.food < s.people, "settlement.food"},
-                {fusionhud::i18n::Text("$WATER", "WATER"), whole(s.water), 0, s.water < s.people, "settlement.water"},
+                {fusionhud::i18n::Text("$FOOD", "FOOD"), whole(s.food), 0, s.food < needs, "settlement.food"},
+                {fusionhud::i18n::Text("$WATER", "WATER"), whole(s.water), 0, s.water < needs, "settlement.water"},
                 {fusionhud::i18n::Text("$POWER", "POWER"), whole(s.power), 0, false, "settlement.power"},
                 {fusionhud::i18n::Text("$SAFETY", "DEFENSE"), whole(s.defense), 0, s.defense < s.food + s.water, "settlement.defense"},
-                {fusionhud::i18n::Text("$BEDS", "BEDS"), whole(s.beds), 0, s.beds < s.people, "settlement.beds"},
+                {fusionhud::i18n::Text("$BEDS", "BEDS"), whole(s.beds), 0, s.beds < needs, "settlement.beds"},
                 {fusionhud::i18n::Text("$HAPPINESS", "HAPPINESS"), whole(s.happiness), trend, false, "settlement.happiness"}};
+    }
+
+    struct Assignment {
+        std::optional<std::string> supplyLine;  // where it goes, which may be unknown
+        std::vector<std::string> work, beds;    // the names of the objects the settler owns
+        bool sleeps{};                          // robots need no bed
+    };
+    inline std::vector<camp::CardRow> AssignmentRows(const Assignment& settler, std::string supplyLine) {
+        std::vector<camp::CardRow> rows;
+        // Its own row: a settlement's name beside the label overlaps it on the narrow FO76 card.
+        if (settler.supplyLine) rows.push_back({.label = std::move(supplyLine)});
+        if (settler.supplyLine && !settler.supplyLine->empty()) rows.push_back({.label = *settler.supplyLine});
+        std::vector<std::pair<std::string_view, int>> counted;
+        for (const auto& name : settler.work) {
+            const auto found = std::ranges::find(counted, std::string_view(name), &std::pair<std::string_view, int>::first);
+            if (found != counted.end()) ++found->second;
+            else counted.emplace_back(name, 1);
+        }
+        for (const auto& [name, count] : counted) rows.push_back({.label = std::string(name), .value = count > 1 ? std::to_string(count) : std::string{}});
+        if (rows.empty()) rows.push_back({.label = fusionhud::i18n::Text("$FusionHUD_SettlerUnassigned", "Unassigned"), .missing = true});
+        for (const auto& name : settler.beds) rows.push_back({.label = name});
+        if (settler.beds.empty() && settler.sleeps) rows.push_back({.label = fusionhud::i18n::Text("$FusionHUD_SettlerNoBed", "No Bed"), .missing = true});
+        return rows;
     }
 
     // Whether the card's frame has anything in it; the FO4 style draws the name above an empty frame otherwise.
     inline bool CardHasContent(const camp::Card& card) {
         return !card.banner.empty() || !card.built.empty() || card.stored > 0 || !card.description.empty() ||
                std::ranges::any_of(card.sections, [](const camp::CardSection& section) { return !section.rows.empty(); });
+    }
+
+    // The tiles a style can show from the first listed one, with some to scroll into. A build mod's tab holds thousands,
+    // and the overlay copies the model every frame, so the rest go without name and picture.
+    inline std::pair<std::size_t, std::size_t> NearTiles(const MenuData& data, const UiState& ui) {
+        constexpr std::size_t kBefore = 16, kAfter = 64;
+        const auto first = static_cast<std::size_t>(std::max(0, ui.nav.firstItem));
+        return {first - std::min(first, kBefore), std::min(data.items.size(), first + kAfter)};
     }
 
     inline camp::Model BuildModel(const MenuData& data, const UiState& ui) {
@@ -763,14 +840,15 @@ namespace fusionhud::workshop {
         model.keepExpanded = data.modify;
         for (const auto& category : data.categories) {
             camp::Category shown{.icon = category.icon, .label = category.label, .enabled = category.enabled};
-            for (const auto& sub : category.subs) shown.subs.push_back(sub.second);
+            for (const auto& sub : category.subs) shown.subs.push_back(sub.label);
             model.categories.push_back(std::move(shown));
         }
         const auto focused = static_cast<std::size_t>(ui.nav.item), variant = static_cast<std::size_t>(ui.nav.variant);
-        for (std::size_t i = 0; i < data.items.size(); ++i) {
+        model.items.resize(data.items.size());
+        for (auto [i, last] = NearTiles(data, ui); i < last; ++i) {
             const auto& tile = data.items[i];
             const auto& shown = i == focused && variant < tile.variants.size() ? tile.variants[variant] : tile;
-            model.items.push_back({.name = tile.label, .thumbnail = shown.thumbnail, .state = shown.state, .hasVariants = tile.variants.size() > 1});
+            model.items[i] = {.name = tile.label, .thumbnail = shown.thumbnail, .state = shown.state, .hasVariants = tile.variants.size() > 1};
         }
         if (focused < data.items.size() && data.items[focused].variants.size() > 1) {
             const auto& tile = data.items[focused];
@@ -908,11 +986,24 @@ namespace fusionhud::workshop {
         return model;
     }
 
+    // The budget and the settlement's ratings, and the Build / Modify `title` where it shares their row. The key hints still name
+    // the mode key.
+    inline void HideTopRow(camp::Model& model, bool title) {
+        model.stats.clear();
+        model.budgetLabel.clear();
+        model.budgetStored = 0;
+        model.blueprintBudget = -1;
+        if (!title) return;
+        model.buildLabel.clear();
+        model.modifyLabel.clear();
+    }
+
     // Where the overlay drew the item card, in stage units (published from the render thread).
     struct CardGeometry {
         float left{}, right{}, bottom{};
         float hintTop = 1027;
         std::optional<std::array<float, 4>> preview;
+        float listShift{}, cardShift{};  // the side panels' offsets on a wide screen
     };
 
     // Where the 3D preview of the selection goes, as fractions of the screen (left, top, right, bottom): under the card,

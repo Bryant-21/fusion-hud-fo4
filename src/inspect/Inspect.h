@@ -11,7 +11,7 @@ namespace fusionhud::inspect {
     bool Enabled();
     // The card of a stack outside Inspect (the transfer window). Main thread.
     fusionui::screens::Item StackCard(const Scaleform::GFx::Value& cardInfo, const FUSIONHUD_InspectSubject& subject,
-                                      std::string_view title, int count);
+                                      std::string_view title, int count, float& threshold);
     void InstallWorkbenchList();
     void InstallWorkbenchScrap();
     // Any thread.

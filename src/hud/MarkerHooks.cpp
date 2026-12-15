@@ -183,24 +183,26 @@ void CompassSetData(RE::BSGFxShaderFXTarget* marker, const RE::HUDMarkerData& da
     // Hints only: the markers stay exactly as FO4 (or FallUI) set them.
     if (settings::Standby()) return originalCompassData(marker, data);
     StampHeight(marker, data);
+    // FO4 reuses a clip for any marker type, so each type also clears what the others stamped.
     // Allies and neutrals ride the engine's enemy markers; the status HUD reads the name to colour them.
     if (data.markerIconType == RE::MarkerIconTypes::kEnemy) {
         originalCompassData(marker, data);
         const std::string_view look = compass::MarkerLook(Handle(data.marketTarget));
         marker->SetMember("name", Scaleform::GFx::Value{look.data()});
         marker->SetMember("B21Pet", Scaleform::GFx::Value{compass::Pet(Handle(data.marketTarget))});
+        marker->SetMember("B21MapSymbol", Scaleform::GFx::Value{""});
+        StampObjective(marker, data, false);
         if (statushud::CompassEnemyLabels()) StampActor(marker, data);
         else if (look == "B21:Corpse") StampDistance(marker, data);
         return;
     }
     const bool quest = data.markerIconType == RE::MarkerIconTypes::kQuest || data.markerIconType == RE::MarkerIconTypes::kQuestDoor;
-    // Clips are reused across marker types, so every non-enemy marker gets its symbol, empty for quests.
     marker->SetMember("B21MapSymbol", Scaleform::GFx::Value{MapSymbol(data).c_str()});
     marker->SetMember("B21Undiscovered", Scaleform::GFx::Value{Undiscovered(data)});
     marker->SetMember("B21LocationName", Scaleform::GFx::Value{LocationName(data).c_str()});
     StampObjective(marker, data, quest);
     marker->SetMember("B21MainQuest", Scaleform::GFx::Value{quest && statushud::MainQuestTarget(Handle(data.marketTarget))});
-    if (quest) marker->SetMember("name", Scaleform::GFx::Value{QuestDoor(data) ? "B21:QuestDoor" : ""});
+    marker->SetMember("name", Scaleform::GFx::Value{quest && QuestDoor(data) ? "B21:QuestDoor" : ""});
     const auto area = Area(data);
     const auto* player = RE::PlayerCharacter::GetSingleton();
     const bool stampDistance = statushud::AdvancedCompass() || data.markerIconType == RE::MarkerIconTypes::kPowerArmor ||

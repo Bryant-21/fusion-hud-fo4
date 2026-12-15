@@ -13,6 +13,7 @@
 
 #include <RE/B/BGSObjectInstance.h>
 #include <RE/E/ExtraInstanceData.h>
+#include <RE/P/PipboyDataManager.h>
 #include <RE/T/TESValueForm.h>
 #include <RE/T/TESWeightForm.h>
 
@@ -43,10 +44,6 @@ namespace fusionhud::lists {
         std::mutex g_statsMutex;
         // By stack: it stays put while the inventory's items move, and rows read copies of the items (ItemCopy).
         std::map<const RE::BGSInventoryItem::Stack*, CachedStats> g_stats;
-
-        std::mutex g_nodeMutex;
-        std::unordered_map<std::uint32_t, PipboyNode> g_nodes;
-        std::uint32_t g_nodeSerial{};
 
         double Number(const Value& object, const char* name, double fallback) {
             Value value;
@@ -87,7 +84,7 @@ namespace fusionhud::lists {
                 ids.push_back(String(row, "id"));
                 source.push_back({texts.back(), ids.back(), number, static_cast<int>(Number(row, "damageType", -1)), words.back()});
             }
-            return lists::CardStats(source);
+            return lists::CardStats(source, FireRateMult());
         }
 
         bool Melee(RE::WEAPON_TYPE type) { return type <= RE::WEAPON_TYPE::kTwoHandAxe; }
@@ -110,6 +107,13 @@ namespace fusionhud::lists {
         const auto* ammo = data && data->ammo ? data->ammo : weapon.weaponData.ammo;
         const RE::BGSObjectInstanceT<RE::TESObjectWEAP> object{&weapon, const_cast<RE::TBO_InstanceData*>(instance)};
         return display(object, ammo, extra ? extra->GetHealthPerc() : 1.0F);
+    }
+
+    double FireRateMult() {
+        auto* collection = RE::GameSettingCollection::GetSingleton();
+        static const RE::Setting* const setting = collection ? collection->GetSetting("fDispRoFMult") : nullptr;
+        const double mult = setting ? setting->GetFloat() : kFireRateMult;
+        return mult > 0 ? mult : kFireRateMult;
     }
 
     Options Settings() {
@@ -178,7 +182,7 @@ namespace fusionhud::lists {
             if (Melee(data->type.get())) stats.speed = data->speed;
             else if (data->type.get() >= RE::WEAPON_TYPE::kBow) {
                 stats.fireRate = RE::CombatFormulas::GetWeaponDisplayRateOfFire(*weapon, data);
-                if (stats.damage > 0 && stats.fireRate > 0) stats.dps = stats.damage * stats.fireRate / 60.0;
+                if (stats.damage > 0 && stats.fireRate > 0) stats.dps = WeaponDps(stats.damage, stats.fireRate, FireRateMult());
             }
         } else if (object.Is(RE::ENUM_FORM_ID::kARMO) && instance) {
             stats.armor = static_cast<const RE::TESObjectARMO::InstanceData*>(instance)->rating;
@@ -229,21 +233,6 @@ namespace fusionhud::lists {
         return CardRows(options, stats, object->Is(RE::ENUM_FORM_ID::kWEAP), cardHasDps, object->formID, file ? file->GetFilename() : std::string_view{});
     }
 
-    void ObservePipboyRow(const RE::BGSInventoryItem* item, const void* stack, RE::PipboyObject* node, const void* handle,
-                          std::uint32_t stackIndex) {
-        if (!item || !item->object || !node || !handle) return;
-        std::lock_guard lock(g_nodeMutex);
-        g_nodes.insert_or_assign(node->m_id, PipboyNode{item->object, stack,
-                                                        static_cast<const RE::InventoryInterface::Handle*>(handle)->id, stackIndex,
-                                                        ++g_nodeSerial});
-    }
-
-    std::optional<PipboyNode> PipboyNodeOf(std::uint32_t nodeID) {
-        std::lock_guard lock(g_nodeMutex);
-        const auto found = g_nodes.find(nodeID);
-        return found == g_nodes.end() ? std::nullopt : std::optional{found->second};
-    }
-
     std::optional<RE::BGSInventoryItem> ItemCopy(std::uint32_t handle) {
         const auto* inventory = RE::BGSInventoryInterface::GetSingleton();
         if (!inventory) return std::nullopt;
@@ -257,6 +246,58 @@ namespace fusionhud::lists {
         const auto* item = inventory->RequestInventoryItem(handle);
         return item ? std::optional{*item} : std::nullopt;
     }
+
+    std::vector<PipboyRow> PipboyRowsOf(std::span<const std::uint32_t> nodeIDs) {
+        struct Node {
+            std::optional<std::uint32_t> form, handle, stack;
+        };
+        // Each key always holds one type; formID is the game's signed kind, with the same layout.
+        const auto number = [](RE::PipboyValue* value) { return static_cast<RE::PipboyPrimitiveValue<std::uint32_t>*>(value)->m_value; };
+        std::unordered_map<std::uint32_t, std::optional<Node>> nodes;
+        for (const auto id : nodeIDs) nodes.try_emplace(id);
+        if (auto* manager = RE::PipboyDataManager::GetSingleton()) {
+            auto& data = manager->inventoryData;
+            // Inventory changes rebuild the rows on other threads. Only the numbers are read here: the inventory's own
+            // lock is never taken inside this one.
+            data.LockDataGroup();
+            for (auto* object : data.sortedItems) {
+                const auto wanted = object ? nodes.find(object->m_id) : nodes.end();
+                if (wanted == nodes.end() || wanted->second) continue;
+                auto& node = wanted->second.emplace();
+                // By text: GetMember's pointer compare can miss a member that is there (see FindFilterFlag).
+                for (const auto& [key, value] : object->memberMap) {
+                    const char* name = key.c_str();
+                    if (!name || !value) continue;
+                    if (!_stricmp(name, "formID")) node.form = number(value);
+                    else if (!_stricmp(name, "HandleID")) node.handle = number(value);
+                    else if (!_stricmp(name, "StackID"))
+                        // Stacks the game merged into one row: it acts on the first.
+                        if (const auto& stacks = static_cast<RE::PipboyArray*>(value)->elements; !stacks.empty() && stacks[0]) node.stack = number(stacks[0]);
+                }
+            }
+            data.UnlockDataGroup();
+        }
+        std::vector<PipboyRow> rows(nodeIDs.size());
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            auto& row = rows[i];
+            const auto& node = nodes[nodeIDs[i]];
+            if (!node) continue;
+            row.missing = "its row in the game's list has no form, handle or stack";
+            if (!node->form || !node->handle || !node->stack) continue;
+            row.missing = "its item handle is dead";
+            row.item = ItemCopy(*node->handle);
+            if (!row.item || !row.item->object) continue;
+            row.missing = "its item handle names another item";
+            if (row.item->object->formID != *node->form) continue;
+            row.missing = "its stack is gone";
+            row.stackIndex = *node->stack;
+            row.stack = row.item->stackData.get();
+            for (auto left = row.stackIndex; row.stack && left; --left) row.stack = row.stack->nextStack.get();
+        }
+        return rows;
+    }
+
+    PipboyRow PipboyRowOf(std::uint32_t nodeID) { return std::move(PipboyRowsOf({&nodeID, 1}).front()); }
 
     std::vector<fusionui::screens::hud::HoverComponent> ComponentParts(const RE::TESBoundObject* object) {
         auto* misc = object ? object->As<RE::TESObjectMISC>() : nullptr;
@@ -303,10 +344,6 @@ namespace fusionhud::lists {
         {
             std::lock_guard lock(g_statsMutex);
             g_stats.clear();
-        }
-        {
-            std::lock_guard lock(g_nodeMutex);
-            g_nodes.clear();
         }
         quickloot::BeforeLoad();
         arealoot::BeforeLoad();

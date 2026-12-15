@@ -5,6 +5,7 @@
 #include "hud/UiText.h"
 #include "lists/ItemSorter.h"
 
+#include <RE/E/ExtraAliasInstanceArray.h>
 #include <RE/E/ExtraLeveledCreature.h>
 #include <RE/E/ExtraLinkedRefChildren.h>
 #include <RE/W/WorkshopMenu.h>
@@ -53,6 +54,14 @@ namespace fusionhud::workshop::engine {
             return getCount(count, row, column) ? count : 0;
         }
 
+        bool GodMode() {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            return player && player->IsGodMode();
+        }
+
+        // God mode builds without the recipe's perks, as Workshop::GetAvailableCount has it.
+        bool PassesConditions(RE::BGSConstructibleObject& recipe) { return GodMode() || recipe.PlayerPassesConditions(); }
+
         void ToggleWorkshopEditMode(const RE::Workshop::ContextData& context) {
             static REL::Relocation<void (*)(const RE::Workshop::ContextData&)> toggle{ids::Workshop::ToggleEditMode};
             toggle(context);
@@ -70,8 +79,7 @@ namespace fusionhud::workshop::engine {
                 static REL::Relocation<std::uint32_t (*)(const Node&, std::uint32_t&)> count{ids::Workshop::BuildCount};
                 return count(node, stored);
             }
-            auto* player = RE::PlayerCharacter::GetSingleton();
-            if (RE::Workshop::FreeBuild() || (player && player->IsGodMode())) return 999;
+            if (RE::Workshop::FreeBuild() || GodMode()) return 999;
             const RE::NiPointer<RE::TESObjectREFR> workshop(workshopRef);
             if (!workshop) return 0;
             static REL::Relocation<void (*)(const RE::BGSConstructibleObject&, const RE::NiPointer<RE::TESObjectREFR>&, bool, std::uint32_t&)> count{
@@ -219,6 +227,65 @@ namespace fusionhud::workshop::engine {
             return count;
         }
 
+        // CommonLib has no ExtraOwnership, and its GetOwner names an owning reference only by its base. The same on OG and AE.
+        struct ExtraOwnership : RE::BSExtraData {
+            RE::TESForm* owner;     // a base actor or faction; null when a reference owns it
+            RE::TESFormID ownerRef;
+            bool noCrime;
+        };
+        static_assert(sizeof(ExtraOwnership) == 0x28);
+
+        // As WorkshopObjectScript::GetAssignedActor and IsFactionOwner. Not TESObjectREFR::IsAnOwner: that says yes to
+        // everything while the settler is being commanded.
+        bool Owns(const RE::Actor& settler, const ExtraOwnership& object, bool bed) {
+            if (object.ownerRef) return object.ownerRef == settler.GetFormID();
+            if (const auto* npc = settler.GetNPC(); npc && object.owner == npc) return npc->IsUnique();
+            const auto* faction = bed && object.owner ? object.owner->As<RE::TESFaction>() : nullptr;
+            return faction && settler.IsInFaction(faction);
+        }
+
+        // WorkshopParent's CaravanActors alias: its scripts leave the supply line's links and values on a settler taken off it.
+        bool OnSupplyLine(const RE::TESObjectREFR& settler) {
+            constexpr RE::TESFormID kWorkshopParent = 0x02058E;
+            constexpr std::uint32_t kCaravanActors = 44;
+            auto* aliases = settler.extraList ? settler.extraList->GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
+            if (!aliases) return false;
+            const RE::BSAutoReadLock lock{aliases->aliasArrayLock};
+            return std::ranges::any_of(aliases->aliasArray, [](const RE::BGSRefAliasInstanceData& entry) {
+                return entry.quest && entry.quest->GetFormID() == kWorkshopParent && entry.alias && entry.alias->aliasID == kCaravanActors;
+            });
+        }
+
+        // None for an actor that takes no orders (brahmin, children).
+        std::optional<Assignment> AssignmentOf(RE::TESObjectREFR& ref, RE::TESObjectREFR* workshop) {
+            static auto* const allowCommand = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x12818F);
+            static auto* const workObject = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x020592);
+            static auto* const caravanEnd = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x066EAF);
+            static auto* const robot = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x12723F);  // WorkshopRatingPopulationRobots
+            const auto* settler = ref.As<RE::Actor>();
+            const auto* values = RE::ActorValue::GetSingleton();
+            auto* children = workshop && workshop->extraList ? workshop->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+            if (!settler || !values || !values->resourceBed || !children || !allowCommand || !ref.HasKeyword(allowCommand)) return std::nullopt;
+            Assignment result{.sleeps = !robot || ref.GetBaseActorValue(*robot) <= 0};
+            for (const auto& child : children->linkedChildren) {
+                if (child.keyword != WorkshopItemKeyword()) continue;
+                const auto object = child.REFR.get();
+                if (!object || object->IsDisabled() || object->IsDeleted() || object->As<RE::Actor>()) continue;
+                const auto* owner = object->extraList ? static_cast<const ExtraOwnership*>(object->extraList->GetByType(RE::EXTRA_DATA_TYPE::kOwnership)) : nullptr;
+                if (!owner) continue;
+                const bool bed = object->GetBaseActorValue(*values->resourceBed) > 0;
+                if ((!bed && !(workObject && object->HasKeyword(workObject))) || !Owns(*settler, *owner, bed)) continue;
+                const char* name = object->GetDisplayFullName();
+                (bed ? result.beds : result.work).push_back(itemsorter::Stripped(name ? name : ""));
+            }
+            if (OnSupplyLine(ref)) {
+                const auto* marker = caravanEnd ? ref.GetLinkedRef(caravanEnd) : nullptr;
+                const auto* location = marker ? marker->GetCurrentLocation() : nullptr;
+                result.supplyLine = location ? std::string(RE::TESFullName::GetFullName(*location)) : std::string{};
+            }
+            return result;
+        }
+
         // Unbuildable ghosts: CreateNewReference makes a ghost only when the workshop holds the materials or
         // in god mode, which changes nothing else there; PlaceCurrentReference checks the materials again when it spends.
         class MaterialsWaived {
@@ -301,7 +368,7 @@ namespace fusionhud::workshop::engine {
         std::uint32_t stored{};
         facts.buildable = facts.placementSupported && facts.affordabilityKnown &&
                           CachedBuildCount(*node, workshop, stored) > 0 &&
-                          (stored || node->recipe->PlayerPassesConditions());
+                          (stored || PassesConditions(*node->recipe));
         return facts;
     }
 
@@ -310,7 +377,7 @@ namespace fusionhud::workshop::engine {
         if (!node) return 0;
         std::uint32_t stored{};
         const auto count = BuildCount(*node, workshop, stored);
-        return stored || node->recipe->PlayerPassesConditions() ? count : 0;
+        return stored || PassesConditions(*node->recipe) ? count : 0;
     }
 
     bool StageReplacement(const Entry& entry) {
@@ -397,14 +464,20 @@ namespace fusionhud::workshop::engine {
 
     // The stock UpdateButtons handler (WorkshopMenu::ProcessMessage) puts the workshop in edit mode when the
     // selection is unaffordable, or none of it is stored and its recipe conditions fail; counting either as available
-    // would fight it.
+    // would fight it. It checks the conditions in god mode too, so it is kept from a pick GodModeWaivesSelected() names.
     std::uint32_t AvailableSelected() {
         const auto row = *RE::Workshop::GetCurrentRow();
         std::uint32_t column{};
         const auto* node = RE::Workshop::GetSelectedWorkshopMenuNode(row, column);
         if (!node) return 0;
         const bool stored = node->form && StoredCount(node->form);
-        return !node->recipe || stored || node->recipe->PlayerPassesConditions() ? Available(row, column) : 0;
+        return !node->recipe || stored || PassesConditions(*node->recipe) ? Available(row, column) : 0;
+    }
+
+    bool GodModeWaivesSelected() {
+        std::uint32_t column{};
+        const auto* node = RE::Workshop::GetSelectedWorkshopMenuNode(*RE::Workshop::GetCurrentRow(), column);
+        return GodMode() && !ModifyMode() && node && node->recipe && !node->recipe->PlayerPassesConditions();
     }
 
     float Budget() {
@@ -417,15 +490,18 @@ namespace fusionhud::workshop::engine {
         if (!workshop || !values) return std::nullopt;
         // Read as the Pip-Boy's workshop page does (PipboyWorkshopData::Populate, Workshop::GetPopulation /
         // GetHappiness): population is the base value of WorkshopPopulation_DO, happiness is WorkshopHappiness_DO's
-        // value, not the ActorValue singleton's resourceHappiness slot.
+        // value, not the ActorValue singleton's resourceHappiness slot. Beds are a base value too (Workshop::GetBeds): the
+        // current one is only the sheltered beds.
         static auto* const population = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x12723E);       // WorkshopRatingPopulation
+        static auto* const robots = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x12723F);           // WorkshopRatingPopulationRobots
         static auto* const happinessValue = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x129157);   // WorkshopRatingHappiness
         static auto* const happinessTarget = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x127238);  // WorkshopRatingHappinessTarget
         const auto read = [&](RE::ActorValueInfo* value) { return value ? workshop->GetActorValue(*value) : 0.0F; };
         const float happiness = read(happinessValue);
         return Settlement{population ? workshop->GetBaseActorValue(*population) : 0.0F, read(values->resourceFood), read(values->resourceWater), read(values->powerGenerated),
-                          read(values->resourceSafety), read(values->resourceBed), happiness,
-                          happinessTarget ? read(happinessTarget) : happiness};
+                          read(values->resourceSafety), values->resourceBed ? workshop->GetBaseActorValue(*values->resourceBed) : 0.0F, happiness,
+                          happinessTarget ? read(happinessTarget) : happiness,
+                          robots ? workshop->GetBaseActorValue(*robots) : 0.0F};
     }
 
     // The stock menu calls CheckAndSetItemForPlacement only when a pick's affordability differs from the last one
@@ -463,6 +539,11 @@ namespace fusionhud::workshop::engine {
             target.label = RE::TESFullName::GetFullName(*object);
             target.built = BuiltCount(*object, workshop);
             target.stored = StoredCount(object);
+        }
+        if (target.settler = AssignmentOf(*ref, workshop); target.settler) {
+            // A leveled settler's recipe base is its nameless list.
+            if (const char* name = ref->GetDisplayFullName(); name && *name) target.label = name;
+            target.built = target.stored = 0;
         }
         target.canWire = !target.holding && RE::PowerUtils::ItemIsPowerConnection(ref.get());
         static REL::Relocation<bool (*)(const RE::TESObjectREFR*)> needsRepair{ids::Workshop::ItemNeedsRepair};

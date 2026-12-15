@@ -138,6 +138,16 @@ std::optional<pull::Hotkey> SearchHint()
                         .enabled = true};
 }
 
+std::optional<pull::Hotkey> ColumnsHint()
+{
+    if (!pipboylist::HasColumnPages()) return std::nullopt;
+    return pull::Hotkey{.provider = kHost, .id = "columns", .key = "PgDn",
+                        .label = lists::Text("$FusionHUD_NextColumns", "Next Columns"),
+                        .enabled = true, .flags = FUSIONHUD_HOTKEY_KEYBOARD,
+                        .keyboard = static_cast<std::uint32_t>(RE::BS_BUTTON_CODE::kPageDown)};
+}
+
+bool IsColumns(const pull::Hotkey& hotkey) { return hotkey.provider == kHost && hotkey.id == "columns"; }
 bool IsSearch(const pull::Hotkey& hotkey) { return hotkey.provider == kHost && hotkey.id == "search"; }
 bool IsLock(const pull::Hotkey& hotkey) { return hotkey.provider == kHost && hotkey.id == "lock"; }
 // Read tracking's read and mark hints (readmarks::AddHints).
@@ -146,7 +156,7 @@ bool IsMark(const pull::Hotkey& hotkey) { return hotkey.provider == kHost && hot
 
 bool AnyPagePad(const pull::Hotkey& hotkey)
 {
-    return IsSearch(hotkey) || IsLock(hotkey) || IsRead(hotkey) || IsMark(hotkey) || (hotkey.flags & FUSIONHUD_HOTKEY_PAD);
+    return IsSearch(hotkey) || IsColumns(hotkey) || IsLock(hotkey) || IsRead(hotkey) || IsMark(hotkey) || (hotkey.flags & FUSIONHUD_HOTKEY_PAD);
 }
 
 bool AsksPad(const pull::Hotkey& hotkey, bool stat) { return AnyPagePad(hotkey) || (stat && (hotkey.flags & FUSIONHUD_HOTKEY_STAT)); }
@@ -193,6 +203,10 @@ void Press(const pull::Hotkey& hotkey)
 {
     if (IsSearch(hotkey)) {
         F4SE::GetTaskInterface()->AddUITask([pad = GamepadInUse()] { pipboylist::Search(pad); });
+        return;
+    }
+    if (IsColumns(hotkey)) {
+        pipboylist::NextColumns();
         return;
     }
     if (hotkey.provider == kHost) {
@@ -259,7 +273,8 @@ std::uint32_t HintPad(std::string_view key)
 
 // The view switch (when it takes a pad) and AsksPad's hints get their pad buttons from hotkeypads::Assign against the
 // buttons this page's stock hints and its provider tab use: the view switch the modifier's tap, Lock and Search its
-// chords with X and Y, read and mark with LB and RB, the providers' the button they ask for. The other hints keep theirs.
+// chords with X and Y, the list's columns with D-pad Right, read and mark with LB and RB, the providers' the button they
+// ask for. The other hints keep theirs.
 hotkeypads::Pad AssignPads(std::vector<pull::Hotkey>& hotkeys, bool viewPad, bool stat, std::uint32_t modifier)
 {
     const auto stock = buttonbar::StockPads();
@@ -274,6 +289,7 @@ hotkeypads::Pad AssignPads(std::vector<pull::Hotkey>& hotkeys, bool viewPad, boo
         if (AsksPad(hotkey, stat))
             requests.push_back(IsLock(hotkey)     ? hotkeypads::Pad{hotkeypads::kX, modifier}
                                : IsSearch(hotkey) ? hotkeypads::Pad{hotkeypads::kY, modifier}
+                               : IsColumns(hotkey) ? hotkeypads::Pad{hotkeypads::kDpadRight, modifier}
                                : IsRead(hotkey)   ? hotkeypads::Pad{hotkeypads::kLB, modifier}
                                : IsMark(hotkey)   ? hotkeypads::Pad{hotkeypads::kRB, modifier}
                                                   : hotkeypads::Pad{hotkey.gamepad, hotkey.flags & FUSIONHUD_HOTKEY_CHORD ? modifier : 0});
@@ -360,6 +376,7 @@ public:
         if (auto lock = off ? std::nullopt : LockHint()) hotkeys.push_back(std::move(*lock));
         if (!off) readmarks::AddHints(hotkeys);
         if (auto search = off ? std::nullopt : SearchHint()) hotkeys.push_back(std::move(*search));
+        if (auto columns = off ? std::nullopt : ColumnsHint()) hotkeys.push_back(std::move(*columns));
         if (menuObj.IsObject() && uiMovie) {
             auto view = quickboy::UpdateViewHint(!pending && !off);
             g_viewVisible = view.visible;

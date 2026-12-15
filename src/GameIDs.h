@@ -222,27 +222,12 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID VatsTargets{ 385501, 0, 4797095 };
     }
     // EvaluateSpeechChallengeText(TESTopicInfo* info, uint8 button, TESTopicInfo* response, TESQuest*) builds each
-    // button's text and queues DialogueMenuUtils::SetButtonText: OG from redb (1.10.163 0x2c6520), AE 1.11.240 0x4168e0,
-    // the only caller of DialogueMenuUtils::SetButtonText there (same prompt / sDialogResponse* body).
+    // button's text and passes it to DialogueMenuUtils::SetButtonText(uint8 button, const BSStringT<char>& text,
+    // uint8 difficulty 0-7, bool said), which queues it for the menu. SetButtonText has no other caller.
+    // OG 1.10.163 0x2c6520 / 0x12b9fe0, AE 1.11.240 0x4168e0 / 0x1083f00.
     namespace Dialogue {
         inline constexpr REL::VariantID EvaluateSpeechChallengeText{ 1351129, 2196828 };
-
-        // DialogueMenuUtils::DialogueMessageData (0x40): every dialogue UI message's data. "DialogueSetButtonText"
-        // carries the button, its text, the check difficulty (0-7) and whether it was said (DialogueMenu::ProcessMessage
-        // reads these offsets on OG and AE alike).
-        struct MessageData {
-            std::byte base[0x18];  // IUIMessageData
-            std::uint8_t button;
-            std::byte pad19[7];
-            const char* text;  // BSStringT<char>
-            std::uint32_t textLength, textCapacity;
-            RE::BSFixedString action;
-            std::uint8_t difficulty;
-            bool said;
-        };
-        static_assert(offsetof(MessageData, text) == 0x20);
-        static_assert(offsetof(MessageData, action) == 0x30);
-        static_assert(offsetof(MessageData, difficulty) == 0x38);
+        inline constexpr REL::VariantID SetButtonText{ 643840, 2249662 };
     }
     // BookMenu::OnButtonEventRelease(const BSFixedString&) takes "Accept" (pick the book up, close) and "Cancel" (close);
     // AnimatePageFlip(bool next) turns the movie's page with the note sound. AL ids from redb on 1.10.163 and
@@ -387,6 +372,20 @@ namespace fusionhud::ids::Face {
     // (TESNPC*, NiPointer<BSFaceGenNiNode>*, model handle*, bool chargen, bool prepareForShaders, BSFaceGenPendingHeadData*)
     inline constexpr REL::VariantID CreateHead{ 159356, 2209355 };
     inline constexpr REL::VariantID StartFace{ 1436335, 2209525 };  // BSFaceGenUtils::StartFaceCustomizationGenerationForNPC
+    // Its callers, all in OG 1.10.163 / AE 1.11.240: BSFaceGenManager::PreLoadPresetsTextures and
+    // ::UpdatePendingCustomizationTextures, BSFaceGenUtils::GenerateFaceCustomizationForNPC. Offsets of the `call rel32`.
+    inline constexpr REL::VariantID PreloadPresets{ 988899, 2209298 };
+    inline constexpr std::ptrdiff_t kPreloadCallOg = 0x1B7, kPreloadCallAe = 0x2BB;
+    inline constexpr REL::VariantID UpdatePendingFaces{ 1221878, 2209309 };
+    inline constexpr std::ptrdiff_t kPendingCallOg = 0x3DA, kPendingCallAe = 0x45B;
+    inline constexpr std::ptrdiff_t kPendingCall2Og = 0x5A4, kPendingCall2Ae = 0x5DD;
+    inline constexpr REL::VariantID GenerateFace{ 1198179, 2209523 };
+    inline constexpr std::ptrdiff_t kGenerateCallOg = 0xD4, kGenerateCallAe = 0x114;
+    // BSFaceGenUtils::PickFaceRegion(ref, origin, direction, region&, const BSTArray<uchar>& mask, mask width, hair). At the
+    // offset it adds the column to the row's start and reads the mask; the mask argument is at the rbp displacement.
+    inline constexpr REL::VariantID PickFaceRegion{ 803970, 2209550 };
+    inline constexpr std::ptrdiff_t kReadMaskOg = 0x777, kReadMaskAe = 0x75F;
+    inline constexpr std::int32_t kMaskArgumentOg = 0x210, kMaskArgumentAe = 0x220;
     inline constexpr REL::VariantID InitializeChargen{ 891619, 2227262 };  // BGSChargenUtils::Initialize(vendor, edit mode)
     inline constexpr REL::VariantID GetHairColor{ 1294745, 2207425 };      // TESNPC::GetHairColor()
     // BSTextureDB::Request(name, handle*, search, cube, load level, priority, replicate, srgb, allow degrade)

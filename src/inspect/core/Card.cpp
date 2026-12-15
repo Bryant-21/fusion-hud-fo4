@@ -80,8 +80,10 @@ namespace fusionhud::inspect {
             kChargeTime, kChargeBonus, kDps, kRange, kAccuracy, kVatsAccuracy, kApCost, kOther, kWeight, kValue, kCount
         };
 
+        constexpr std::string_view kConditionLabel = "$ItemInfo_CND";
+
         Place PlaceOf(const SourceRow& row) {
-            if (row.id == "CND") return Place::kCondition;
+            if (row.id == "CND" || row.text == kConditionLabel) return Place::kCondition;
             if (row.text == "$LEVEL") return Place::kLevel;
             if (row.id == "Fire_Mode") return Place::kFireMode;
             if (row.id == "Stats_VATS") return Place::kVatsAccuracy;
@@ -109,7 +111,14 @@ namespace fusionhud::inspect {
                          .valueText = row.valueText,
                          .duration = row.duration,
                          .components = row.components,
-                         .number = row.number};
+                         .number = row.number,
+                         .icon = row.icon};
+            // A condition mod's own row (Native Equipment Condition): a plain percent under FO4's CND label.
+            if (row.displayType < 0 && row.text == kConditionLabel && row.number) {
+                card.kind = RowKind::kCondition;
+                card.fillPct = *row.number / 100.0;
+                return card;
+            }
             if (row.displayType == kBarDisplayType) {
                 card.kind = RowKind::kCondition;
                 card.fillPct = row.fillPct;
@@ -278,7 +287,7 @@ namespace fusionhud::inspect {
         if (!damage.parts.empty()) at(Place::kDamage).push_back(std::move(damage));
         if (!resist.parts.empty()) at(Place::kResist).push_back(std::move(resist));
         if (input.kind == ItemKind::kWeapon && at(Place::kDps).empty() && displayedDamage > 0.0 && displayedRate > 0.0)
-            at(Place::kDps).push_back({.label = "DPS", .value = std::to_string(std::lround(displayedDamage * displayedRate / 60.0))});
+            at(Place::kDps).push_back({.label = "DPS", .value = std::to_string(std::lround(WeaponDps(displayedDamage, displayedRate, input.fireRateMult)))});
 
         if (input.stars > 0) at(Place::kLegendary).push_back({.kind = RowKind::kLegendary, .label = "Legendary", .stars = input.stars});
         if (input.condition && std::isfinite(*input.condition))
@@ -330,7 +339,7 @@ namespace fusionhud::inspect {
         const auto number = [&add](double value) { add(std::string_view(reinterpret_cast<const char*>(&value), sizeof value)); };
         add(title);
         for (const auto& row : rows) {
-            for (const auto* text : {&row.text, &row.id, &row.value, &row.valueText, &row.leftTag, &row.leftValue, &row.rightTag, &row.rightValue})
+            for (const auto* text : {&row.text, &row.id, &row.value, &row.valueText, &row.leftTag, &row.leftValue, &row.rightTag, &row.rightValue, &row.icon})
                 add(*text);
             for (const double value : {row.difference, static_cast<double>(row.diffRating), static_cast<double>(row.precision),
                                        row.originalValue.value_or(std::numeric_limits<double>::quiet_NaN()), row.fillPct,
@@ -429,6 +438,8 @@ namespace fusionhud::inspect {
                 case RowKind::kLegendary: break;
                 case RowKind::kCondition:
                     if (row.fillPct >= 0.0) item.condition = static_cast<float>(std::clamp(row.fillPct, 0.0, 2.0));
+                    // The meter has the label; the mod's number goes under it.
+                    if (row.number && !row.value.empty()) item.stats.push_back({.value = row.value, .valueIcon = row.icon});
                     break;
                 case RowKind::kValue:
                     if (const auto n = Number(row.value); n && item.value < 0) {

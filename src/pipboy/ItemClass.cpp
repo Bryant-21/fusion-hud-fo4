@@ -1,7 +1,7 @@
 #include "pch.h"
 #include "fusionframework/FormLookup.h"
+#include "hud/ItemTint.h"
 #include "hud/Pull.h"
-#include "lists/Lists.h"
 #include "pipboy/Parts.h"
 #include "pipboy/core/ItemClass.h"
 
@@ -24,7 +24,6 @@ struct Keywords {
     RE::BGSKeyword* drink{};
     RE::BGSKeyword* nukaCola{};
     RE::BGSKeyword* chem{};
-    RE::BGSKeyword* powerArmor{};
 };
 
 InitializeItemFn g_original{};
@@ -43,11 +42,7 @@ bool HasKeyword(const RE::TESForm* form, const RE::BGSKeyword* keyword)
 core::ItemFacts Facts(const RE::TESBoundObject* object)
 {
     core::ItemFacts facts;
-    if (const auto* armor = object->As<RE::TESObjectARMO>()) {
-        facts.isArmor = true;
-        facts.bipedSlots = armor->bipedModelData.bipedObjectSlots;
-        facts.isPowerArmor = HasKeyword(armor, g_keywords.powerArmor) || pull::PipboyItemPowerArmor(object);
-    }
+    facts.armorPiece = itemtint::ArmorPiece(object);
     if (const auto* alchemy = object->As<RE::AlchemyItem>()) {
         facts.isAlchemy = true;
         facts.isFood = alchemy->IsFood();
@@ -96,7 +91,6 @@ void InitializeItemHook(RE::PipboyInventoryData* self, const RE::BGSInventoryIte
     if (!item || !item->object || !object) return;
     if (g_classify)
         if (const auto bits = core::ClassifyBits(Facts(item->object))) OrFilterBits(object, bits);
-    lists::ObservePipboyRow(item, stack, object, handle, stackIndex);
     pull::PipboyRow({sizeof(FUSIONHUD_PipboyRow), self, item, stack, object, handle, stackIndex});
 }
 }
@@ -110,7 +104,7 @@ bool Install(bool classify)
         return false;
     }
     const auto keyword = [](RE::TESFormID id) { return fusionframework::forms::LookupForm<RE::BGSKeyword>(id, "Fallout4.esm"); };
-    g_keywords = {keyword(0x055ECC), keyword(0x0F4AEC), keyword(0x249F30), keyword(0x0F4AE7), keyword(0x04D8A1)};
+    g_keywords = {keyword(0x055ECC), keyword(0x0F4AEC), keyword(0x249F30), keyword(0x0F4AE7)};
     if (!g_keywords.food || !g_keywords.drink || !g_keywords.nukaCola)
         spdlog::warn("Pip-Boy tabs: ObjectTypeFood/Drink/NukaCola missing; FOOD/DRINK falls back to the ALCH food flag");
 

@@ -33,12 +33,12 @@ namespace fusionhud::transfer {
         return above.examine || above.messageBox || above.pause || above.console || above.loading;
     }
 
-    // [Transfer] bLargePreview: the model large behind the stats card, where `slot` fits it into the gap above it. A weapon
-    // is long and flat and may span the gap between the lists; anything else fills its whole circle, so it stays smaller to
-    // keep clear of the tabs.
-    inline screens::PreviewSlot LargePreview(screens::PreviewSlot slot, float aspect, bool weapon) {
+    // [Transfer] bLargePreview: the model large behind the stats card, where `slot` fits it into the gap above it. A gun or
+    // melee weapon is long and flat and spans the gap between the lists; anything else, grenades and mines too, fills its
+    // whole circle, so it stays between the tabs and the card.
+    inline screens::PreviewSlot LargePreview(screens::PreviewSlot slot, float aspect, bool longWeapon) {
         const float beside = 2 * std::min(slot.x, 1 - slot.x) * aspect;
-        slot.size = std::max(slot.size, std::min(weapon ? 0.64F : 0.45F, beside));
+        slot.size = std::max(slot.size, std::min(longWeapon ? 0.45F : 0.32F, beside));
         slot.y = 0.37F;
         return slot;
     }
@@ -92,7 +92,7 @@ namespace fusionhud::transfer {
         bool locked{};
         bool suppressQuantity{};
         bool isNew{};
-        bool armor{};        // apparel with an armor rating
+        bool armor{};        // iconclass::ArmorPiece; other apparel is Apparel
         bool foodWater{};
         bool levelLocked{};  // a provider's item level above the player's
         std::optional<float> freshness;  // a provider's meter on the row, 0..1 (food spoilage)
@@ -175,7 +175,7 @@ namespace fusionhud::transfer {
     }
 
     // Complete: accept the one-item offer a per-item barter just made (and drop it again if the engine refused).
-    enum class Command { Transfer, Complete, AcceptTrade, ResetTrade, TakeAll, YButton, ToggleEquip, Lock, Sort, Tab, Focus, Quantity, Inspect, Exit, Bulk, Invest };
+    enum class Command { Transfer, Complete, AcceptTrade, ResetTrade, TakeAll, YButton, ToggleEquip, Lock, Sort, Tab, Focus, Quantity, Inspect, Exit, Bulk, Invest, ModButton, Repair };
     // A selection move or a quantity change only updates the pickpocket odds; rebuilding both lists for each made
     // scrolling a large inventory stutter.
     inline bool ChangesRows(Command command) { return command != Command::Focus && command != Command::Quantity; }
@@ -202,6 +202,7 @@ namespace fusionhud::transfer {
         std::size_t page{};
         bool plainCurrency{};
         Columns columns{};
+        std::size_t pageSize{};
         bool cells{}, iconColors{};
         bool operator==(const PanelKey&) const = default;
     };
@@ -362,7 +363,7 @@ namespace fusionhud::transfer {
         return field >= 0 && field < static_cast<int>(keys.size()) ? keys[static_cast<std::size_t>(field)] : keys[0];
     }
 
-    enum class Action { None, Transfer, TakeAll, EquipOrStore, Lock, Sort, Inspect, Exit, TransferUnused, TransferAid, ToPlayer, ToContainer, Invest, AcceptTrade, ResetTrade };
+    enum class Action { None, Transfer, TakeAll, EquipOrStore, Lock, Sort, Inspect, Exit, TransferUnused, TransferAid, ToPlayer, ToContainer, Invest, AcceptTrade, ResetTrade, ModButton, Repair };
 
     struct HintSpec {
         std::uint32_t pad;
@@ -413,6 +414,7 @@ namespace fusionhud::transfer {
         bool canTransferAid{};
         bool gamepad{};
         bool otherListEmpty{};
+        bool containerEmpty{};  // whatever the tab or the search shows
         std::string_view containerName;
     };
 
@@ -436,7 +438,7 @@ namespace fusionhud::transfer {
         std::vector<HintSpec> hints;
         if (s.gamepad) SideHints(hints, false, s.containerFocused, s.otherListEmpty, s.containerName);
         hints.push_back({FUSIONUI_PAD_A, "E", transfer, !s.listEmpty && !lockedRow, Action::Transfer});
-        hints.push_back({FUSIONUI_PAD_X, "R", junkJet ? "$UNLOAD ALL" : "$TAKE ALL", !s.listEmpty, Action::TakeAll});
+        hints.push_back({FUSIONUI_PAD_X, "R", junkJet ? "$UNLOAD ALL" : "$TAKE ALL", s.containerFocused ? !s.listEmpty : !s.containerEmpty, Action::TakeAll});
         if (s.mode == Mode::Teammate && s.containerFocused && s.equippable)
             hints.push_back({FUSIONUI_PAD_Y, "T", s.equipped ? "$UNEQUIP" : "$EQUIP", true, Action::EquipOrStore});
         else if (s.mode == Mode::Workbench)
@@ -490,6 +492,17 @@ namespace fusionhud::transfer {
         hints.push_back({FUSIONUI_PAD_RS, "X", "$INSPECT", !s.listEmpty, Action::Inspect});
         hints.push_back({FUSIONUI_PAD_BACK, "Q", "$INVEST", s.canInvest, Action::Invest});
         return hints;
+    }
+
+    // Runs of white space and line breaks become one space.
+    inline std::string OneLine(std::string_view text) {
+        std::string line;
+        for (const char c : text) {
+            if (!std::isspace(static_cast<unsigned char>(c))) line += c;
+            else if (!line.empty() && line.back() != ' ') line += ' ';
+        }
+        if (line.ends_with(' ')) line.pop_back();
+        return line;
     }
 
     inline std::optional<double> Number(std::string_view text) {

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "repair/Repair.h"
 #include "inspect/Inspect.h"
 #include "inspect/GameCursor.h"
 #include "inspect/Workbenches.h"
@@ -76,7 +77,7 @@ namespace fusionhud::inspect {
         };
         std::map<std::string, Transform, std::less<>> g_placed;  // a moved stock list base's own transform, for Restore
         bool g_fo76Layout{};
-        constexpr double kFo76RowPitch = 36.0, kFo76TallRowPitch = 51.4;
+        constexpr double kFo76RowPitch = screens::kWorkbenchRowPitch, kFo76TallRowPitch = 51.4;
         struct Grown {
             std::uint32_t rows;
             double border, scrollDown;
@@ -331,7 +332,7 @@ namespace fusionhud::inspect {
                    double pitch = kFo76RowPitch) {
             auto base = Member(menu.menuObj, baseName);
             auto list = Member(base, listName);
-            if (list.IsDisplayObject()) Grow(*menu.uiMovie, listName, list, static_cast<std::uint32_t>((target.y1 - target.y0) / pitch));
+            if (list.IsDisplayObject()) Grow(*menu.uiMovie, listName, list, static_cast<std::uint32_t>((target.y1 - target.y0) / pitch + 0.01));
             auto frame = Member(list, "border");
             if (!frame.IsDisplayObject()) frame = list;
             const auto local = Bounds(frame, base), now = Bounds(frame, root);
@@ -349,11 +350,15 @@ namespace fusionhud::inspect {
             const double width = rowBox ? std::max(rowBox->x + rowBox->width, local->x + local->width) - left : local->width;
             // Where the base's parent sits on the stage; shortcut: assumes that parent is unscaled, as ExamineMenu's root is.
             const double parentX = now->x - (current.x + local->x * current.scaleX), parentY = now->y - (current.y + local->y * current.scaleY);
-            const double scaleX = (target.x1 - target.x0) / kStageScale / width, scaleY = (target.y1 - target.y0) / kStageScale / local->height;
+            const double scaleX = (target.x1 - target.x0) / kStageScale / width;
+            // The list's border is taller than its rows, so the rows set the height: `pitch` apart, the first one at the top.
+            const double rowPitch = rowBox ? (Number(row, "height") + Number(list, "verticalSpacing")) * Number(list, "scaleY", 1) : 0;
+            const double top = rowPitch > 0 ? rowBox->y : local->y;
+            const double scaleY = rowPitch > 0 ? pitch / kStageScale / rowPitch : (target.y1 - target.y0) / kStageScale / local->height;
             base.SetMember("scaleX", Value{scaleX});
             base.SetMember("scaleY", Value{scaleY});
             base.SetMember("x", Value{target.x0 / kStageScale - parentX - left * scaleX});
-            base.SetMember("y", Value{target.y0 / kStageScale - parentY - local->y * scaleY});
+            base.SetMember("y", Value{target.y0 / kStageScale - parentY - top * scaleY});
         }
 
         // Puts a stock clip at a place in the fo76 layout (x, y in BaseInstance and scale, 1920 x 1080 stage units).
@@ -855,8 +860,6 @@ namespace fusionhud::inspect {
             const double have = Number(entry, "accountedFor", -1), need = Number(entry, "requiredCount", -1);
             const bool requirement = have >= 0 && need >= 0;
             if (requirement) text = std::format("{} {}/{}", itemsorter::Stripped(text), have, need);
-            // REQUIRES is read-only; the stock mouse-over still moves its selectedIndex, which feeds the component picker.
-            row.selected = selected && !requirement;
             const auto label = pull::LabelOf(text);
             auto split = workbench::SplitName(label.text);
             row.subtitle = descriptions ? workbench::JoinSubtitle(split.subtitle, Text(entry, "description")) : std::move(split.subtitle);
@@ -1016,13 +1019,11 @@ namespace fusionhud::inspect {
             layout.rightHeader = Trimmed(Text(Member(Member(obj, "ModSlotBase_mc"), "SlotsLabel_tf"), "text"));
             layout.rightX = screens::kWorkbenchRightRows.x0;
             layout.rightWidth = screens::kWorkbenchRightRows.x1 - screens::kWorkbenchRightRows.x0;
-            // CurrentModListEntry rows, 33.4 tall from 564.6, 35 apart: FO4's requirement rows are packed tighter than a
-            // plate. shortcut: the drawn rows leave the stock hit boxes, which only the rarely used component picker clicks.
             if (right)
                 for (std::size_t i = 0; i < right->rows.size(); ++i) {
                     auto row = right->rows[i];
-                    row.top = 564.6F + 35.0F * static_cast<float>(i);
-                    row.height = 33.4F;
+                    row.top = screens::kWorkbenchRightRows.y0 + screens::kWorkbenchRowPitch * static_cast<float>(i);
+                    row.height = screens::kWorkbenchRowPitch;
                     if (row.top + row.height > screens::kWorkbenchRightRows.y1) break;
                     layout.rightRows.push_back(std::move(row));
                 }
@@ -1030,15 +1031,30 @@ namespace fusionhud::inspect {
             const auto perks = modsMode ? Member(Member(menu.modChoiceList, "selectedEntry"), "perkData") : Value{};
             for (std::uint32_t p = 0; perks.IsArray() && p < perks.GetArraySize(); ++p) {
                 Value perk;
-                const float top = 564.6F + 35.0F * static_cast<float>(layout.rightRows.size());
-                if (!perks.GetElement(p, &perk) || top + 33.4F > screens::kWorkbenchRightRows.y1) continue;
+                const float top = screens::kWorkbenchRightRows.y0 + screens::kWorkbenchRowPitch * static_cast<float>(layout.rightRows.size());
+                if (!perks.GetElement(p, &perk) || top + screens::kWorkbenchRowPitch > screens::kWorkbenchRightRows.y1) continue;
                 const auto rank = static_cast<int>(Number(perk, "perkRank"));
-                screens::WorkbenchRow row{.top = top, .height = 33.4F};
+                screens::WorkbenchRow row{.top = top, .height = screens::kWorkbenchRowPitch};
                 row.item.name = rank > 0 ? std::format("{} {}", Text(perk, "perkName"), rank) : Text(perk, "perkName");
                 row.item.disabled = Flag(perk, "perkLocked");
                 layout.rightRows.push_back(std::move(row));
             }
             return layout;
+        }
+
+        // Levels the right list's rows with the centre list's, from the line nearest the stock place: FO4 moves the list down
+        // under a mod's description. A list that would not fit (another mod's menu) stays where it is.
+        void Level(std::vector<screens::WorkbenchRow>& right, const std::vector<screens::WorkbenchRow>& centre, std::size_t lines) {
+            if (right.empty() || centre.empty()) return;
+            const float top = centre.front().top, height = centre.front().height;
+            const float pitch = centre.size() > 1 ? centre[1].top - top : height;
+            if (pitch <= 0) return;
+            const float first = std::max(0.0F, std::round((right.front().top - top) / pitch));
+            if (first + static_cast<float>(right.size()) > static_cast<float>(lines + 1)) return;
+            for (std::size_t i = 0; i < right.size(); ++i) {
+                right[i].top = top + pitch * (first + static_cast<float>(i));
+                right[i].height = height;
+            }
         }
 
         workbench::Made MadeKind(const RE::TESBoundObject* object) {
@@ -1080,7 +1096,7 @@ namespace fusionhud::inspect {
             // over, and the bench builds or scraps whatever is selected when it is answered.
             if (menu.menuObj.IsObject())
                 menu.menuObj.SetMember("mouseChildren",
-                                       Value{!menurefs::IsOpen<RE::ExamineConfirmMenu>() && !menurefs::IsOpen<RE::MessageBoxMenu>()});
+                                       Value{!fusionhud::repair::Showing() && !menurefs::IsOpen<RE::ExamineConfirmMenu>() && !menurefs::IsOpen<RE::MessageBoxMenu>()});
             auto list = StockList(menu);
             // The list clip also shows the mod slots; only the inventory's own list object reports an entry.
             Value selectedEntry;
@@ -1129,8 +1145,12 @@ namespace fusionhud::inspect {
             else if (mode == ListMode::Mods && Cooking(menu)) columns = DecorateRecipes(menu, *read, options);
             auto right = RightList(menu);
             auto rightRows = ReadRows(right, root);
+            // The right list is read-only at every bench: FO4 turns its selection off, but not at the recipe benches.
+            if (rightRows)
+                for (auto& row : rightRows->rows) row.selected = false;
             if (fo76) view.layout = Layout(menu, *read, inventory, mode == ListMode::Mods, rightRows);
             else if (rightRows && !rightRows->rows.empty()) {
+                Level(rightRows->rows, read->rows, static_cast<std::size_t>(Number(list, "numListItems")));
                 view.rightRows = std::move(rightRows->rows);
                 view.rightX = rightRows->x;
                 view.rightWidth = rightRows->width;

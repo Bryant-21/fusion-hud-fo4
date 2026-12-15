@@ -1,3 +1,6 @@
+#include "styles/WeaponPart.h"
+#include "styles/ConditionPresentation.h"
+#include "styles/RightCondition.h"
 #include "styles/fo4/Hud.h"
 #include "core/HudStyles.h"
 #include "hud/HudRules.h"
@@ -158,6 +161,7 @@ namespace fusionui::styles::fo4 {
         }
 
         void RightParts(const Right& right, const Palette& palette, float alpha, const Fades& fades) {
+            const fusionui::styles::ConditionPresentation display(right, true, true);
             fusionui::fo4::hud::Part part(Layout::Weapon);
             Anchor(Edge::Right);
             {
@@ -186,6 +190,7 @@ namespace fusionui::styles::fo4 {
                 counter(0, *right.ammo);
                 if (right.leftAmmo) counter(-58, *right.leftAmmo);
                 if (!right.equippedArt.empty()) {
+                    fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                     const float x1 = right.leftAmmo ? 1105.0F : 1163.0F, y0 = 572 - lift, y1 = 624 - lift;
                     ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 130, y0, x1, y1), y0, x1, y1, ink);
                 }
@@ -218,13 +223,21 @@ namespace fusionui::styles::fo4 {
             }
             effects.reset();
             if (condition) {
+                fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition);
                 const auto ink = Fade(palette.hud, alpha * fades.condition);
-                Field(1188, cndY - 8, 1220, 25, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, Align::Left, true, 0, 32);
-                Weapon(right, geo::kApX - 18, cndY + 2, 22, ink);
+                const float left = geo::kApX - (display.icon ? 34 : 6);
+                if (display.text) Field(display.swap ? left - 62 : 1188, cndY - 8, display.swap ? left : 1220, 25,
+                                        fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, display.swap ? Align::Right : Align::Left, true, 0, display.swap ? 62.0F : 32.0F);
+                if (!display.percent.empty()) Field(display.swap ? 1188 : left - 110, cndY - 8, display.swap ? 1266 : left, 22,
+                                                    display.percent, ink, display.swap ? Align::Left : Align::Right, false, 0, display.swap ? 78.0F : 110.0F);
+                if (display.icon) Weapon(right, geo::kApX - 18, cndY + 2, 22, ink);
                 for (const auto& span : screens::hud::ConditionSpans(right, geo::kApX, geo::kApX + geo::kMeterWidth, 6)) {
                     const auto look = screens::hud::ConditionMeter(span.condition);
                     if (span.art) {
                         ConditionArt(*span.art, span.condition, span.x0, cndY - 14, span.x1, cndY + 6, ink);
+                    } else if (span.threshold > 0 && span.condition <= 1) {
+                        fusionui::styles::RightCondition(kit::Canvas(), At(span.x0, cndY), At(span.x1, cndY + geo::kMeterHeight),
+                                                       span.condition, span.threshold, ink);
                     } else {
                         Fill({span.x1 - (span.x1 - span.x0) * Clamp01(look.fill), span.x1}, cndY, ink);
                         if (look.overRepaired) {
@@ -508,7 +521,7 @@ namespace fusionui::styles::fo4 {
         Anchor(Edge::Right);
         const auto ink = core::hud::styles::QuestTrackerInk(palette.hud, alpha);
         const auto hud = ink.title;
-        float y = 78;
+        float y = BelowClock(true, 78);
         for (std::size_t i = 0; i < quests.size(); ++i) {
             const auto& quest = quests[i];
             if (i > 0 && quests[i - 1].event && !quest.event) {

@@ -63,6 +63,7 @@ namespace fusionui::screens::hud {
         return {std::clamp(condition, 0.0F, 1.0F), condition > 1.0F};
     }
 
+    enum class ConditionLabel { Style, Icon, Text, Both, None };
     struct Right {
         float ap = 1.0F;
         // The AP that fatigue took (ActionPointMeter's Optional_mc), drawn at the meter's far end like rads on HP.
@@ -85,6 +86,10 @@ namespace fusionui::screens::hud {
         // its condition art and, for a gun, its clip / reserve. Styles show both hands on the right hand's own rows, the
         // left hand's first.
         float leftCondition = -1.0F;
+        float conditionThreshold{}, leftConditionThreshold{};
+        // What the condition row shows beside its meter ([WeaponCondition] sLabel, bShowPercent, bSwapSides).
+        ConditionLabel conditionLabel = ConditionLabel::Style;
+        bool conditionPercent = false, conditionSwap = false;
         std::vector<IconRun> leftConditionArt;
         std::optional<std::pair<int, int>> leftAmmo;
         int explosives = -1;
@@ -136,14 +141,15 @@ namespace fusionui::screens::hud {
     struct ConditionSpan {
         float x0 = 0, x1 = 0, condition = 0;
         const std::vector<IconRun>* art = nullptr;
+        float threshold{};
     };
     inline std::vector<ConditionSpan> ConditionSpans(const Right& right, float x0, float x1, float gap) {
         if (right.condition < 0) return {};
-        const ConditionSpan own{x0, x1, right.condition, ConditionShown(right) == ConditionDisplay::Weapon ? &right.conditionArt : nullptr};
+        const ConditionSpan own{x0, x1, right.condition, ConditionShown(right) == ConditionDisplay::Weapon ? &right.conditionArt : nullptr, right.conditionThreshold};
         if (right.leftCondition < 0) return {own};
         const float mid = (x0 + x1) / 2;
-        return {{x0, mid - gap / 2, right.leftCondition, right.leftConditionArt.empty() ? nullptr : &right.leftConditionArt},
-                {mid + gap / 2, x1, own.condition, own.art}};
+        return {{x0, mid - gap / 2, right.leftCondition, right.leftConditionArt.empty() ? nullptr : &right.leftConditionArt, right.leftConditionThreshold},
+                {mid + gap / 2, x1, own.condition, own.art, own.threshold}};
     }
 
     // The ammo counter as one line, magazines zero-padded to `pad` digits. Two guns show both magazines, the left

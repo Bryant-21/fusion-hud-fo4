@@ -63,6 +63,9 @@ namespace fusionhud::pipboylist {
     void Touch();
     bool SearchAvailable();
     bool HasQuery();
+    // UI thread. Whether the list's columns take more than one page; NextColumns turns it (any thread).
+    bool HasColumnPages();
+    void NextColumns();
     // UI thread.
     void Search(bool pad);
     // Input thread: false when the INV page's list is not in front.

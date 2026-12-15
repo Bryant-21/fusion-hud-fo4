@@ -174,6 +174,13 @@ inline Glyph ArmorGlyph(const ItemFacts& item)
     return Glyph::Apparel;
 }
 
+// The Armor tab: armor pieces, helmets and power armor. Underarmor, outfits, hats and eyewear are Apparel, rated or not.
+constexpr bool ArmorPiece(Glyph glyph)
+{
+    return glyph == Glyph::Armor || glyph == Glyph::ArmorArm || glyph == Glyph::ArmorLeg || glyph == Glyph::Helmet ||
+           glyph == Glyph::PowerArmor;
+}
+
 inline Glyph AlchemyGlyph(const ItemFacts& item)
 {
     if (item.Has("ObjectTypeStimpak")) return Glyph::Medicine;

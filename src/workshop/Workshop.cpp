@@ -1,8 +1,10 @@
 #include "pch.h"
 #include "workshop/Workshop.h"
+#include "workshop/SendSettler.h"
 #include "workshop/Catalog.h"
 #include "workshop/Icons.h"
 #include "workshop/Modify.h"
+#include "workshop/OutsidePanels.h"
 #include "workshop/Pieces.h"
 #include "workshop/Placement.h"
 #include "workshop/WorkshopPull.h"
@@ -113,8 +115,8 @@ namespace fusionhud::workshop {
             bool opened{}, leased{}, failed{}, itemBarHidden{}, stockShown{}, dirty{true}, gamepad{};
             Value visible;
             int misses{};
-            Clock::time_point next{};
-            bool modify{};
+            Clock::time_point next{}, panelsNext{};
+            bool modify{}, fo76Style{}, topHidden{};
             CategoryKey build, open;
             Filter filter{Filter::All};
             std::unordered_map<std::string, std::string> choices;
@@ -522,8 +524,14 @@ namespace fusionhud::workshop {
             Tile tile{.key = {index, {}}, .label = extra.label.value_or(entry.label), .state = StateOf(facts)};
             tile.thumbnail = EngineThumbnail(extra.thumbnail);
             if (!tile.thumbnail) tile.thumbnailFile = extra.thumbnailFile;
-            if (!tile.thumbnail && tile.thumbnailFile.empty()) tile.thumbnailFile = icons::Thumbnail(entry.recipe, entry.object);
             return tile;
+        }
+
+        // Asked only for tiles near the selection: describing and baking a whole build mod's tab stalled the menu.
+        std::string PictureFile(const Tile& tile) {
+            const auto& recipes = g_session.tree.recipes;
+            if (tile.thumbnail || !tile.thumbnailFile.empty() || !tile.key.id.empty() || tile.key.entry >= recipes.size()) return tile.thumbnailFile;
+            return icons::Thumbnail(recipes[tile.key.entry].recipe, recipes[tile.key.entry].object);
         }
 
         std::vector<Tile> FolderTiles(const std::vector<std::uint32_t>& folder) {
@@ -592,7 +600,7 @@ namespace fusionhud::workshop {
 
         bool Contains(const std::vector<Category>& categories, const CategoryKey& key) {
             return std::ranges::any_of(categories, [&](const Category& category) {
-                return category.key == key || std::ranges::any_of(category.subs, [&](const auto& sub) { return sub.first == key; });
+                return category.key == key || std::ranges::any_of(category.subs, [&](const auto& sub) { return sub.key == key; });
             });
         }
 
@@ -661,7 +669,7 @@ namespace fusionhud::workshop {
                     const auto& child = s.tree.folders[j];
                     if (hidden[j] || child.path.size() <= folder.path.size() || !std::equal(folder.path.begin(), folder.path.end(), child.path.begin()))
                         continue;
-                    category.subs.emplace_back(CategoryKey{CategoryKey::Kind::Folder, child.path}, decorations[j].label.value_or(child.label));
+                    category.subs.push_back({{CategoryKey::Kind::Folder, child.path}, decorations[j].label.value_or(child.label), {}});
                 }
                 categories.push_back(std::move(category));
             }
@@ -724,6 +732,8 @@ namespace fusionhud::workshop {
                 if (!s.modify && Contains(categories, s.build)) s.open = s.build;
             }
             if (!s.modify) s.build = s.open;
+            for (auto& category : categories)
+                if (category.key.kind == CategoryKey::Kind::Folder) category = LevelOf(category, s.open);
 
             std::vector<Tile> items;
             std::vector<provided::Tile> raw;
@@ -824,13 +834,14 @@ namespace fusionhud::workshop {
                 data.hints.push_back({.key = KeyName(mode->first), .gamepad = "X", .label = std::move(mode->second), .enabled = true});
 
             auto& card = data.card;
-            std::vector<camp::CardRow> requirements, inputs, produces, scrap;
+            std::vector<camp::CardRow> assigned, requirements, inputs, produces, scrap;
             const bool editCard = s.modify && s.open.kind == CategoryKey::Kind::Edit;
             if (editCard) {
                 if (s.target.id) {
                     card.name = s.target.label;
                     if (s.target.built) card.built = std::to_string(s.target.built);
                     card.stored = static_cast<int>(s.target.stored);
+                    if (s.target.settler) assigned = AssignmentRows(*s.target.settler, data.Label("$WNPC_Caravan", "Supply Line"));
                     if (text.target)
                         for (auto& [component, count] : engine::ScrapRewards(*text.target))
                             scrap.push_back({.label = std::move(component), .value = std::to_string(count)});
@@ -865,6 +876,7 @@ namespace fusionhud::workshop {
                 section.push_back({.icon = row.icon, .label = row.label, .value = row.value, .missing = row.missing});
             }
             if (!card.name.empty()) {
+                card.sections.push_back({fusionhud::i18n::Text("$FusionHUD_AssignedTo", "Assigned To:"), std::move(assigned)});
                 card.sections.push_back({fusionhud::i18n::Text("$FusionHUD_BuildRequirements", "Build Requirements:"), std::move(requirements), true});
                 card.sections.push_back({fusionhud::i18n::Text("$FusionHUD_InputRequirements", "Input Requirements:"), std::move(inputs)});
                 card.sections.push_back({Translate("$Produces", "Produces:"), std::move(produces)});
@@ -1020,11 +1032,14 @@ namespace fusionhud::workshop {
                     if (std::exchange(g_clearThumbnails, false)) Release();
                 }
                 if (view.revision == 0) return;
+                if (thumbnails_.size() > kMaxThumbnails / 2) KeepOnly(view);
                 const auto shown = MessageShown(view.refusal, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - view.refusedAt).count(),
                                                 view.model.message, overlay::Messages());
                 view.model.message = shown.text;
                 view.model.messageTitle = shown.title;
                 view.model.messageAlpha = shown.alpha;
+                // Its own hint bar takes the same place.
+                if (sendsettler::Showing()) view.model.hints.clear();
                 for (std::size_t i = 0; i < view.model.items.size() && i < view.thumbFiles.size(); ++i)
                     if (!view.model.items[i].thumbnail && !view.thumbFiles[i].empty()) view.model.items[i].thumbnail = Thumbnail(frame.d3d, view.thumbFiles[i]);
                 for (std::size_t i = 0; i < view.model.variants.size() && i < view.variantThumbFiles.size(); ++i)
@@ -1041,7 +1056,7 @@ namespace fusionhud::workshop {
                 auto shape = camp::ShapeOf(view.model);
                 {
                     std::lock_guard lock(g_viewMutex);
-                    g_card = {left, right, bottom, layout.hintTop, layout.preview};
+                    g_card = {left, right, bottom, layout.hintTop, layout.preview, layout.left, layout.card};
                     g_cardExpandable = expandable;
                     g_cardScrollLimit = scrollLimit;
                     g_shape = std::move(shape);
@@ -1061,6 +1076,16 @@ namespace fusionhud::workshop {
                 }
                 return thumbnails_.emplace(file, *texture).first->second.Id();
             }
+            // Scrolling through a build mod's thousands of objects would fill the cache and leave the rest without pictures.
+            void KeepOnly(const View& view) {
+                std::unordered_set<std::string_view> shown(view.thumbFiles.begin(), view.thumbFiles.end());
+                shown.insert(view.variantThumbFiles.begin(), view.variantThumbFiles.end());
+                std::erase_if(thumbnails_, [&](auto& cached) {
+                    if (shown.contains(cached.first)) return false;
+                    cached.second.Release();
+                    return true;
+                });
+            }
             void Release() {
                 for (auto& [file, texture] : thumbnails_) texture.Release();
                 thumbnails_.clear();
@@ -1075,19 +1100,34 @@ namespace fusionhud::workshop {
             return overlay;
         }
 
+        panels::Style MenuStyle() {
+            using Family = fusionui::modern::theme::Family;
+            if (g_session.fo76Style) return panels::Style::Fallout76;
+            switch (style::Family()) {
+                case Family::Fallout4: return panels::Style::Fallout4;
+                case Family::Skyrim: return panels::Style::Skyrim;
+                case Family::Starfield: return panels::Style::Starfield;
+                case Family::Fallout3:
+                case Family::NewVegas: return panels::Style::Fallout3;
+                default: return panels::Style::Fallout76;
+            }
+        }
+
         void Publish() {
             auto& s = g_session;
             View view;
             view.model = BuildModel(s.data, s.ui);
+            if (s.topHidden) HideTopRow(view.model, MenuStyle() != panels::Style::Fallout76);
             view.refusal = s.refusal;
             view.refusedAt = s.refusedAt;
             const auto focused = static_cast<std::size_t>(s.ui.nav.item), variant = static_cast<std::size_t>(s.ui.nav.variant);
-            for (std::size_t i = 0; i < s.data.items.size(); ++i) {
+            view.thumbFiles.resize(s.data.items.size());
+            for (auto [i, last] = NearTiles(s.data, s.ui); i < last; ++i) {
                 const auto& tile = s.data.items[i];
-                view.thumbFiles.push_back(i == focused && variant < tile.variants.size() ? tile.variants[variant].thumbnailFile : tile.thumbnailFile);
+                view.thumbFiles[i] = PictureFile(i == focused && variant < tile.variants.size() ? tile.variants[variant] : tile);
             }
             if (focused < s.data.items.size() && s.data.items[focused].variants.size() > 1)
-                for (const auto& member : s.data.items[focused].variants) view.variantThumbFiles.push_back(member.thumbnailFile);
+                for (const auto& member : s.data.items[focused].variants) view.variantThumbFiles.push_back(PictureFile(member));
             {
                 std::lock_guard lock(g_viewMutex);
                 view.revision = g_view.revision + 1;
@@ -1145,6 +1185,8 @@ namespace fusionhud::workshop {
         void Release(RE::WorkshopMenu* menu) {
             auto& s = g_session;
             ClosePreview();
+            panels::PutBack();
+            s.topHidden = false;
             fusionui::Close(Window());
             s.opener = {};
             if (std::exchange(s.opened, false)) Notify(FUSIONHUD_WORKSHOP_CLOSE);
@@ -1178,8 +1220,9 @@ namespace fusionhud::workshop {
 
         void ResetSession(RE::WorkshopMenu* menu) {
             ClosePreview();
-            camp::SetFo76Style(settings::Effective()->GetBool("Workshop", "bFo76Style", true));
             auto& s = g_session;
+            s.fo76Style = settings::Effective()->GetBool("Workshop", "bFo76Style", true);
+            camp::SetFo76Style(s.fo76Style);
             s.menu = menu;
             s.opened = s.leased = s.failed = s.itemBarHidden = false;
             s.dirty = true;
@@ -1232,6 +1275,22 @@ namespace fusionhud::workshop {
             const auto size = 0.85F * std::min(bottom - top, (right - left) * width / height);
             s.preview3D.Show(object, nullptr, (left + right) / 2, (top + bottom) / 2, kRenderer, RE::UI_DEPTH_PRIORITY::kPauseMenu, size);
             s.preview3D.Display();
+        }
+
+        bool MoveOutsidePanels() {
+            const auto& s = g_session;
+            CardGeometry card;
+            {
+                std::lock_guard lock(g_viewMutex);
+                card = g_card;
+            }
+            if (card.right <= card.left) return false;  // not drawn yet
+            const float width = g_displayWidth, height = g_displayHeight;
+            panels::Menu menu{.style = MenuStyle(),
+                              .screenWidth = width / std::min(width / 1280, height / 720), .listShift = card.listShift / 1.5F, .cardShift = card.cardShift / 1.5F,
+                              .expanded = s.ui.cardExpanded, .modify = s.data.modify, .cameraHelp = s.data.passInput && !s.data.help.empty()};
+            if (const auto& area = card.preview) menu.preview = panels::Box{(*area)[0] / 1.5F, (*area)[1] / 1.5F, (*area)[2] / 1.5F, (*area)[3] / 1.5F};
+            return panels::MoveAside(menu, width, height);
         }
 
         std::string Shown(Value& clip) {
@@ -1357,6 +1416,8 @@ namespace fusionhud::workshop {
             ShowStock(menu, presence.stockVisible);
             if (!presence.native) {
                 ClosePreview();
+                panels::PutBack();
+                s.topHidden = false;
                 fusionui::Close(Window());
                 s.opener = {};
                 return;
@@ -1367,7 +1428,17 @@ namespace fusionhud::workshop {
                 Release(&menu);
                 return;
             }
-            if (fusionui::IsOpen(Window())) UpdatePreview();
+            if (fusionui::IsOpen(Window())) {
+                UpdatePreview();
+                if (now >= s.panelsNext) {
+                    s.panelsNext = now + kRefresh;
+                    const bool hide = MoveOutsidePanels();
+                    if (std::exchange(s.topHidden, hide) != hide) {
+                        s.dirty = true;
+                        spdlog::info("workshop: our top row {} Sim Settlements 2's headquarters bar", hide ? "gives way to" : "is back after");
+                    }
+                }
+            }
         }
 
         // Main thread.
@@ -1548,6 +1619,7 @@ namespace fusionhud::workshop {
         }
 
         struct Hooks {
+            static inline REL::Relocation<RE::UI_MESSAGE_RESULTS (*)(RE::WorkshopMenu*, RE::UIMessage&)> message;
             static inline REL::Relocation<void (*)(RE::WorkshopMenu*, float, std::uint64_t)> advance;
             static inline REL::Relocation<void (*)(RE::WorkshopMenu*)> removed;
             static inline REL::Relocation<void (*)(RE::WorkshopMenu*)> preDisplay;
@@ -1556,6 +1628,17 @@ namespace fusionhud::workshop {
             static inline REL::Relocation<void (*)(RE::BSInputEventUser*, const RE::MouseMoveEvent*)> mouseMove;
             static inline REL::Relocation<bool (*)(RE::BSInputEventUser*, const RE::InputEvent*)> autoMove;
 
+            // The stock menu sends itself this when the crosshair's pick changes, which a new ghost does. Its handler checks
+            // the recipe's perks in god mode too and takes the ghost down; the rest of it redraws the hidden stock card.
+            static RE::UI_MESSAGE_RESULTS Message(RE::WorkshopMenu* menu, RE::UIMessage& sent) {
+                static const RE::BSFixedString updateButtons{"Update Buttons"};
+                const auto* data = *sent.type == RE::UI_MESSAGE_TYPE::kUserEvent ? static_cast<const RE::BSUIMessageData*>(sent.QData()) : nullptr;
+                if (data && data->fixedString == updateButtons && g_session.menu == menu && g_session.leased && engine::GodModeWaivesSelected()) {
+                    menu->UpdateButtonText();
+                    return RE::UI_MESSAGE_RESULTS::kHandled;
+                }
+                return message(menu, sent);
+            }
             static void Advance(RE::WorkshopMenu* menu, float delta, std::uint64_t time) {
                 advance(menu, delta, time);
                 placement::Tick();
@@ -1623,6 +1706,7 @@ namespace fusionhud::workshop {
             }
             static void Install() {
                 REL::Relocation<std::uintptr_t> menu{RE::WorkshopMenu::VTABLE[0]};
+                ArmAndWrite(menu, 0x03, message, Message);
                 ArmAndWrite(menu, 0x04, advance, Advance);
                 ArmAndWrite(menu, 0x05, preDisplay, PreDisplay);
                 ArmAndWrite(menu, 0x0C, removed, Remove);

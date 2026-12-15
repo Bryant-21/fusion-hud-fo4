@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "hud/Rewards.h"
+#include "hud/ItemIcons.h"
 #include "hud/Overlay.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
@@ -52,6 +53,16 @@ namespace fusionhud::rewards {
         if (!shown.message.empty() && gameplay && posted != std::pair{facts->id, shown.message}) {
             posted = {facts->id, shown.message};
             RE::SendHUDMessage::ShowHUDMessage(Added(shown.message).c_str(), nullptr, false, false);
+        }
+        if (const auto art = settings::Effective()->GetString("Notifications", "sRewardItemArt", "model"); shown.model && art != "model") {
+            if (art == "icon") {
+                auto* item = static_cast<RE::TESBoundObject*>(const_cast<void*>(shown.banner->form));
+                auto icon = itemicons::Find(itemicons::Key(*item, static_cast<const RE::ExtraDataList*>(shown.banner->extra)),
+                                            fusionframework::icons::kArmorIconSize);
+                if (icon.pending || !icon.runs.empty()) shown.banner->icon = std::move(icon.runs);
+            }
+            shown.banner->form = shown.banner->extra = nullptr;
+            shown.model = false;
         }
         if (!shown.model) {
             if (previewed) preview.Close();

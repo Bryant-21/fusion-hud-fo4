@@ -28,12 +28,12 @@ namespace fusionhud::dialogue {
         constexpr std::string_view kMenu = "DialogueMenu";
 
         using Advance = void (*)(RE::IMenu*, float, std::uint64_t);
-        using ProcessMessage = RE::UI_MESSAGE_RESULTS (*)(RE::IMenu*, RE::UIMessage&);
+        using SetButtonTextFn = void* (*)(std::uint8_t, const RE::BSStringT<char>&, std::uint8_t, bool);
         using Evaluate = void (*)(RE::TESTopicInfo*, std::uint8_t, RE::TESTopicInfo*, RE::TESQuest*);
         using InputFn = void (*)(RE::MenuControls*, const RE::InputEvent*);
         REL::Relocation<Advance> g_advance;
-        REL::Relocation<ProcessMessage> g_processMessage;
         Evaluate g_evaluate{};
+        SetButtonTextFn g_setButtonText{};
         InputFn g_input{};
 
         struct Shared {
@@ -50,6 +50,7 @@ namespace fusionhud::dialogue {
             pipboy::keys::Chord historyChord;
             std::string historyKey;
             bool overHistory{};       // the cursor is over the panel, from the render thread
+            FreshPress press;
         };
         std::mutex g_mutex;
         Shared g_shared;
@@ -60,18 +61,26 @@ namespace fusionhud::dialogue {
         bool g_historyNewest = true;  // start again at the newest line
         WheelNotches g_wheel;
 
-        // Main thread only.
         struct Slot {
             std::string prompt, text;
             int difficulty{};
             bool said{}, endsScene{};
         };
+        // What the game last offered, kept across menus: it sends the texts before the menu's first advance, or not at all
+        // to a menu it reopens while the choices stay live. MenuTopicManager::allowInput says whether they still count.
+        // Under g_mutex: the actor update job sends them, the UI job reads them.
         std::array<std::optional<Slot>, kSlots> g_slots;
+        // The actor update job only.
         std::array<RE::TESTopicInfo*, kSlots> g_infos{}, g_responses{};
+
+        // The UI job only.
         RE::IMenu* g_menu{};
         bool g_skip{}, g_hidden{};
         Opener g_opener;
         std::optional<Clock::time_point> g_passStart;
+        std::optional<Clock::time_point> g_stuckSince;
+        int g_offeredAgain{};
+        bool g_coverLogged{};
         std::string g_signature;  // the options last shown; a new set starts the highlight over
         std::vector<Option> g_options;
         Layout g_layout{};
@@ -263,15 +272,19 @@ namespace fusionhud::dialogue {
         Overlay g_overlay;
 
         void ShowStock(RE::IMenu& menu, bool shown) {
-            if (!menu.uiMovie || shown != g_hidden) return;
-            menu.uiMovie->SetVisible(shown);
+            if (!menu.uiMovie) return;
+            // Asked of the movie each time: shown again by anything else, it would stand beside ours.
+            if (shown ? g_hidden : menu.uiMovie->GetVisible()) menu.uiMovie->SetVisible(shown);
             g_hidden = !shown;
         }
 
         void SetActive(bool active) {
             std::lock_guard lock(g_mutex);
             g_shared.active = active;
-            if (!active) g_shared.pick.reset();
+            if (!active) {
+                g_shared.pick.reset();
+                g_shared.press.Clear();
+            }
         }
 
         void Suspend() {
@@ -287,9 +300,11 @@ namespace fusionhud::dialogue {
             g_skip = g_hidden = false;
             g_opener = {};
             g_passStart.reset();
+            g_stuckSince.reset();
+            g_offeredAgain = 0;
+            g_coverLogged = false;
             g_signature.clear();
             g_options.clear();
-            g_slots = {};
             g_xdi = {};
             std::lock_guard lock(g_mutex);
             g_shared = {};
@@ -306,6 +321,29 @@ namespace fusionhud::dialogue {
                 code.Invoke("onButtonRelease", nullptr, &slot, 1);
             }
             spdlog::debug("dialogue: picked {} on {}", option.id, menu.menuName.c_str());
+        }
+
+        // A menu that stays without its choices while the game waits for one: ask for a fresh offer, as looking away and back
+        // does. The game sends the texts and "show buttons" again as soon as it finds allowInput off.
+        void OfferAgainWhenStuck(RE::MenuTopicManager* topics, const Facts& facts, Show show) {
+            if (facts.live && facts.covered && !std::exchange(g_coverLogged, true)) spdlog::info("dialogue: choices are live under another menu; the box waits for it to close");
+            if (!Stuck(facts, show)) {
+                g_stuckSince.reset();
+                if (facts.live && show == Show::Ours) g_offeredAgain = 0;
+                return;
+            }
+            // Longer than the half second XDI's movie waits before it fills its list.
+            constexpr auto kPatience = std::chrono::milliseconds(1500);
+            constexpr int kOffers = 2;
+            const auto now = Clock::now();
+            if (!g_stuckSince) g_stuckSince = now;
+            if (now - *g_stuckSince < kPatience || g_offeredAgain >= kOffers) return;
+            ++g_offeredAgain;
+            g_stuckSince.reset();
+            spdlog::warn("dialogue: choices are live but {} (menu told {}, list up {}, options {}); asking the game to offer them again",
+                         show == Show::Ours ? "the stock menu never got them" : show == Show::Stock ? "have no text, stock box shown" : "nothing is drawn",
+                         facts.told, facts.listUp, facts.options);
+            topics->allowInput = false;
         }
 
         void Refresh(RE::IMenu& menu) {
@@ -337,10 +375,24 @@ namespace fusionhud::dialogue {
                 std::lock_guard lock(g_mutex);
                 pick = std::exchange(g_shared.pick, std::nullopt);
             }
-            if (pick && dialogue.areButtonsShown && *pick >= 0 && *pick < static_cast<int>(g_options.size()))
+            auto* topics = RE::MenuTopicManager::GetSingleton();
+            const auto live = [&] { return topics && topics->menuOpen && topics->allowInput; };
+            if (pick && live() && *pick >= 0 && *pick < static_cast<int>(g_options.size()))
                 Select(menu, root, code, g_options[static_cast<std::size_t>(*pick)], xdi);
 
-            const auto xdiList = xdi ? ReadXdi(root) : XdiList{};
+            decltype(g_slots) slots;
+            {
+                std::lock_guard lock(g_mutex);
+                slots = g_slots;
+            }
+            auto xdiList = xdi ? ReadXdi(root) : XdiList{};
+            for (std::size_t i = 0; i < xdiList.options.size(); ++i)
+                if (const int slot = xdiList.optionIds[i]; slot >= 0 && slot < kSlots && slots[static_cast<std::size_t>(slot)]) {
+                    auto& option = xdiList.options[i];
+                    option.prompt = slots[static_cast<std::size_t>(slot)]->prompt;
+                    FillText(option);
+                    option.prompt.clear();
+                }
             const bool fitsWheel = xdi && !g_xdi.framework && xdiList.options.size() <= kSlots &&
                                    std::ranges::all_of(xdiList.optionIds, [](int id) { return id >= 0 && id < kSlots; });
             const auto choice = LayoutChoice();
@@ -351,8 +403,8 @@ namespace fusionhud::dialogue {
             std::vector<Option> options;
             if (g_layout == Layout::Wheel) {
                 for (int slot = 0; slot < kSlots; ++slot) {
-                    const auto& source = g_slots[static_cast<std::size_t>(slot)];
-                    if (!source || source->prompt.empty()) continue;
+                    const auto& source = slots[static_cast<std::size_t>(slot)];
+                    if (!source) continue;
                     Option option{.id = slot, .slot = slot, .prompt = source->prompt, .text = source->text, .difficulty = source->difficulty,
                                   .said = source->said, .icon = source->endsScene ? Icon::Exit : Icon::None};
                     if (xdi) {
@@ -364,18 +416,18 @@ namespace fusionhud::dialogue {
                         option.icon = entry.icon;
                         option.said = entry.said;
                     }
-                    options.push_back(std::move(option));
+                    if (FillText(option)) options.push_back(std::move(option));
                 }
             } else if (xdi) {
                 options = xdiList.options;
             } else {
-                std::array<std::optional<Option>, kSlots> slots;
+                std::array<std::optional<Option>, kSlots> offered;
                 for (int slot = 0; slot < kSlots; ++slot)
-                    if (const auto& source = g_slots[static_cast<std::size_t>(slot)])
-                        slots[static_cast<std::size_t>(slot)] = Option{.id = slot, .slot = slot, .prompt = source->prompt, .text = source->text,
-                                                                       .difficulty = source->difficulty, .said = source->said,
-                                                                       .icon = source->endsScene ? Icon::Exit : Icon::None};
-                options = VanillaList(slots);
+                    if (const auto& source = slots[static_cast<std::size_t>(slot)])
+                        offered[static_cast<std::size_t>(slot)] = Option{.id = slot, .slot = slot, .prompt = source->prompt, .text = source->text,
+                                                                         .difficulty = source->difficulty, .said = source->said,
+                                                                         .icon = source->endsScene ? Icon::Exit : Icon::None};
+                options = VanillaList(offered);
             }
             if (const auto* values = RE::ActorValue::GetSingleton(); values) {
                 auto* player = RE::PlayerCharacter::GetSingleton();
@@ -390,7 +442,12 @@ namespace fusionhud::dialogue {
                         return player && value ? static_cast<int>(player->GetActorValue(*value)) : 0;
                     });
             }
-            const bool shown = dialogue.areButtonsShown && (!xdi || xdiList.up) && !options.empty() && !xdiOwn;
+            // XDI fills its list when the menu is told of the choices; before that it still holds the last ones.
+            const Facts facts{.covered = Blocked(), .xdiOwn = xdiOwn, .live = live(), .told = dialogue.areButtonsShown,
+                              .listUp = !xdi || (dialogue.areButtonsShown && xdiList.up), .options = !options.empty()};
+            const auto show = Decide(facts);
+            const bool shown = show == Show::Ours;
+            OfferAgainWhenStuck(topics, facts, show);
 
             // The stock speech-check clip (FadeHolder_mc.SpeechChallengeAnim_mc) is visible while it plays.
             Value fade, anim;
@@ -408,11 +465,13 @@ namespace fusionhud::dialogue {
 
             // DialogueMenu::UpdateInputContext sets kUsesCursor (bUseDialogueCursor, mouse, buttons up); it never sets kUpdateUsesCursor.
             const bool usesCursor = menu.UsesCursor();
-            const bool historyOn = !xdiOwn && !Blocked() && HistoryEnabled();
+            // Looking away gives the player the game's controls back with the menu still open; its keys are theirs again.
+            const bool inControl = dialogue.currentContext == RE::UserEvents::INPUT_CONTEXT_ID::kMultiActivate;
+            const bool historyOn = !xdiOwn && !facts.covered && inControl && HistoryEnabled();
             const auto historyChord = historyOn ? HistoryChord() : pipboy::keys::Chord{};
             {
                 std::lock_guard lock(g_mutex);
-                g_shared.ownWheelKeys = xdi && g_layout == Layout::Wheel;
+                g_shared.ownWheelKeys = (xdi || !facts.told) && g_layout == Layout::Wheel;
                 g_shared.hotkeys = !xdi || g_xdi.hotkeys;
                 g_shared.cursor = usesCursor;
                 auto& view = g_shared.view;
@@ -434,7 +493,7 @@ namespace fusionhud::dialogue {
                 }
             }
 
-            if (xdiOwn || Blocked()) {
+            if (xdiOwn || facts.covered) {
                 Suspend();
                 cursor::Cover(cursor::kDialogue, false);
                 if (xdiOwn) ShowStock(menu, true);
@@ -442,7 +501,7 @@ namespace fusionhud::dialogue {
                 g_opener = {};
                 return;
             }
-            ShowStock(menu, false);
+            ShowStock(menu, show == Show::Stock);
             SetActive(shown);
             cursor::Cover(cursor::kDialogue, shown && usesCursor);
             if (g_opener.Step(g_overlay) == Opener::State::Failed) {
@@ -532,9 +591,10 @@ namespace fusionhud::dialogue {
                         if (!button) continue;
                         const auto device = DeviceOf(*event);
                         const auto code = static_cast<std::uint32_t>(button->idCode);
-                        const auto routed = g_shared.view.layout == Layout::List
-                                                ? ReadListButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.hotkeys)
-                                                : ReadWheelButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.ownWheelKeys);
+                        const auto read = g_shared.view.layout == Layout::List
+                                              ? ReadListButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.hotkeys)
+                                              : ReadWheelButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.ownWheelKeys);
+                        const auto routed = g_shared.press.Filter(read, device, code, button->QJustPressed());
                         const bool scroll = device == Device::Mouse && (routed.action == Action::Previous || routed.action == Action::Next);
                         const int times = scroll ? std::abs(g_wheel.Take(button->value)) : 1;
                         bool consume = routed.consume;
@@ -553,19 +613,17 @@ namespace fusionhud::dialogue {
             g_evaluate(info, button, response, quest);
         }
 
-        RE::UI_MESSAGE_RESULTS DialogueProcessMessage(RE::IMenu* menu, RE::UIMessage& message) {
-            if (message.type == RE::UI_MESSAGE_TYPE::kUserEvent && message.menu == kMenu) {
-                if (const auto* data = reinterpret_cast<const ids::Dialogue::MessageData*>(message.QData());
-                    data && data->action == "DialogueSetButtonText" && data->button < kSlots) {
-                    const auto slot = data->button;
-                    g_slots[slot] = Slot{.prompt = data->text ? data->text : "",
-                                         .text = FullText(g_infos[slot]),
-                                         .difficulty = data->difficulty,
-                                         .said = data->said,
-                                         .endsScene = EndsScene(g_infos[slot]) || EndsScene(g_responses[slot])};
-                }
+        void* SetButtonText(std::uint8_t button, const RE::BSStringT<char>& text, std::uint8_t difficulty, bool said) {
+            if (button < kSlots) {
+                Slot slot{.prompt = text.c_str() ? text.c_str() : "",
+                          .text = FullText(g_infos[button]),
+                          .difficulty = difficulty,
+                          .said = said,
+                          .endsScene = EndsScene(g_infos[button]) || EndsScene(g_responses[button])};
+                std::lock_guard lock(g_mutex);
+                g_slots[button] = std::move(slot);
             }
-            return g_processMessage(menu, message);
+            return g_setButtonText(button, text, difficulty, said);
         }
 
         void AdvanceDialogue(RE::IMenu* menu, float delta, std::uint64_t time) {
@@ -623,10 +681,11 @@ namespace fusionhud::dialogue {
         auto* ui = RE::UI::GetSingleton();
         auto* controls = RE::MenuControls::GetSingleton();
         if (!ui || !controls) return;
-        if (!fusionframework::hooks::Install({ids::Dialogue::EvaluateSpeechChallengeText, reinterpret_cast<void*>(&EvaluateSpeechChallengeText),
-                                              reinterpret_cast<void**>(&g_evaluate)},
-                                             "dialogue")) {
-            spdlog::warn("dialogue: EvaluateSpeechChallengeText not hooked; the stock dialogue menu stays");
+        const std::array hooks{
+            fusionframework::hooks::Hook{ids::Dialogue::EvaluateSpeechChallengeText, reinterpret_cast<void*>(&EvaluateSpeechChallengeText), reinterpret_cast<void**>(&g_evaluate)},
+            fusionframework::hooks::Hook{ids::Dialogue::SetButtonText, reinterpret_cast<void*>(&SetButtonText), reinterpret_cast<void**>(&g_setButtonText)}};
+        if (!fusionframework::hooks::Install(hooks, "dialogue")) {
+            spdlog::warn("dialogue: the choices' texts are not hooked; the stock dialogue menu stays");
             return;
         }
         fusionui::Register(g_overlay, {.name = "FusionHUDDialogue", .modal = false});
@@ -639,7 +698,6 @@ namespace fusionhud::dialogue {
             spdlog::warn("dialogue: no topic info events; the history panel stays empty");
         }
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::DialogueMenu[0]};
-        ArmAndWrite(vtable, 0x03, g_processMessage, DialogueProcessMessage);
         ArmAndWrite(vtable, 0x04, g_advance, AdvanceDialogue);
         REL::Relocation<std::uintptr_t> inputTable{*reinterpret_cast<std::uintptr_t*>(controls)};
         ArmAndWrite(inputTable, 0x0, g_input, &HandleInput);

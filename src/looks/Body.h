@@ -17,6 +17,10 @@ namespace fusionhud::looks::body {
     // kGameDataReady.
     void Install();
 
+    // An address inside a game function, and whether the instruction there calls `target`.
+    std::uintptr_t Site(REL::VariantID function, std::ptrdiff_t og, std::ptrdiff_t ae);
+    bool Calls(std::uintptr_t site, std::uintptr_t target);
+
     // Its DLL, which works on characters even without its plugin.
     bool LooksMenuRuns();
     // Its menu too.

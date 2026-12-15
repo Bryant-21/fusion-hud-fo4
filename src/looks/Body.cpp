@@ -27,14 +27,6 @@ namespace fusionhud::looks::body {
             reset(&actor, false, 0, true, exclude);
         }
 
-        std::uintptr_t Site(REL::VariantID function, std::ptrdiff_t og, std::ptrdiff_t ae) {
-            return REL::Relocation<std::uintptr_t>{function}.address() + (REX::FModule::IsRuntimeOG() ? og : ae);
-        }
-
-        bool Calls(std::uintptr_t site, std::uintptr_t target) {
-            return *reinterpret_cast<const std::uint8_t*>(site) == 0xE8 && site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1) == target;
-        }
-
         using Biped = RE::BSTSmartPointer<RE::BipedAnim>;
         using AddToBiped = void (*)(const void*, RE::TESRace*, const Biped&, std::int32_t, std::uint16_t);
         AddToBiped g_addToBiped{};
@@ -979,6 +971,14 @@ namespace fusionhud::looks::body {
             if ((!WearsLooksMenuSkin(*npc) && WearSkin(*npc, record)) || makeup || record.shape != Shape{} || (g_canOverlay && record.overlays != decltype(record.overlays){})) Rebuild(*npc);
             g_records.insert_or_assign(npc->GetFormID(), std::move(record));
         }
+    }
+
+    std::uintptr_t Site(REL::VariantID function, std::ptrdiff_t og, std::ptrdiff_t ae) {
+        return REL::Relocation<std::uintptr_t>{function}.address() + (REX::FModule::IsRuntimeOG() ? og : ae);
+    }
+
+    bool Calls(std::uintptr_t site, std::uintptr_t target) {
+        return *reinterpret_cast<const std::uint8_t*>(site) == 0xE8 && site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1) == target;
     }
 
     bool WearsSkinFace(const RE::TESNPC& npc) {

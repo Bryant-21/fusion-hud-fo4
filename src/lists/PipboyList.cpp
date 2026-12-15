@@ -26,12 +26,6 @@ namespace fusionhud::pipboylist {
         constexpr const char* kFactoryPath = "root.FusionHUD.factory";
         std::atomic_uint64_t g_revision{1};  // moves when a row's own facts change without a repopulate (a lock)
 
-        const RE::BGSInventoryItem::Stack* StackAt(const RE::BGSInventoryItem& item, std::uint32_t index) {
-            const auto* stack = item.stackData.get();
-            for (; stack && index; --index) stack = stack->nextStack.get();
-            return stack;
-        }
-
         bool Enabled(const lists::Options& options) { return options.enabled && options.pipboy; }
 
         lists::folders::Assigned FolderOf(const RE::TESBoundObject& object, const itemsorter::Row& sorted) {
@@ -47,27 +41,24 @@ namespace fusionhud::pipboylist {
         // ImU32 (red in the low byte) as the movie's 0xRRGGBB.
         std::uint32_t FlashRgb(std::uint32_t color) { return (color & 0xFF) << 16 | (color & 0xFF00) | (color >> 16 & 0xFF); }
 
-        // The entry's own HandleID, first StackID and formID, as the game wrote them into the row.
-        struct EntryStack {
-            std::uint32_t handle{}, stack{}, formID{};
-            bool valid{};
-        };
+        // A row can miss once while the inventory changes; the movie asks again after a few frames, so only a second miss
+        // is a row that stays plain.
+        void LogMissing(std::uint32_t nodeID, std::uint32_t formID, const char* why) {
+            static std::unordered_map<std::uint32_t, int> misses;
+            static int lines = 0;
+            if (lines >= 8 || ++misses[nodeID] != 2) return;
+            ++lines;
+            const auto* form = RE::TESForm::GetFormByID(formID);
+            spdlog::warn("Pip-Boy list: no icon or columns for {} ({:08X}, node {}): {}", form ? RE::TESFullName::GetFullName(*form) : "?", formID, nodeID, why);
+        }
 
-        Value RowOf(Scaleform::GFx::Movie& movie, std::uint32_t nodeID, const EntryStack& own, const lists::Options& options) {
+        Value RowOf(Scaleform::GFx::Movie& movie, const lists::PipboyRow& found, const lists::Options& options) {
             Value row;
-            const auto node = lists::PipboyNodeOf(nodeID);
-            auto copy = node ? lists::ItemCopy(node->handle) : std::nullopt;
-            const auto* stack = copy && copy->object == node->object ? StackAt(*copy, node->stackIndex) : nullptr;
-            std::uint32_t stackIndex = node ? node->stackIndex : 0;
-            // No row the hook saw: the entry's own handle and stack, never a guess, or the row stays plain.
-            if (!stack && own.valid && (copy = lists::ItemCopy(own.handle)) && copy->object && copy->object->formID == own.formID)
-                stack = StackAt(*copy, stackIndex = own.stack);
-            const auto* item = copy ? &*copy : nullptr;
-            if (static std::atomic<bool> logged{}; !logged.exchange(true) && own.valid && (!node || !item || item->object != node->object))
-                spdlog::warn("Pip-Boy list: node {} ({:08X}) {}; read from the entry's own handle: {}", nodeID, own.formID,
-                             node ? "points at another item or stack" : "was never seen by the row hook", stack ? "ok" : "no stack");
+            const auto* stack = found.stack;
             if (!stack) return row;
             movie.CreateObject(&row);
+            const auto* item = &*found.item;
+            const auto stackIndex = found.stackIndex;
             auto* object = item->object;
             const auto* extra = stack->extra.get();
             const char* shown = item->GetDisplayFullName(stackIndex);
@@ -136,21 +127,20 @@ namespace fusionhud::pipboylist {
                 if (params.argCount < 1 || !params.args[0].IsArray()) return;
                 const auto number = [](const Value& v) { return v.IsNumber() ? v.GetNumber() : v.IsUInt() ? v.GetUInt() : v.IsInt() ? v.GetInt() : -1; };
                 const auto options = lists::Settings();
+                // The form IDs (args[1]) only name a missing row in the log.
+                const auto at = [&](std::uint32_t arg, std::uint32_t i) {
+                    Value value;
+                    const double n = params.argCount > arg && params.args[arg].IsArray() && params.args[arg].GetElement(i, &value) ? number(value) : -1;
+                    return n >= 0 ? static_cast<std::uint32_t>(n) : 0;
+                };
+                std::vector<std::uint32_t> ids(params.args[0].GetArraySize());
+                for (std::uint32_t i = 0; i < ids.size(); ++i) ids[i] = at(0, i);
+                const auto found = lists::PipboyRowsOf(ids);
                 Value rows;
                 params.movie->CreateArray(&rows);
-                for (std::uint32_t i = 0; i < params.args[0].GetArraySize(); ++i) {
-                    Value id;
-                    params.args[0].GetElement(i, &id);
-                    Value entry, part;
-                    EntryStack own;
-                    if (params.argCount > 1 && params.args[1].IsArray() && params.args[1].GetElement(i, &entry) && entry.IsArray() && entry.GetArraySize() == 3) {
-                        double values[3]{};
-                        for (std::uint32_t k = 0; k < 3; ++k) values[k] = entry.GetElement(k, &part) ? number(part) : -1;
-                        own = {static_cast<std::uint32_t>(values[0]), static_cast<std::uint32_t>(values[1]), static_cast<std::uint32_t>(values[2]),
-                               values[0] >= 0 && values[1] >= 0 && values[2] > 0};
-                    }
-                    const double node = number(id);
-                    rows.PushBack(node >= 0 ? RowOf(*params.movie, static_cast<std::uint32_t>(node), own, options) : Value());
+                for (std::uint32_t i = 0; i < ids.size(); ++i) {
+                    if (!found[i].stack) LogMissing(ids[i], at(1, i), found[i].missing);
+                    rows.PushBack(RowOf(*params.movie, found[i], options));
                 }
                 *params.retVal = rows;
             }
@@ -208,10 +198,8 @@ namespace fusionhud::pipboylist {
 
         void RequestIcon(double nodeID) {
             if (nodeID < 0) return;
-            const auto node = lists::PipboyNodeOf(static_cast<std::uint32_t>(nodeID));
-            const auto item = node ? lists::ItemCopy(node->handle) : std::nullopt;
-            const auto* stack = item && item->object == node->object ? StackAt(*item, node->stackIndex) : nullptr;
-            if (stack) itemicons::Key(*item->object, stack->extra.get());
+            if (const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(nodeID)); row.stack)
+                itemicons::Key(*row.item->object, row.stack->extra.get());
         }
 
         // listIcon(key, form, node): [x, y, length, alpha, color, ...] on the 64 grid (color 0xFFRRGGBB, 0 the row's
@@ -253,16 +241,22 @@ namespace fusionhud::pipboylist {
                 if (!params.retVal) return;
                 *params.retVal = Value(-1.0);
                 if (params.argCount < 1 || !params.args[0].IsNumber() || params.args[0].GetNumber() < 0) return;
-                const auto node = lists::PipboyNodeOf(static_cast<std::uint32_t>(params.args[0].GetNumber()));
-                const auto item = node ? lists::ItemCopy(node->handle) : std::nullopt;
-                const auto* stack = item && item->object == node->object ? StackAt(*item, node->stackIndex) : nullptr;
-                if (!stack) return;
-                const FUSIONHUD_ItemSubject subject{sizeof(FUSIONHUD_ItemSubject), item->object, stack->extra.get(), RE::PlayerCharacter::GetSingleton(),
-                                                    nullptr, node->stackIndex, 0, FUSIONHUD_LIST_PIPBOY};
+                const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(params.args[0].GetNumber()));
+                if (!row.stack) return;
+                const FUSIONHUD_ItemSubject subject{sizeof(FUSIONHUD_ItemSubject), row.item->object, row.stack->extra.get(), RE::PlayerCharacter::GetSingleton(),
+                                                    nullptr, row.stackIndex, 0, FUSIONHUD_LIST_PIPBOY};
                 const auto provided = pull::ItemRowOf(subject);
                 *params.retVal = Value(static_cast<double>(provided.condition.value_or(provided.freshness.value_or(-1.0F))));
             }
         } g_condition;
+
+        // weaponDps(damage, fireRate): the ITEM card's DPS row.
+        class WeaponDpsHandler : public Scaleform::GFx::FunctionHandler {
+            void Call(const Params& params) override {
+                if (params.retVal && params.argCount > 1 && params.args[0].IsNumber() && params.args[1].IsNumber())
+                    *params.retVal = Value(WeaponDps(params.args[0].GetNumber(), params.args[1].GetNumber(), lists::FireRateMult()));
+            }
+        } g_weaponDps;
 
         // itemCardRows(nodeID): [{text, value}] the ITEM card's [ItemLists] bCard* rows; its DPS row is the movie's own.
         class CardRowsHandler : public Scaleform::GFx::FunctionHandler {
@@ -272,21 +266,19 @@ namespace fusionhud::pipboylist {
                 if (params.argCount < 1 || !params.args[0].IsNumber() || params.args[0].GetNumber() < 0) return;
                 const auto options = lists::Settings();
                 if (!Enabled(options)) return;
-                const auto node = lists::PipboyNodeOf(static_cast<std::uint32_t>(params.args[0].GetNumber()));
-                const auto item = node ? lists::ItemCopy(node->handle) : std::nullopt;
-                const auto* stack = item && item->object == node->object ? StackAt(*item, node->stackIndex) : nullptr;
-                if (!stack) return;
-                const FUSIONHUD_ItemSubject subject{sizeof(FUSIONHUD_ItemSubject), item->object, stack->extra.get(), RE::PlayerCharacter::GetSingleton(),
-                                                    nullptr, node->stackIndex, 0, FUSIONHUD_LIST_PIPBOY};
-                const auto stats = lists::StackStats(*item, node->stackIndex, pull::ItemRowOf(subject).weight, params.movie);
+                const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(params.args[0].GetNumber()));
+                if (!row.stack) return;
+                const FUSIONHUD_ItemSubject subject{sizeof(FUSIONHUD_ItemSubject), row.item->object, row.stack->extra.get(), RE::PlayerCharacter::GetSingleton(),
+                                                    nullptr, row.stackIndex, 0, FUSIONHUD_LIST_PIPBOY};
+                const auto stats = lists::StackStats(*row.item, row.stackIndex, pull::ItemRowOf(subject).weight, params.movie);
                 Value rows;
                 params.movie->CreateArray(&rows);
-                for (const auto& line : lists::CardExtras(options, stats, item->object, true)) {
-                    Value row;
-                    params.movie->CreateObject(&row);
-                    row.SetMember("text", Value(line.label.c_str()));
-                    row.SetMember("value", Value(line.value.c_str()));
-                    rows.PushBack(row);
+                for (const auto& line : lists::CardExtras(options, stats, row.item->object, true)) {
+                    Value cell;
+                    params.movie->CreateObject(&cell);
+                    cell.SetMember("text", Value(line.label.c_str()));
+                    cell.SetMember("value", Value(line.value.c_str()));
+                    rows.PushBack(cell);
                 }
                 *params.retVal = rows;
             }
@@ -318,11 +310,14 @@ namespace fusionhud::pipboylist {
         bool InventoryFocused() {
             auto* ui = RE::UI::GetSingleton();
             auto menu = ui ? menurefs::Get<RE::PipboyMenu>() : nullptr;
-            Value page, components;
+            Value page, list, mod, ownIndex;
             return menu && menu->OnStack() && !menu->disableInputCounter && !menu->showingModalMessage && !menu->pipboyHiddenByAnotherMenu &&
                    !menurefs::IsOpen<RE::ExamineMenu>() && !menurefs::IsOpen<RE::MessageBoxMenu>() && !menurefs::IsOpen<RE::PauseMenu>() &&
                    !menurefs::IsOpen<RE::Console>() && menu->menuObj.IsObject() && menu->menuObj.GetMember("CurrentPage", &page) &&
-                   page.IsObject() && page.HasMember("ComponentList_mc");
+                   page.IsObject() && page.HasMember("ComponentList_mc") &&
+                   // FallUI's list has its own search, sort, categories and Home / End (FusionInventoryList.as KeepsOwnOrder).
+                   !(page.GetMember("List_mc", &list) && list.IsObject() && list.GetMember("mod", &mod) && mod.IsObject() &&
+                     mod.GetMember("bModUseFakeIndex", &ownIndex) && ownIndex.IsBoolean() && ownIndex.GetBoolean());
         }
 
         std::mutex g_queryMutex;
@@ -406,12 +401,13 @@ namespace fusionhud::pipboylist {
     }
 
     void Bind(Scaleform::GFx::Movie& movie, Value& code) {
-        const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 8> calls{{{"listRows", &g_rows},
+        const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 9> calls{{{"listRows", &g_rows},
                                                                                        {"listOptions", &g_options},
                                                                                        {"listIcon", &g_icon},
                                                                                        {"listRemember", &g_remember},
                                                                                        {"itemCondition", &g_condition},
                                                                                        {"itemCardRows", &g_cardRows},
+                                                                                       {"weaponDps", &g_weaponDps},
                                                                                        {"listSearchStart", &g_searchStart},
                                                                                        {"listSearchStop", &g_searchStop}}};
         for (const auto& [name, handler] : calls) {
@@ -443,6 +439,16 @@ namespace fusionhud::pipboylist {
         if (pad) lists::typing::ExpectPad(lists::typing::Target::Pipboy);
         Invoke("listSearchBegin");
     }
+
+    bool HasColumnPages() {
+        if (!Enabled(lists::Settings()) || lists::typing::Active(lists::typing::Target::Pipboy) || !InventoryFocused()) return false;
+        const auto menu = menurefs::Get<RE::PipboyMenu>();
+        Value factory, pages;
+        return menu && menu->uiMovie && menu->uiMovie->GetVariable(&factory, kFactoryPath) && factory.IsObject() &&
+               factory.Invoke("listColumnPages", &pages, nullptr, 0) && pages.IsInt() && pages.GetInt() > 1;
+    }
+
+    void NextColumns() { Invoke("listNextColumns"); }
 
     bool Jump(bool toEnd) {
         if (lists::typing::Active(lists::typing::Target::Pipboy) || !InventoryFocused()) return false;

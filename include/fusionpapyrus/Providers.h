@@ -1,14 +1,14 @@
 #pragma once
 // Providers: how a mod backs a Fusion function with its own system (B21_Stash backs Fusion:FO76.GetItemCount's
-// stash flag, Tales backs IsInNukeZone). The mod keeps the system; FusionPapyrus calls it through a table the mod
+// stash flag, a mod with nuke zones backs IsInNukeZone). The mod keeps the system; FusionPapyrus calls it through a table the mod
 // registers, and returns the neutral value (False, 0, None) while nobody has registered one.
 //
-// Consumer side: include "fusionpapyrus/Providers.h" (add_includedirs("<fusion-papyrus-fo4-private>/include")), fill a static table,
+// Consumer side: include "fusionpapyrus/Providers.h" (add_includedirs("<fusion-papyrus-fo4>/include")), fill a static table,
 // and call fusionpapyrus::providers::Provide(name, &table) at F4SE kPostLoad or later (FusionPapyrus.dll must be
 // loaded; earlier, or without the DLL, Provide returns false and nothing else happens). Registering a name again
 // replaces the earlier table; null removes it. Tables are append-only structs whose first field is
 // `std::uint32_t size` (sizeof the provider's struct); FusionPapyrus reads a field only when `size` covers it.
-// Callbacks run on Papyrus VM threads unless a field says otherwise. See docs/MIGRATION.md.
+// Callbacks run on Papyrus VM threads unless a field says otherwise.
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -24,7 +24,7 @@ class TESObjectREFR;
 #define FUSIONPAPYRUS_PROVIDER_HAS(table, field) \
     ((table) && (table)->size >= offsetof(std::remove_cvref_t<decltype(*(table))>, field) + sizeof((table)->field))
 
-// "Stash" (B21_Stash): the shared stash box FO76's abIncludeStash reads (GetItemCount, GetComponentCount,
+// "Stash" (B21_Stash): the shared stash box abIncludeStash reads (GetItemCount, GetComponentCount,
 // RemoveItem on the player).
 struct FusionPapyrus_Stash
 {
@@ -68,28 +68,28 @@ struct FusionPapyrus_Challenges
     void (*subscribe)(void (*completed)(std::uint32_t challengeObjectID));
 };
 
-// "NukeZones" (Tales): FO76 ObjectReference.IsInNukeZone.
+// "NukeZones": FO76 ObjectReference.IsInNukeZone.
 struct FusionPapyrus_NukeZones
 {
     std::uint32_t size;
     bool (*isInNukeZone)(RE::TESObjectREFR* ref);
 };
 
-// "Keypad" (Tales): FO76 ObjectReference.GetKeypadCodeLength; 0 for a reference that takes no code.
+// "Keypad": FO76 ObjectReference.GetKeypadCodeLength; 0 for a reference that takes no code.
 struct FusionPapyrus_Keypad
 {
     std::uint32_t size;
     std::int32_t (*codeLength)(RE::TESObjectREFR* keypad);
 };
 
-// "PhotoMode" (Tales): FO76 Player.ShowSelfieMenu.
+// "PhotoMode": FO76 Player.ShowSelfieMenu.
 struct FusionPapyrus_PhotoMode
 {
     std::uint32_t size;
     void (*open)();
 };
 
-// "MenuXml" (FusionHUD): Fallout: New Vegas menu XML for converted New Vegas scripts. Tile paths are FNV's
+// "MenuXml" (FusionHUD): Fallout: New Vegas menu XML for scripts ported from New Vegas. Tile paths are FNV's
 // ("HUDMainMenu\TFSSTimer\visible", '/' or '\'); FusionHUD loads the XML a mod ships (InjectUIXML, UIO prefabs, a book's
 // [Path=] menu, JIP's text-input menu) and draws it. Any thread; FusionHUD copies what it keeps.
 struct FusionPapyrus_MenuXml
@@ -124,10 +124,10 @@ struct FusionPapyrus_MenuXml
 };
 
 namespace fusionpapyrus::providers {
-// FusionPapyrus_Version() packs major << 20 | minor << 10 | patch (FUSION_PACK_VERSION). Keep equal to xmake.lua.
-inline constexpr std::uint32_t kVersion = (1U << 20) | (0U << 10) | 0U;
+// FusionPapyrus_Release() packs major << 20 | minor << 10 | patch (FUSION_PACK_VERSION). Keep equal to xmake.lua.
+inline constexpr std::uint32_t kVersion = (2U << 20) | (1U << 10) | 0U;
 // For fusionframework::require::Check: {"FusionPapyrus.dll", kVersionExport, "Fusion Papyrus", kVersion}.
-inline constexpr auto kVersionExport = "FusionPapyrus_Version";
+inline constexpr auto kVersionExport = "FusionPapyrus_Release";
 
 inline constexpr auto kStash = "Stash";
 inline constexpr auto kCondition = "Condition";

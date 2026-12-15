@@ -201,6 +201,51 @@ namespace fusionhud::looks::face {
             return started;
         }
 
+        // At the calls: Tint Fix checks the function's first bytes and gives up when they are not the game's.
+        void HookStartFace() {
+            const auto start = REL::Relocation<std::uintptr_t>{ids::Face::StartFace}.address();
+            const std::array sites{body::Site(ids::Face::PreloadPresets, ids::Face::kPreloadCallOg, ids::Face::kPreloadCallAe),
+                                   body::Site(ids::Face::UpdatePendingFaces, ids::Face::kPendingCallOg, ids::Face::kPendingCallAe),
+                                   body::Site(ids::Face::UpdatePendingFaces, ids::Face::kPendingCall2Og, ids::Face::kPendingCall2Ae),
+                                   body::Site(ids::Face::GenerateFace, ids::Face::kGenerateCallOg, ids::Face::kGenerateCallAe)};
+            if (!std::ranges::all_of(sites, [&](auto site) { return body::Calls(site, start); })) {
+                spdlog::error("looks menu: the face calls differ from the verified runtime; faces are left to the game");
+                return;
+            }
+            static REL::Trampoline trampoline{"FusionHUD_LooksFace"};
+            trampoline.create(64);
+            g_startFace = reinterpret_cast<StartFaceFn>(start);
+            for (const auto site : sites) trampoline.write_call<5>(site, &StartFace);
+        }
+
+        // The game reads the region under the cursor at a head's texture coordinates and does not check that they are on
+        // the mask. Off it there is no region.
+        void GuardRegionPick() {
+            constexpr std::array<std::uint8_t, 7> kStock{0x41, 0x03, 0xC9, 0x0F, 0xB6, 0x0C, 0x01};  // add ecx, r9d; movzx ecx, byte [rcx+rax]
+            const auto site = body::Site(ids::Face::PickFaceRegion, ids::Face::kReadMaskOg, ids::Face::kReadMaskAe);
+            if (std::memcmp(reinterpret_cast<const void*>(site), kStock.data(), kStock.size()) != 0) {
+                spdlog::error("looks menu: the face region read differs from the verified runtime; not guarded");
+                return;
+            }
+            std::array<std::uint8_t, 24> checked{
+                0x41, 0x03, 0xC9,                    // add ecx, r9d
+                0x4C, 0x8B, 0x95, 0, 0, 0, 0,        // mov r10, [rbp+mask]
+                0x41, 0x3B, 0x4A, 0x10,              // cmp ecx, [r10+10h]: its size
+                0x73, 0x05,                          // jae off
+                0x0F, 0xB6, 0x0C, 0x01, 0xC3,        // movzx ecx, byte [rcx+rax]; ret
+                0x33, 0xC9, 0xC3};                   // off: xor ecx, ecx; ret
+            const auto mask = REX::FModule::IsRuntimeOG() ? ids::Face::kMaskArgumentOg : ids::Face::kMaskArgumentAe;
+            std::memcpy(&checked[6], &mask, sizeof(mask));
+            static REL::Trampoline trampoline{"FusionHUD_LooksPick"};
+            trampoline.create(32);
+            auto* code = static_cast<std::uint8_t*>(trampoline.allocate(checked.size()));
+            std::memcpy(code, checked.data(), checked.size());
+            std::array<std::uint8_t, kStock.size()> call{0xE8, 0, 0, 0, 0, 0x66, 0x90};
+            const auto offset = static_cast<std::int32_t>(reinterpret_cast<std::uintptr_t>(code) - (site + 5));
+            std::memcpy(&call[1], &offset, sizeof(offset));
+            REL::WriteSafe(site, call.data(), call.size());
+        }
+
         // What hides a part or a tint from the menu; the game still keeps back what does not fit the race or the sex.
         class Unlocked {
         public:
@@ -502,7 +547,8 @@ namespace fusionhud::looks::face {
     }
 
     void Install() {
-        fusionframework::hooks::Install({ids::Face::StartFace, reinterpret_cast<void*>(&StartFace), reinterpret_cast<void**>(&g_startFace)}, "looks menu faces");
+        HookStartFace();
+        GuardRegionPick();
         if (body::LooksMenuRuns()) return;
         fusionframework::hooks::Install({ids::Face::InitializeChargen, reinterpret_cast<void*>(&Initialize), reinterpret_cast<void**>(&g_initialize)}, "looks menu lists");
         ReadHairColors();

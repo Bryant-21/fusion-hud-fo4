@@ -29,6 +29,19 @@ namespace fusionhud::messagebox {
             return g_scroll.Step(delta, content, view);
         }
 
+        // Line by line, as PadWrapped draws a whole text in one ink; the lines marked kDimLine are faded.
+        void Body(float x, float y, float size, float width, std::string_view body, ImU32 ink, Align align) {
+            for (bool more = true; more;) {
+                const auto newline = body.find('\n');
+                more = newline != std::string_view::npos;
+                auto line = body.substr(0, newline);
+                body.remove_prefix(more ? newline + 1 : body.size());
+                const bool dim = line.starts_with(kDimLine);
+                if (dim) line.remove_prefix(1);
+                y = line.empty() ? y + size + 5 : PadWrapped(x, y, size, width, line, dim ? Fade(ink, 0.4F) : ink, false, align);
+            }
+        }
+
         // The button list scrolls only when the selection leaves it (keys, pad, or the wheel over the list), so the row
         // under the mouse stays the row a click picks.
         int FirstRow(Rect list, int& selected, int count, int rows) {
@@ -67,7 +80,7 @@ namespace fusionhud::messagebox {
                 const float box = rows > 0 && count > rows ? 16 + text + 14 : height;  // the wheel over a long list moves the list
                 const float offset = scroll ? BodyOffset(view.body, full, text, kSize + 5, {x, top, kWidth, box}) : 0.0F;
                 kit::Canvas()->PushClipRect(At(x, y - 4), At(x + kWidth, y + text + 2), true);
-                PadWrapped(x + 22 / 1.5F, y - offset, kSize, kWidth - 44 / 1.5F, view.body, ink, false, Align::Left);
+                Body(x + 22 / 1.5F, y - offset, kSize, kWidth - 44 / 1.5F, view.body, ink, Align::Left);
                 kit::Canvas()->PopClipRect();
                 if (scroll) ScrollBar(x + kWidth - 9, y, text, full, offset, ink);
                 y += text + 14;
@@ -131,7 +144,7 @@ namespace fusionhud::messagebox {
             const float box = count > rows ? 22 + body + 22 : height;  // the wheel over a long list moves the list
             const float offset = scroll ? BodyOffset(view.body, full, body, kSize + 5, {x, top, width, box}) : 0.0F;
             kit::Canvas()->PushClipRect(At(x, y - 4), At(x + width, y + body + 2), true);
-            PadWrapped(cx, y - offset, kSize, width - 50, view.body, ink, false, Align::Center);
+            Body(cx, y - offset, kSize, width - 50, view.body, ink, Align::Center);
             kit::Canvas()->PopClipRect();
             if (scroll) ScrollBar(x + width - 14, y, body, full, offset, ink);
             y += body + 22;

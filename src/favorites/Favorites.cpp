@@ -16,7 +16,7 @@
 #include "fusionui/Icons.h"
 #include "fusionui/fo4/Hud.h"
 #include "fusionui/fo4/MenuRefs.h"
-#include "fusionui/screens/Wheel.h"
+#include "fusionui/screens/WheelCondition.h"
 
 #include <RE/B/BGSInventoryInterface.h>
 #include <RE/I/InventoryInterface.h>
@@ -480,13 +480,16 @@ namespace fusionhud::favorites {
             return icon && !icon->pending ? icon->runs : std::vector<screens::hud::IconRun>{};
         }
 
-        void Publish(Slots slots, Keys art, bool tent, const std::array<FUSIONHUD_FavoritesSubject, cw::kSlots>& subjects, std::uint64_t token) {
+        screens::wheel::Thresholds slotThresholds{};
+
+        void Publish(Slots slots, screens::wheel::Thresholds thresholds, Keys art, bool tent, const std::array<FUSIONHUD_FavoritesSubject, cw::kSlots>& subjects, std::uint64_t token) {
             std::scoped_lock lock(modelMutex);
             if (token != generation) return;
             slotSubjects = subjects;
             for (std::size_t i = 0; i < slots.size(); ++i)
                 if (slots[i].runs.empty() && !art[i].empty() && art[i] == slotArt[i]) slots[i].runs = std::move(model.slots[i].runs);
             model.slots = std::move(slots);
+            slotThresholds = thresholds;
             slotArt = std::move(art);
             model.tent = tent;
         }
@@ -495,6 +498,7 @@ namespace fusionhud::favorites {
         void Refresh(std::uint64_t token) {
             if (token != generation) return;
             Slots slots;
+            screens::wheel::Thresholds thresholds{};
             Keys art;
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* inventory = player ? player->inventoryList : nullptr;
@@ -539,6 +543,7 @@ namespace fusionhud::favorites {
             for (std::size_t i = 0; i < subjects.size(); ++i) {
                 if (!subjects[i].object) continue;
                 auto extra = pull::FavoritesSlotOf(subjects[i]);
+                thresholds[i] = extra.conditionThreshold;
                 if (extra.condition) slots[i].condition = *extra.condition;
                 slots[i].toLeftHand = extra.toLeftHand;
                 art[i] = std::move(extra.art);
@@ -550,7 +555,7 @@ namespace fusionhud::favorites {
                 if (ammo[i]) slots[i].ammo = itemsorter::Of(nullptr, RE::TESFullName::GetFullName(*ammo[i])).name;
                 slots[i].runs = ArtRuns(art[i]);
             }
-            Publish(std::move(slots), std::move(art), pull::FavoritesTent(), subjects, token);
+            Publish(std::move(slots), thresholds, std::move(art), pull::FavoritesTent(), subjects, token);
         }
 
         void QueueRefresh() {
@@ -897,7 +902,7 @@ namespace fusionhud::favorites {
                 cw::Advance(model.state, context.deltaSeconds);
                 fusionui::fo4::hud::Begin("##fusionhud-favorites", fusionui::fo4::kFo76Stage);
                 model.pointer = cursorShown;
-                screens::wheel::Draw(model);
+                screens::wheel::Draw(model, 1.0F, slotThresholds);
                 if (cursorShown) {
                     const ImVec2 at{context.cursorX, context.cursorY};
                     pointed = screens::wheel::Pointed();

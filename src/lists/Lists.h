@@ -4,7 +4,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace RE {
     class BGSInventoryItem;
@@ -32,24 +34,26 @@ namespace fusionhud::lists {
     // nsInventoryUserUIInterface::GetInventoryDisplayDamageHelper: the item card's damage for the instance.
     float DisplayDamage(RE::TESObjectWEAP& weapon, const RE::TBO_InstanceData* instance, RE::ExtraDataList* extra);
 
+    double FireRateMult();
+
     // Rads count only from harmful effects: RadAway restores them.
     Stats AidEffects(const RE::TESBoundObject* object);
     std::uint32_t RadBadge(const RE::TESBoundObject* object);
     std::string FavoriteKey(const RE::ExtraDataList* extra);
     std::vector<CardRow> CardExtras(const Options& options, const Stats& stats, const RE::TESBoundObject* object, bool cardHasDps);
 
-    // `serial` moves when the row is rebuilt.
-    struct PipboyNode {
-        RE::TESBoundObject* object{};
-        const void* stack{};
-        std::uint32_t handle{}, stackIndex{}, serial{};
-    };
-    void ObservePipboyRow(const RE::BGSInventoryItem* item, const void* stack, RE::PipboyObject* node, const void* handle,
-                          std::uint32_t stackIndex);
-    std::optional<PipboyNode> PipboyNodeOf(std::uint32_t nodeID);
     // The item behind an inventory interface handle, copied under its owner's inventory lock: a script's AddItem or
     // RemoveItem moves the items, and the copy keeps its stacks alive after the lock. Providers are asked after it.
     std::optional<RE::BGSInventoryItem> ItemCopy(std::uint32_t handle);
+    struct PipboyRow {
+        std::optional<RE::BGSInventoryItem> item;    // an ItemCopy, which keeps `stack` alive
+        const RE::BGSInventoryItem::Stack* stack{};  // null: `missing` says why
+        std::uint32_t stackIndex{};
+        const char* missing = "not in the game's Pip-Boy list";
+    };
+    // Read from the game's own rows, so a row always names the stack the game shows and uses for it.
+    std::vector<PipboyRow> PipboyRowsOf(std::span<const std::uint32_t> nodeIDs);
+    PipboyRow PipboyRowOf(std::uint32_t nodeID);
 
     std::vector<fusionui::screens::hud::HoverComponent> ComponentParts(const RE::TESBoundObject* object);
 

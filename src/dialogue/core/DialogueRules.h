@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fusionhud::dialogue {
@@ -124,6 +125,36 @@ namespace fusionhud::dialogue {
         option.textColor = static_cast<std::uint32_t>(tint.r) << 16 | static_cast<std::uint32_t>(tint.g) << 8 | tint.b;
     }
 
+    // Silent-player mods blank lines and prompts with a space rather than an empty string.
+    inline bool Blank(std::string_view text) { return text.find_first_not_of(" \t\r\n") == std::string_view::npos; }
+
+    // Either text stands in for the other; false when the option has none to show.
+    inline bool FillText(Option& option) {
+        if (Blank(option.text)) option.text = option.prompt;
+        if (Blank(option.prompt)) option.prompt = option.text;
+        return !Blank(option.text);
+    }
+
+    // Whenever the game takes a choice (`live`), something is drawn: our box, or the stock one when there is nothing of
+    // ours to draw.
+    enum class Show { Nothing, Ours, Stock };
+    struct Facts {
+        bool covered{};   // a menu opened over the conversation
+        bool xdiOwn{};    // XDI's value picker
+        bool live{};      // MenuTopicManager::allowInput, what the game itself checks before it takes a choice
+        bool told{};      // the menu got its "show buttons"; one opened while the choices were already live never does
+        bool listUp = true;  // XDI's list takes input
+        bool options{};
+    };
+    inline Show Decide(const Facts& facts) {
+        if (facts.covered) return Show::Nothing;
+        if (facts.xdiOwn) return Show::Stock;
+        if (!facts.live || !facts.listUp) return Show::Nothing;
+        return facts.options ? Show::Ours : facts.told ? Show::Stock : Show::Nothing;
+    }
+    // Live choices the menu cannot show or take by itself.
+    inline bool Stuck(const Facts& facts, Show show) { return facts.live && !facts.covered && !facts.xdiOwn && (!facts.told || show != Show::Ours); }
+
     // The keys 1-4 of FO4's multi-activate context are Y, X, B, A (ControlMap: MultiActivateY 0x31 ... MultiActivateA 0x34),
     // so a numbered list of the vanilla options runs in that order.
     inline constexpr std::array<int, kSlots> kListOrder{3, 2, 1, 0};
@@ -131,10 +162,7 @@ namespace fusionhud::dialogue {
     inline std::vector<Option> VanillaList(std::span<const std::optional<Option>, kSlots> slots) {
         std::vector<Option> list;
         for (const int slot : kListOrder)
-            if (const auto& option = slots[static_cast<std::size_t>(slot)]; option && !(option->prompt.empty() && option->text.empty())) {
-                list.push_back(*option);
-                if (list.back().text.empty()) list.back().text = list.back().prompt;
-            }
+            if (auto option = slots[static_cast<std::size_t>(slot)]; option && FillText(*option)) list.push_back(std::move(*option));
         return list;
     }
 
@@ -238,6 +266,23 @@ namespace fusionhud::dialogue {
         }
         return {};
     }
+
+    // Rows act on release, and a key pressed to skip the line before was released on a choice the player had not seen:
+    // only a key pressed since the choices came up picks one.
+    class FreshPress {
+    public:
+        void Clear() { pressed_.reset(); }
+        Routed Filter(Routed routed, Device device, std::uint32_t code, bool pressed) {
+            const std::pair key{device, code};
+            if (pressed) pressed_ = key;
+            else if ((routed.action == Action::Accept || routed.action == Action::Pick || routed.action == Action::Click) && pressed_ != key)
+                routed.action = Action::None;
+            return routed;
+        }
+
+    private:
+        std::optional<std::pair<Device, std::uint32_t>> pressed_;
+    };
 
     // The wheel's buttons: vanilla lets the stock menu pick (its ProcessUserEvent calls the engine), so nothing is taken and
     // a press only lights the option. Over XDI's movie (`own`) the keys would pick XDI's highlighted row, so they are taken

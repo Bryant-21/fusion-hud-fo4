@@ -173,6 +173,7 @@ public:
         fo4hud::Begin("##fusion-hud", fusionui::fo4::kFo76Stage);
         {
             const fusionui::styles::fo4::GlassShadow glass(statushud::ShadowOpacity());
+            if (extras && extras->clock) hud::ClockWidget(*extras->clock, extras->clockHidden ? 0 : extras->alpha);
             if (frame) {
                 if (frame->model.enemy) {
                     const auto& point = frame->enemyWorld;

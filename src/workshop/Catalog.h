@@ -51,6 +51,8 @@ namespace fusionhud::workshop::engine {
     bool ModifyMode();
     bool EditingObject();
     std::uint32_t AvailableSelected();
+    // Build mode's selected recipe has perks the player lacks, and god mode builds it anyway.
+    bool GodModeWaivesSelected();
     float Budget();
     std::optional<Settlement> ReadSettlement(RE::TESObjectREFR* workshop);
     void RefreshSelectedPlacement(bool supported, bool waive);
@@ -61,6 +63,7 @@ namespace fusionhud::workshop::engine {
         bool holding{}, wire{}, canWire{}, canRepair{};
         std::string label;
         std::uint32_t built{}, stored{};
+        std::optional<Assignment> settler;
     };
     EditTarget ReadEditTarget(RE::TESObjectREFR* workshop);
     std::vector<std::pair<std::string, std::uint32_t>> ScrapRewards(const RE::TESObjectREFR& ref);
