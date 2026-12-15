@@ -428,7 +428,8 @@ namespace fusionhud::repair {
                         if (const auto& cost = codec::At(way->costs, k); codec::Readable(&cost))
                             copy.costs.push_back({.name = codec::Text(cost.name), .need = cost.need, .have = cost.have});
                 }
-                if (const auto& offer = codec::At(c.offers, i); frame.service && codec::Readable(&offer)) {
+                if (const auto* entry = frame.service ? &codec::At(c.offers, i) : nullptr; codec::Readable(entry)) {
+                    const auto& offer = *entry;
                     copy.after = offer.after;
                     copy.threshold = offer.threshold;
                     copy.balance = codec::Text(offer.balance);
