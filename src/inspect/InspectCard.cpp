@@ -180,7 +180,10 @@ namespace fusionhud::inspect {
                 return mods;
             for (std::uint32_t i = 0; i < entries.GetArraySize(); ++i) {
                 Value entry;
-                if (entries.GetElement(i, &entry) && entry.IsObject()) mods.push_back(Text(entry, "text"));
+                if (!entries.GetElement(i, &entry) || !entry.IsObject()) continue;
+                auto name = Text(entry, "text");
+                if (name == "$None") name = lists::Text("$FusionHUD_OptNone", "None");
+                mods.push_back(std::move(name));
             }
             return mods;
         }
