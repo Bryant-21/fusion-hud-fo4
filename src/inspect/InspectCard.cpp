@@ -583,6 +583,12 @@ namespace fusionhud::inspect {
             if (bench && alternate && ActivateCode() != 'Q') std::erase(keys, static_cast<std::uint32_t>('Q'));
             std::vector<std::uint32_t> pads(kScreenPads.begin(), kScreenPads.end());
             if (bench) {
+                if (alternate) {
+                    const auto activate = ActivateCode();
+                    keys.push_back(activate);
+                    keys.push_back(SecondaryCode(activate));
+                    keys.push_back('E');
+                }
                 for (const auto& key : buttonbar::StockKeys()) keys.push_back(hintkeys::KeyOf(key));
                 pads.append_range(buttonbar::StockPads());
                 pads.append_range(std::array{FUSIONUI_PAD_X, FUSIONUI_PAD_Y});
@@ -906,7 +912,7 @@ namespace fusionhud::inspect {
                     g_listening = menu.menuObj.Invoke("addEventListener", nullptr, args, 3);
                 }
                 provided.push_back({benchView.provider, "bench.primary", ActivateLabel(), "Xenon_A", benchView.primary, benchView.primaryEnabled, true, 0});
-                provided.push_back({benchView.provider, "bench.secondary", "T", "Xenon_Y", benchView.secondary, benchView.secondaryEnabled, true, 0});
+                provided.push_back({benchView.provider, "bench.secondary", SecondaryLabel(), "Xenon_Y", benchView.secondary, benchView.secondaryEnabled, true, 0});
             }
             if (blocked || menu.textEntry || menu.virtualKeyboardPendingEvt || !menu.inputEventHandlingEnabled || Covered(menu)) read.clear();
             hintkeys::MenuLetters::Keys assigned, fire;
@@ -993,7 +999,7 @@ namespace fusionhud::inspect {
                 const auto activate = ActivateCode();
                 const bool alt = benchAlternate;
                 const bool primary = code == activate || code == VK_RETURN || code == static_cast<uint32_t>(RE::BS_BUTTON_CODE::kAButton);
-                const bool tools = code == 'T' || code == static_cast<uint32_t>(RE::BS_BUTTON_CODE::kYButton);
+                const bool tools = code == SecondaryCode(activate) || code == static_cast<uint32_t>(RE::BS_BUTTON_CODE::kYButton);
                 if (!heldKey) {
                     if (e->device == RE::INPUT_DEVICE::kKeyboard && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) return;
                     if (!(alt && (primary || tools || code == 'E')) && !(activate != 'E' && (code == activate || code == 'E'))) return;

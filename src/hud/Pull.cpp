@@ -510,8 +510,9 @@ namespace fusionhud::pull {
                 const auto& b = *out.bench;
                 BenchMode mode{host.provider, Copy(b.corner), Copy(b.header), Copy(b.primary), Copy(b.secondary),
                                b.primaryEnabled != 0, b.secondaryEnabled != 0, {}};
-                for (uint32_t i = 0; b.costs && i < b.count && i < 128; ++i) {
-                    const auto& c = b.costs[i];
+                for (uint32_t i = 0; i < b.count && i < 128 && codec::Readable(b.costs); ++i) {
+                    const auto& c = codec::At(b.costs, i);
+                    if (!codec::Readable(&c)) continue;
                     mode.rows.push_back({Copy(c.name) + " " + std::to_string(c.have) + "/" + std::to_string(c.need),
                                          c.have < c.need, b.tagged && b.tagged[i] != 0});
                 }

@@ -254,7 +254,7 @@ namespace fusionhud::buttonbar {
                 auto before = std::find_if(hints.begin(), hints.end(), [](const auto& hint) {
                     return hint.stock < 0 || hint.key == "TAB" || hint.key == "Tab";
                 });
-                for (const auto& key : {inspect::ActivateLabel(), std::string{"T"}}) {
+                for (const auto& key : {inspect::ActivateLabel(), inspect::SecondaryLabel()}) {
                     const auto action = std::find_if(before, hints.end(), [&](const auto& hint) {
                         return hint.extra >= 0 && hint.key == key;
                     });

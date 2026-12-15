@@ -12,6 +12,12 @@ namespace fusionhud::inspect {
         const auto code = map ? map->GetMappedKey("Activate", RE::INPUT_DEVICE::kKeyboard) : RE::ControlMap::kInvalid;
         return code && code != RE::ControlMap::kInvalid ? code : 'E';
     }
+    inline constexpr uint32_t SecondaryCode(uint32_t activate) {
+        return activate == 'T' ? 'E' : 'T';
+    }
+    inline std::string SecondaryLabel() {
+        return std::string(1, static_cast<char>(SecondaryCode(ActivateCode())));
+    }
     inline std::string ActivateLabel() {
         return fusionui::keys::KeyName(fusionui::keys::FromVirtualKey(ActivateCode()));
     }
