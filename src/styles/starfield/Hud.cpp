@@ -215,7 +215,7 @@ namespace fusionui::styles::starfield {
             }
         }
         const float lift = core::hud::styles::MagickaDrawn() ? kMagickaRow : 0.0F;
-        const bool needs = right.hunger >= 0 || right.thirst >= 0;
+        const bool needs = right.hunger >= 0 || right.thirst >= 0 || right.sleep >= 0;
         ink = Fade(palette.hud, alpha * fades.overheat);
         if (right.overheat >= 0) {
             const float up = lift + (needs ? 37.0F : 0.0F);
@@ -239,12 +239,15 @@ namespace fusionui::styles::starfield {
             fusionui::fo4::hud::Part needsPart(fusionui::fo4::hud::LayoutId::Needs);
             Anchor(Edge::Right);
             Slant needsSlant;
-            // One row, halves of Health_mc's 200-unit width.
-            ink = Fade(palette.hud, alpha * fades.needs);
-            for (const auto [key, value, x] : {std::tuple{"hud.hunger", right.hunger, 1553.6F / 1.5F}, {"hud.thirst", right.thirst, 1553.6F / 1.5F + 104}}) {
+            // One row, halves of Health_mc's 200-unit width, or thirds with sleep.
+            const float step = right.sleep >= 0 ? 208.0F / 3 : 104;
+            const auto plain = Fade(palette.hud, alpha * fades.needs), sleepy = Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs);
+            for (const auto [key, value, x, color] : {std::tuple{"hud.hunger", right.hunger, 1553.6F / 1.5F, plain},
+                                                      {"hud.thirst", right.thirst, 1553.6F / 1.5F + step, plain},
+                                                      {"effect.sleep", SleepFill(right.sleep), 1553.6F / 1.5F + 2 * step, sleepy}}) {
                 if (value < 0) continue;
-                Icon(key, x + 9, 597 - lift, 18, ink);
-                GlowMeter(x + 22, 595 - lift, 74, 4, value, ink);
+                Icon(key, x + 9, 597 - lift, 18, color);
+                GlowMeter(x + 22, 595 - lift, step - 30, 4, value, color);
             }
         }
         Anchor(Edge::Left);

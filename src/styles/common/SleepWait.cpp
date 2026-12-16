@@ -81,11 +81,12 @@ namespace fusionhud::sleepwait {
         const bool skyrim = FamilyNow() == Family::Skyrim;
         const float width = skyrim ? 560.0F : 520.0F, cx = Width() / 2, x = cx - width / 2;
         const auto dial = view.dial == Dial::Auto ? (FamilyNow() == Family::Starfield ? Dial::Full : Dial::Half) : view.dial;
-        const float top = frames::kScreenBoxTop, inner = top + (Classic() ? 26.0F : 52.0F);
+        const float titleSpace = Classic() ? 26.0F : 52.0F;
         // The dial sits in the box under the date: a half dial's arrow tip reaches 124 above its centre, a full dial's 86 all round.
         const float dialSpace = dial == Dial::Full ? 180.0F : dial == Dial::Half ? 144.0F : 0.0F;
-        const float row = inner + 10 + dialSpace;
-        const float height = row + 64 + (view.waiting ? 36.0F : (Slider() ? 34.0F : 0.0F) + 46.0F) + 18 - top;
+        const float height = titleSpace + 10 + dialSpace + 64 + (view.waiting ? 36.0F : (Slider() ? 34.0F : 0.0F) + 46.0F) + 18;
+        const float top = (720.0F - height) / 2;  // menu units: the stage is 720 high
+        const float row = top + titleSpace + 10 + dialSpace;
         const auto nav = kit::ReadNav();
         auto outcome = Outcome::None;
 

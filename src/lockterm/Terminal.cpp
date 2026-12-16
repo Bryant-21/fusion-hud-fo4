@@ -52,8 +52,47 @@ namespace fusionhud::lockterm {
         float g_charWidth{}, g_lineHeight{};  // DisplayText_tf's cell, kept while its text is empty
 
         bool Enabled() { return settings::Effective()->GetBool("Terminals", "bEnabled", true); }
-        bool OnMonitor() { return settings::Effective()->GetString("Terminals", "sDisplay", "monitor") != "fullscreen"; }
+        bool OnMonitor(bool openedInstantly) {
+            return DrawsOnMonitor(settings::Effective()->GetString("Terminals", "sDisplay", "monitor"), openedInstantly);
+        }
         bool ScreenEffect() { return settings::Effective()->GetBool("Terminals", "bScreenEffect", true); }
+        bool Instant() { return settings::Effective()->GetBool("Terminals", "bInstant", false); }
+
+        using FurnitureActivate = bool (*)(RE::TESBoundObject*, RE::TESObjectREFR*, RE::TESObjectREFR*, RE::TESBoundObject*, std::int32_t);
+        FurnitureActivate g_furnitureActivate{};
+        std::atomic<bool> g_openedInstantly{};
+
+        // In place of TESFurniture::Activate (walk-up, sit package, furniture camera). The menu's close only exits the
+        // furniture the player occupies, so a player who never sat is left standing where they were.
+        bool EnterTerminal(RE::TESBoundObject* terminal, RE::TESObjectREFR* ref, RE::TESObjectREFR* activator, RE::TESBoundObject* object,
+                           std::int32_t count) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!ref || !player || !OpensInstantly(Enabled(), Instant(), activator == player))
+                return g_furnitureActivate(terminal, ref, activator, object, count);
+            // TESFurniture::Activate's own companion cue, on top of the terminal one BGSTerminal::Activate already sent.
+            if (auto* process = player->currentProcess)
+                process->ProcessGreet(player, RE::DIALOGUE_TYPE::kMiscellaneous, RE::DIALOGUE_SUBTYPE::kMisc_Player_Activate_Furniture, ref,
+                                      nullptr, false, false, false, false);
+            g_openedInstantly = true;
+            // A member taking (this, ref); CommonLib's static one-argument Show would pass the ref as `this`.
+            static REL::Relocation<void (*)(RE::TESBoundObject*, RE::TESObjectREFR*)> show{RE::ID::BGSTerminal::Show};
+            show(terminal, ref);
+            spdlog::info("terminal: {:08X} opened where the player stands ([Terminals] bInstant)", ref->GetFormID());
+            return true;
+        }
+
+        void InstallInstant() {
+            static REL::Trampoline trampoline{"FusionHUD_InstantTerminal"};
+            const auto site = REL::Relocation<std::uintptr_t>{RE::ID::BGSTerminal::Activate}.address() + (REX::FModule::IsRuntimeOG() ? 0x3F2 : 0x4BC);
+            const auto expected = REL::Relocation<std::uintptr_t>{ids::Terminal::FurnitureActivate}.address();
+            if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8 || site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1) != expected) {
+                spdlog::error("terminal: BGSTerminal::Activate differs from the verified runtimes; [Terminals] bInstant does nothing");
+                return;
+            }
+            g_furnitureActivate = reinterpret_cast<FurnitureActivate>(expected);
+            trampoline.create(16);
+            trampoline.write_call<5>(site, &EnterTerminal);
+        }
 
         // A world terminal's renderer is named after the menu and kept from one terminal to the next (InitMenu gives it
         // PE_PIPBOY once, when it makes it): its scanlines, flicker and Pip-Boy tint. A Pip-Boy terminal draws through
@@ -127,9 +166,11 @@ namespace fusionhud::lockterm {
 
             auto display = stock::Member(menuObj, "DisplayText_tf");
             const Value first{0};
+            const auto probe = FindCellProbe(stock::FieldText(menuObj, "DisplayText_tf"));
+            const Value cellChar{probe.index};
             Value bounds, metrics;
-            if (display.IsDisplayObject() && display.Invoke("getCharBoundaries", &bounds, &first, 1) && stock::Number(bounds, "width") > 0)
-                g_charWidth = static_cast<float>(stock::Number(bounds, "width") * base.sx);
+            if (probe.index >= 0 && display.IsDisplayObject() && display.Invoke("getCharBoundaries", &bounds, &cellChar, 1) && stock::Number(bounds, "width") > 0)
+                g_charWidth = static_cast<float>(stock::Number(bounds, "width") * base.sx / probe.cells);
             if (display.IsDisplayObject() && display.Invoke("getLineMetrics", &metrics, &first, 1) && stock::Number(metrics, "height") > 0)
                 g_lineHeight = static_cast<float>((stock::Number(metrics, "height") + stock::Number(metrics, "leading")) * base.sy);
             g.charWidth = g_charWidth;
@@ -518,7 +559,8 @@ namespace fusionhud::lockterm {
                 Reset();
                 g_menu = &menu;
                 g_skip = !Enabled() || !menu.menuObj.IsObject();
-                g_monitor = !g_skip && OnMonitor() && Surface::Get().Prepare();
+                const bool instant = g_openedInstantly.exchange(false);
+                g_monitor = !g_skip && OnMonitor(instant) && Surface::Get().Prepare();
                 g_plain = g_monitor && !ScreenEffect();
                 ++g_session;
                 if (!g_skip) spdlog::info("terminal: native screen {} {}", g_monitor ? "on the monitor of" : "over", kMenu);
@@ -580,6 +622,7 @@ namespace fusionhud::lockterm {
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::TerminalMenu[0]};
         ArmAndWrite(vtable, 0x04, g_advance, AdvanceTerminal);
+        InstallInstant();
         spdlog::info("terminal: hooked to TerminalMenu ([Terminals] bEnabled)");
     }
 }

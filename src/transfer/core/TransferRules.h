@@ -416,6 +416,7 @@ namespace fusionhud::transfer {
         bool otherListEmpty{};
         bool containerEmpty{};  // whatever the tab or the search shows
         std::string_view containerName;
+        std::string_view acceptKey = "E";  // the player's keyboard Activate key
     };
 
     // The stock LT / RT to the other panel, on a pad only: ContainerMenu shows the one that applies, BarterMenu shows
@@ -437,7 +438,7 @@ namespace fusionhud::transfer {
         const bool lockedRow = !s.containerFocused && s.locked;
         std::vector<HintSpec> hints;
         if (s.gamepad) SideHints(hints, false, s.containerFocused, s.otherListEmpty, s.containerName);
-        hints.push_back({FUSIONUI_PAD_A, "E", transfer, !s.listEmpty && !lockedRow, Action::Transfer});
+        hints.push_back({FUSIONUI_PAD_A, s.acceptKey, transfer, !s.listEmpty && !lockedRow, Action::Transfer});
         hints.push_back({FUSIONUI_PAD_X, "R", junkJet ? "$UNLOAD ALL" : "$TAKE ALL", s.containerFocused ? !s.listEmpty : !s.containerEmpty, Action::TakeAll});
         if (s.mode == Mode::Teammate && s.containerFocused && s.equippable)
             hints.push_back({FUSIONUI_PAD_Y, "T", s.equipped ? "$UNEQUIP" : "$EQUIP", true, Action::EquipOrStore});
@@ -472,6 +473,7 @@ namespace fusionhud::transfer {
         bool offers{};     // [Transfer] sTrade = barter
         Offer offer;
         bool offeredRow{};
+        std::string_view acceptKey = "E";
     };
 
     // BarterMenu.PopulateButtonBar's order with its keys: [LT / RT], Sell / Buy, Sort, Exit, Inspect, Invest (greyed
@@ -481,7 +483,7 @@ namespace fusionhud::transfer {
         const bool lockedRow = !s.containerFocused && s.locked;
         std::vector<HintSpec> hints;
         if (s.gamepad) SideHints(hints, true, s.containerFocused, s.otherListEmpty, s.containerName);
-        hints.push_back({FUSIONUI_PAD_A, "E", s.offeredRow ? "$TAKEBACK" : s.containerFocused ? "$BUY" : "$SELL", !s.listEmpty && !lockedRow, Action::Transfer});
+        hints.push_back({FUSIONUI_PAD_A, s.acceptKey, s.offeredRow ? "$TAKEBACK" : s.containerFocused ? "$BUY" : "$SELL", !s.listEmpty && !lockedRow, Action::Transfer});
         if (s.offers) hints.push_back({FUSIONUI_PAD_X, "R", "$ACCEPT", s.offer.Acceptable(), Action::AcceptTrade});
         const bool reset = s.offers && s.offer.pending;
         if (reset) hints.push_back({FUSIONUI_PAD_Y, "T", "$RESET", true, Action::ResetTrade});

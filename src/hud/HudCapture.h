@@ -176,7 +176,9 @@ struct Found {
 
 // `root` is HUDMenu's root; `powerArmorCompass` is PowerArmorHUDMenu's CompassWidget_mc while the player is in
 // power armor (HUDMenu's own compass is hidden then). nullopt when a stock clip the HUD needs is missing.
-std::optional<Capture> Read(Scaleform::GFx::Value& root, Scaleform::GFx::Value* powerArmorCompass, bool hold, Found& found);
+// `engineCompassRadius` is HUDMenu's HUDCompassBase radius, 0 if unread.
+std::optional<Capture> Read(Scaleform::GFx::Value& root, Scaleform::GFx::Value* powerArmorCompass, bool hold, Found& found,
+                            double engineCompassRadius = 0);
 // hudrules::LeaseAround on a stock clip; a child from another movie than the clip's is foreign.
 bool StockParts(Scaleform::GFx::Value& clip, int levels, std::vector<Scaleform::GFx::Value>& out);
 // The children of HUDCrosshair_mc's colour-quad clips (CrosshairClips_mc and the four ticks), not the clips: FO4

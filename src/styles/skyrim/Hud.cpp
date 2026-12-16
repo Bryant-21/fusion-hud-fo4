@@ -304,6 +304,8 @@ namespace fusionui::styles::skyrim {
         Anchor(Edge::Left);
         Needs("hud.hunger", right.hunger, 137, 677, ink(fades.needs));
         Needs("hud.thirst", right.thirst, 229, 677, ink(fades.needs));
+        Needs("effect.sleep", SleepFill(right.sleep), right.feral >= 0 ? 413 : 321, 677,
+              Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs));
         if (right.feral >= 0) {
             Text(133, 663, 14, fusionhud::i18n::Text("$FusionHUD_Feral", "FERAL"), ink(fades.needs));
             Engraved(193, 671, 202, right.feral, ink(fades.needs), 10);

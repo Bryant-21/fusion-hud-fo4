@@ -1,4 +1,6 @@
 #pragma once
+#include "core/LineBreak.h"
+
 #include <algorithm>
 #include <cctype>
 #include <string>
@@ -90,6 +92,34 @@ namespace fusionhud::lockterm {
     };
 
     inline bool Continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+    // A terminal gives East Asian wide characters two cells.
+    inline int Cells(std::string_view text) {
+        namespace lb = fusionui::core::linebreak;
+        int cells = 0;
+        for (const char *p = text.data(), *end = p + text.size(); p < end; p = lb::Next(p, end)) cells += lb::Wide(lb::Decode(p, end)) ? 2 : 1;
+        return cells;
+    }
+
+    // The DisplayText_tf character to measure the cell on, as an index in the field's UTF-16 units, and the cells it
+    // spans: its first printable ASCII one, else its first wide one; index -1 when it has neither. A translated page
+    // often opens on a full-width "＝", two cells wide.
+    struct CellProbe {
+        int index = -1, cells = 1;
+    };
+
+    inline CellProbe FindCellProbe(std::string_view text) {
+        namespace lb = fusionui::core::linebreak;
+        CellProbe wide;
+        int index = 0;
+        for (const char *p = text.data(), *end = p + text.size(); p < end; p = lb::Next(p, end)) {
+            const auto c = lb::Decode(p, end);
+            if (c > 0x20 && c < 0x7F) return {index, 1};
+            if (wide.index < 0 && lb::Wide(c)) wide = {index, 2};
+            index += c >= 0x10000 ? 2 : 1;
+        }
+        return wide;
+    }
 
     // The bytes `from` and `count` characters cover, as a substring.
     inline std::string_view Characters(std::string_view text, std::size_t from, std::size_t count) {
@@ -210,4 +240,11 @@ namespace fusionhud::lockterm {
         if (selected >= first + rows) first = selected - rows + 1;
         return std::clamp(first, 0, count - rows);
     }
+
+    // Asked only once BGSTerminal::Activate has passed its in-use, lock and hacking checks: what is left is the walk-up and
+    // seat, where power armor is refused. NPCs keep the seat: their terminal use is AI, not a menu.
+    inline bool OpensInstantly(bool styled, bool instant, bool byPlayer) { return styled && instant && byPlayer; }
+
+    // Opened where the player stands, the terminal's own screen is too far to read.
+    inline bool DrawsOnMonitor(std::string_view display, bool openedInstantly) { return display != "fullscreen" && !openedInstantly; }
 }

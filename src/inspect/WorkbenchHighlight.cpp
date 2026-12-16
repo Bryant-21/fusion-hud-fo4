@@ -2,7 +2,6 @@
 #include "inspect/Inspect.h"
 #include "inspect/Workbenches.h"
 #include "inspect/core/WorkbenchHighlight.h"
-#include <RE/B/BSVisit.h>
 #include "GameIDs.h"
 #include "fusionui/UiColors.h"
 #include "fusionui/fo4/MenuRefs.h"
@@ -59,31 +58,42 @@ namespace fusionhud::inspect {
                    value.GetBoolean();
         }
 
+        // VatsEffectControl::Targets, a BSTArray of VatsEffectTarget*; each target's Objects is a BSTSmallArray of
+        // NiPointer<NiAVObject> at +0x8 (capacity, sign bit = inline), its storage at +0x10, its size at +0x30.
+        template <class Visit>
+        bool AnyTargetObject(Visit visit) {
+            static REL::Relocation<std::uintptr_t> targets{ids::Workshop::VatsTargets};
+            const auto* buffer = *reinterpret_cast<std::byte* const* const*>(targets.address());
+            const auto size = *reinterpret_cast<const std::uint32_t*>(targets.address() + 0x10);
+            for (std::uint32_t i = 0; buffer && i < size; ++i) {
+                const auto* target = buffer[i];
+                if (!target) continue;
+                const bool inline_ = *reinterpret_cast<const std::int32_t*>(target + 0x8) < 0;
+                const auto* objects = inline_ ? reinterpret_cast<RE::NiAVObject* const*>(target + 0x10)
+                                              : *reinterpret_cast<RE::NiAVObject* const* const*>(target + 0x10);
+                const auto count = *reinterpret_cast<const std::uint32_t*>(target + 0x30);
+                for (std::uint32_t j = 0; objects && j < count; ++j)
+                    if (objects[j] && visit(objects[j])) return true;
+            }
+            return false;
+        }
+
+        // RenderMask sets the targets' VATS flags only while it draws the mask and clears them after, so on this thread a
+        // small part's flags are gone a frame after HighlightWeaponPart: the targets it added are what the mask outlines.
         bool PartMarked(RE::ExamineMenu& menu) {
-            // HighlightWeaponPart marks slotObjects[slotObjectIndex]; when that slot has no part it marks nothing new and
-            // the last part keeps its flags. An item without slots (armor) is marked whole each time.
+            // HighlightWeaponPart targets slotObjects[slotObjectIndex]'s part; a slot without a part adds none.
             const auto& slots = menu.slotObjects;
             if (!slots.empty() && (menu.slotObjectIndex >= slots.size() || !slots[menu.slotObjectIndex].first)) return false;
-            // Only a marked part under the slot's node counts: a slot the model has no P-<attach point> node for (a material)
-            // gets an empty node made for it. The slot pointers are raw and can outlive a model swap, so they are only
-            // compared against the live model's parents, never read.
-            const RE::NiAVObject* slot = slots.empty() ? nullptr : slots[menu.slotObjectIndex].first;
-            const auto underSlot = [slot](const RE::NiAVObject* object) {
+            // Only a target under the slot's node (or the live model, for an item without slots) counts: a slot the model has
+            // no P-<attach point> node for (a material) gets an empty node made for it. The slot pointers are raw and can
+            // outlive a model swap, so they are only compared against the targets' parents, never read.
+            const RE::NiAVObject* anchor = slots.empty() ? menu.GetCurrent3D() : slots[menu.slotObjectIndex].first;
+            if (!anchor) return false;
+            return AnyTargetObject([anchor](const RE::NiAVObject* object) {
                 for (; object; object = object->parent)
-                    if (object == slot) return true;
+                    if (object == anchor) return true;
                 return false;
-            };
-            auto* root = menu.GetCurrent3D();
-            bool marked = false;
-            if (root)
-                RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* geometry) {
-                    const auto* shader = static_cast<RE::BSShaderProperty*>(geometry->properties[1].get());
-                    using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
-                    marked = shader && (shader->flags.all(Flag::kVATSTarget) || shader->flags.all(Flag::kVATSTargetDrawAll)) &&
-                             (!slot || underSlot(geometry));
-                    return marked ? RE::BSVisitControl::kStop : RE::BSVisitControl::kContinue;
-                });
-            return marked;
+            });
         }
 
         // Game thread state the render hooks read.

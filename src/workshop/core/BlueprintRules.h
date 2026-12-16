@@ -254,6 +254,21 @@ inline std::uint64_t StoreBlueprint(BlueprintLibrary& library, std::vector<Bluep
     return library.nextID++;
 }
 
+// A name is trimmed and at most kMaxBlueprintName characters (UTF-8); a blank one is refused.
+inline bool RenameBlueprint(BlueprintLibrary& library, std::uint64_t id, std::string_view name)
+{
+    const auto first = name.find_first_not_of(" \t"), last = name.find_last_not_of(" \t");
+    if (first == std::string_view::npos) return false;
+    name = name.substr(first, last - first + 1);
+    std::size_t end{}, characters{};
+    while (end < name.size() && characters < kMaxBlueprintName)
+        for (++end, ++characters; end < name.size() && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80;) ++end;
+    const auto found = std::ranges::find(library.blueprints, id, &Blueprint::id);
+    if (found == library.blueprints.end()) return false;
+    found->name = std::string(name.substr(0, end));
+    return true;
+}
+
 inline bool DeleteBlueprint(BlueprintLibrary& library, std::uint64_t id)
 {
     return std::erase_if(library.blueprints, [&](const auto& blueprint) { return blueprint.id == id; }) > 0;

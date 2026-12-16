@@ -26,6 +26,9 @@ namespace fusionui::styles::inventory {
             return FamilyNow() == Family::Fallout4 ? std::format("{}) {}", key, label) : std::format("[{}] {}", key, label);
         }
 
+        // FO4's container bar writes its labels in capitals; its look-at rows follow it.
+        std::string HintLabel(std::string_view label) { return FamilyNow() == Family::Fallout4 ? rules::Upper(label) : std::string(label); }
+
         float DetailPitch(float lines, float top) { return std::clamp((706 - top) / lines, 17.0F, 23.0F); }
 
         void DetailCard(std::span<const fusionhud::hovercard::Stat> rows, float condition, float threshold, float x, float top, float width, ImU32 ink) {
@@ -194,7 +197,8 @@ namespace fusionui::styles::inventory {
             // Skyrim's panel closes on a double rule 3 units deep; the hints sit above both lines.
             const float hintY = top + height - (FamilyNow() == Family::Skyrim ? 23.0F : 18.0F);
             for (const auto& hint : fo4 ? std::span<const view::hud::QuickLoot::Hint>{} : std::span{loot.hints}) {
-                hudDraw::KeyedHint(hintX, hintY, 13, HintText(hint.key, hint.label), hint.label, hint.pad, hintInk, Align::Left, false,
+                const auto label = HintLabel(hint.label);
+                hudDraw::KeyedHint(hintX, hintY, 13, HintText(hint.key, label), label, hint.pad, hintInk, Align::Left, hudDraw::HintBold(),
                                    width / std::max<std::size_t>(1, loot.hints.size()) - 5);
                 hintX += width / std::max<std::size_t>(1, loot.hints.size());
             }
@@ -235,22 +239,23 @@ namespace fusionui::styles::inventory {
                 std::string framed, action;
                 std::uint32_t pad;
             };
-            std::vector<Row> hints{{framed(item.key, item.action), item.action, padOf(item.key, item.pad)}};
-            if (!item.secondAction.empty()) hints.push_back({framed(item.secondKey, item.secondAction), item.secondAction, padOf(item.secondKey, item.secondPad)});
+            const auto action = HintLabel(item.action), secondAction = HintLabel(item.secondAction);
+            std::vector<Row> hints{{framed(item.key, action), action, padOf(item.key, item.pad)}};
+            if (!item.secondAction.empty()) hints.push_back({framed(item.secondKey, secondAction), secondAction, padOf(item.secondKey, item.secondPad)});
             for (const auto& extra : item.extra) {
-                auto action = hudDraw::HintAction(extra);
-                hints.push_back({framed(extra.key, action), action, padOf(extra.key, extra.pad)});
+                auto extraAction = HintLabel(hudDraw::HintAction(extra));
+                hints.push_back({framed(extra.key, extraAction), extraAction, padOf(extra.key, extra.pad)});
             }
             if (hints.size() == 1) {
-                hudDraw::KeyedHint(center, bottom + 4, 14, hints[0].framed, hints[0].action, hints[0].pad, ink, Align::Center, false, width);
+                hudDraw::KeyedHint(center, bottom + 4, 14, hints[0].framed, hints[0].action, hints[0].pad, ink, Align::Center, hudDraw::HintBold(), width);
             } else {
                 constexpr float gap = 20;
                 float total = -gap;
-                for (const auto& row : hints) total += hudDraw::KeyedHintWidth(14, row.framed, row.action, row.pad, false) + gap;
+                for (const auto& row : hints) total += hudDraw::KeyedHintWidth(14, row.framed, row.action, row.pad, hudDraw::HintBold()) + gap;
                 float x = center - total / 2;
                 for (const auto& row : hints) {
-                    hudDraw::KeyedHint(x, bottom + 4, 14, row.framed, row.action, row.pad, ink, Align::Left, false, 0);
-                    x += hudDraw::KeyedHintWidth(14, row.framed, row.action, row.pad, false) + gap;
+                    hudDraw::KeyedHint(x, bottom + 4, 14, row.framed, row.action, row.pad, ink, Align::Left, hudDraw::HintBold(), 0);
+                    x += hudDraw::KeyedHintWidth(14, row.framed, row.action, row.pad, hudDraw::HintBold()) + gap;
                 }
             }
             DetailCard(rows, item.condition, item.conditionThreshold, center - cardWidth / 2, cardTop, cardWidth, ink);

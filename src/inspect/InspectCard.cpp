@@ -1,4 +1,7 @@
 #include "pch.h"
+#include "repair/Repair.h"
+#include "inspect/BenchMode.h"
+#include "lists/Typing.h"
 #include "fusionui/screens/ConditionCards.h"
 #include "inspect/Inspect.h"
 #include "inspect/GameCursor.h"
@@ -180,7 +183,10 @@ namespace fusionhud::inspect {
                 return mods;
             for (std::uint32_t i = 0; i < entries.GetArraySize(); ++i) {
                 Value entry;
-                if (entries.GetElement(i, &entry) && entry.IsObject()) mods.push_back(Text(entry, "text"));
+                if (!entries.GetElement(i, &entry) || !entry.IsObject()) continue;
+                auto name = Text(entry, "text");
+                if (name == "$None") name = lists::Text("$FusionHUD_OptNone", "None");
+                mods.push_back(std::move(name));
             }
             return mods;
         }
@@ -538,11 +544,16 @@ namespace fusionhud::inspect {
         };
         std::vector<ReadHint> g_readHints;  // under g_mutex
 
+        hintkeys::MenuLetters g_letters;
+
         void ClearBenchHints() {
+            benchActive = benchAlternate = false;
+            benchView = {};
             BenchLockHint(nullptr);
             BenchProviderHints({});
             std::lock_guard lock(g_mutex);
             g_readHints.clear();
+            g_letters.Sample({});
         }
 
         // Main thread: the stack changes only there. Whether a menu that takes input sits over this one; the stack goes from back
@@ -566,11 +577,21 @@ namespace fusionhud::inspect {
 
         // Settles which of the providers' hints the host reads here (hintkeys::Winners); one that loses its key is left to the
         // mouse. `own` are Fusion HUD's.
-        std::vector<ReadHint> AssignKeys(std::vector<pull::InspectHint>& hints, const std::vector<hintbar::ExtraHint>& own, bool bench) {
+        std::vector<ReadHint> AssignKeys(std::vector<pull::InspectHint>& hints, const std::vector<hintbar::ExtraHint>& own, bool bench, bool alternate) {
             if (std::ranges::none_of(hints, &pull::InspectHint::keyboard)) return {};
             auto keys = hintkeys::MenuKeys();
+            // Inspect uses V for rename. Keep actual screen bindings reserved below.
+            if (!bench && ActivateCode() != 'T') std::erase(keys, static_cast<std::uint32_t>('T'));
+            // Q filters recipes only in the mod list. Visible stock and extension hints still take priority.
+            if (bench && alternate && ActivateCode() != 'Q') std::erase(keys, static_cast<std::uint32_t>('Q'));
             std::vector<std::uint32_t> pads(kScreenPads.begin(), kScreenPads.end());
             if (bench) {
+                if (alternate) {
+                    const auto activate = ActivateCode();
+                    keys.push_back(activate);
+                    keys.push_back(SecondaryCode(activate));
+                    keys.push_back('E');
+                }
                 for (const auto& key : buttonbar::StockKeys()) keys.push_back(hintkeys::KeyOf(key));
                 pads.append_range(buttonbar::StockPads());
                 pads.append_range(std::array{FUSIONUI_PAD_X, FUSIONUI_PAD_Y});
@@ -761,10 +782,30 @@ namespace fusionhud::inspect {
 
         std::atomic_bool g_originalBench{};  // [Workbench] bUseOriginalMenus, read with Enabled()
 
+        // Item presses bubble from the stock list to onModButton, independently of keyboard events.
+        class BenchItemPress final : public Scaleform::GFx::FunctionHandler {
+            void Call(const Params& params) override {
+                if (!benchAlternate || !params.argCount || !params.args[0].IsObject()) return;
+                auto event = params.args[0];
+                event.Invoke("stopImmediatePropagation");
+                if (benchView.primaryEnabled && !repair::Showing() && !Blocked())
+                    pull::PressInspectHint(benchView.provider, "bench.primary");
+            }
+        } g_benchPress;
+        bool g_listening{};
+
         void Refresh(RE::ExamineMenu& menu) {
             if (!RE::UI::GetSingleton() || !Enabled() || (!menu.inspectMode && g_originalBench) || !menu.menuObj.IsObject() ||
                 !menu.itemList.IsObject()) {
                 Hide(&menu);
+                return;
+            }
+            // A modal takes input ownership while its underlying workbench view stays visible.
+            if (benchAlternate && !menu.inspectMode && workbenches::IsExamineMenu(menu) && repair::Showing()) {
+                SetStockVisible(menu, false);
+                std::lock_guard lock(g_mutex);
+                g_readHints.clear();
+                g_letters.Sample({});
                 return;
             }
             auto* object = menu.GetCurrentObj();
@@ -861,11 +902,39 @@ namespace fusionhud::inspect {
                 own.clear();
                 for (const auto& hint : extraHints) own.push_back({hint.key, hint.label, hintbar::NamedPad(hint.gamepad)});
             }
-            auto read = AssignKeys(provided, own, !menu.inspectMode);
+            auto read = AssignKeys(provided, own, !menu.inspectMode, !frame.bench.provider.empty());
+            benchActive = !menu.inspectMode && workbenches::IsExamineMenu(menu) && !blocked && !Covered(menu) &&
+                          !menu.textEntry && !menu.virtualKeyboardPendingEvt && menu.inputEventHandlingEnabled && !repair::Showing();
+            benchView = benchActive ? std::move(frame.bench) : pull::BenchMode{};
+            benchAlternate = !benchView.provider.empty();
+            if (benchAlternate) {
+                if (!g_listening && menu.uiMovie) {
+                    Value handler;
+                    menu.uiMovie->CreateFunction(&handler, &g_benchPress);
+                    const Value args[]{Value{"BSScrollingList::itemPress"}, handler, Value{true}};
+                    g_listening = menu.menuObj.Invoke("addEventListener", nullptr, args, 3);
+                }
+                provided.push_back({benchView.provider, "bench.primary", ActivateLabel(), "Xenon_A", benchView.primary, benchView.primaryEnabled, true, 0});
+                provided.push_back({benchView.provider, "bench.secondary", SecondaryLabel(), "Xenon_Y", benchView.secondary, benchView.secondaryEnabled, true, 0});
+            }
             if (blocked || menu.textEntry || menu.virtualKeyboardPendingEvt || !menu.inputEventHandlingEnabled || Covered(menu)) read.clear();
+            hintkeys::MenuLetters::Keys assigned, fire;
+            if (!repair::Showing() && hintkeys::MenuLetters::Allowed() &&
+                !lists::typing::Active(lists::typing::Target::Workbench))
+                for (const auto& hint : read)
+                    if (hint.key >= 'A' && hint.key <= 'Z') assigned.set(hint.key);
+            std::vector<ReadHint> fallback;
             {
                 std::lock_guard lock(g_mutex);
+                fire = g_letters.Sample(assigned);
+                if (fire.any())
+                    for (const auto& hint : read)
+                        if (hint.key < fire.size() && fire[hint.key]) fallback.push_back(hint);
                 g_readHints = std::move(read);
+            }
+            for (const auto& hint : fallback) {
+                spdlog::info("inspect key fallback {}: {} {}", static_cast<char>(hint.key), hint.provider, hint.id);
+                pull::PressInspectHint(hint.provider, hint.id);
             }
             extraHints.insert_range(extraHints.begin(), provided);
             BenchProviderHints(blocked || menu.inspectMode ? std::vector<pull::InspectHint>{} : std::move(provided));
@@ -907,14 +976,55 @@ namespace fusionhud::inspect {
                 {
                     std::lock_guard lock(g_mutex);
                     const auto found = std::ranges::find_if(g_readHints, [&](const ReadHint& hint) { return code && (hint.key == code || hint.pad == code); });
-                    if (found == g_readHints.end()) return;
+                    if (found == g_readHints.end() || !g_letters.Event(code)) return;
                     pressed = *found;
                 }
-                if (hintkeys::Typing() || Blocked()) return;
+                if (hintkeys::Typing() || Blocked() || repair::Showing()) return;
+                if (code >= 'A' && code <= 'Z' && (!hintkeys::MenuLetters::Allowed() ||
+                    lists::typing::Active(lists::typing::Target::Workbench))) return;
                 F4SE::GetTaskInterface()->AddUITask([pressed = std::move(pressed)] { pull::PressInspectHint(pressed.provider, pressed.id); });
             }
         };
         Keys g_keys;
+
+        class BenchKeys final : public RE::BSInputEventUser {
+            uint32_t held{};
+            bool heldAlternate{};
+            bool ShouldHandleEvent(const RE::InputEvent* e) override {
+                return e && e->eventType == RE::INPUT_EVENT_TYPE::kButton &&
+                       (e->device == RE::INPUT_DEVICE::kKeyboard || e->device == RE::INPUT_DEVICE::kGamepad);
+            }
+            void OnButtonEvent(const RE::ButtonEvent* e) override {
+                const auto code = static_cast<uint32_t>(e->GetBSButtonCode());
+                if (!code) return;
+                const bool heldKey = held == code;
+                if (!heldKey && (!benchActive || !e->QJustPressed() || hintkeys::Typing() || Blocked() || repair::Showing())) return;
+                const auto activate = ActivateCode();
+                const bool alt = benchAlternate;
+                const bool primary = code == activate || code == VK_RETURN || code == static_cast<uint32_t>(RE::BS_BUTTON_CODE::kAButton);
+                const bool tools = code == SecondaryCode(activate) || code == static_cast<uint32_t>(RE::BS_BUTTON_CODE::kYButton);
+                if (!heldKey) {
+                    if (e->device == RE::INPUT_DEVICE::kKeyboard && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) return;
+                    // Without a provider's view the stock workbench keeps its own keys.
+                    if (!alt || !(primary || tools || code == 'E')) return;
+                    held = code;
+                    heldAlternate = alt;
+                }
+                auto* button = const_cast<RE::ButtonEvent*>(e);
+                button->disabled = true;
+                button->handled = RE::InputEvent::HANDLED_RESULT::kStop;
+                if (!e->QReleased()) return;
+                held = 0;
+                if (heldAlternate != alt || !benchActive || (!primary && !tools) || hintkeys::Typing() || Blocked() || repair::Showing()) return;
+                F4SE::GetTaskInterface()->AddUITask([alt, primary] {
+                    auto menu = menurefs::Get<RE::ExamineMenu>();
+                    if (!menu || !benchActive || alt != benchAlternate || menu->textEntry || !menu->inputEventHandlingEnabled ||
+                        menu->inspectMode || Covered(*menu) || repair::Showing()) return;
+                    if (primary ? benchView.primaryEnabled : benchView.secondaryEnabled)
+                        pull::PressInspectHint(benchView.provider, primary ? "bench.primary" : "bench.secondary");
+                });
+            }
+        } g_benchKeys;
 
         class CloseWatch : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
         public:
@@ -924,6 +1034,7 @@ namespace fusionhud::inspect {
                     ClearBenchHints();
                     cursor::Cover(cursor::kCard, false);
                     g_active = false;
+                    g_listening = false;
                     g_suspended = false;
                     g_signature.clear();
                     g_cheapKey.clear();
@@ -998,6 +1109,7 @@ namespace fusionhud::inspect {
         static CloseWatch watch;
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         workbenches::HookAdvance<Refresh>();
+        inputhandlers::RegisterFront(&g_benchKeys);
         inputhandlers::Register(&g_keys);
         spdlog::info("inspect card: hooked to every workbench ([InspectCard] bEnabled)");
     }

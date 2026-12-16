@@ -329,7 +329,7 @@ double StockWidth(Value& bar, Value& parent, std::vector<Value>& parts)
 }
 }
 
-std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold, Found& found)
+std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold, Found& found, double engineCompassRadius)
 {
     Value left, right, top, bottom, center, effects, compass, rads, ammo, enemy, stealth, crit, internal, stars, holder;
     if (!Member(root, "LeftMeters_mc", left) || !Member(root, "RightMeters_mc", right) || !Member(root, "TopCenterGroup_mc", top) ||
@@ -366,6 +366,7 @@ std::optional<Capture> Read(Value& root, Value* powerArmorCompass, bool hold, Fo
     if (Value compassBar; Member(markers, "CompassBar_mc", compassBar)) {
         std::vector<Value> parts;
         capture.compassRadius = std::max(0.0, (StockWidth(compassBar, markers, parts) - 2) / 2);
+        if (!powerArmorCompass) capture.compassRadius = hudrules::CompassRadius(engineCompassRadius, capture.compassRadius);
         if (!powerArmorCompass) found.compassBar = std::move(parts);
     }
     static std::uint64_t frame{};

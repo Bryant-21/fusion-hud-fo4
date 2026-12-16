@@ -64,40 +64,8 @@ namespace fusionhud::itemicons {
         return key;
     }
 
-    // What the runtime renderer draws for a stack no catalog has: weapons, power armor and any playable apparel.
-    // Skins and race armor are non-playable: nothing the player could hold, so the glyph answers.
-    enum class Render { None, Weapon, Apparel, PowerArmor };
-    inline Render RenderOf(bool weapon, bool armor, bool powerArmor, bool nonPlayable) {
-        if (weapon) return Render::Weapon;
-        if (!armor || nonPlayable) return Render::None;
-        return powerArmor ? Render::PowerArmor : Render::Apparel;
-    }
-
     template <class Runs>
     Runs ThrownIconRuns(Runs rendered, Runs catalog) {
         return rendered.empty() ? std::move(catalog) : std::move(rendered);
-    }
-
-    struct ModIndex {
-        std::uint32_t objectID;
-        std::uint8_t index, rank, disabled;
-    };
-    // Save-local forms (created, or a created mod) add the load epoch: their IDs name other forms in the next save.
-    inline std::string RenderKeyOf(Render render, std::uint32_t formID, std::optional<std::uint16_t> instance,
-                                   std::span<const ModIndex> mods, bool created, std::uint64_t epoch) {
-        if (render == Render::None) return {};
-        const auto local = created ? std::format(":load{}", epoch) : std::string{};
-        if (render == Render::PowerArmor) return std::format("pa:{}", formID) + local;
-        auto key = std::to_string(formID);
-        bool saveLocal = created;
-        if (instance) {
-            key += std::format(":{}", *instance);
-            for (const auto& mod : mods) {
-                key += std::format(":{}/{}/{}/{}", mod.objectID, mod.index, mod.rank, mod.disabled);
-                saveLocal |= (mod.objectID >> 24) == 0xFF;
-            }
-        }
-        if (saveLocal) key += std::format(":load{}", epoch);
-        return key;
     }
 }

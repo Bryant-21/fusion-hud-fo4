@@ -501,13 +501,26 @@ namespace fusionhud::pull {
                                                                 FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, workbench) && hint->workbench != 0,
                                                                 FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, keyboard) ? hint->keyboard : 0});
                                        }};
+        BenchMode bench;
         const auto merged = providers::Merge<FUSIONHUD_InspectFrame>(providers::Snapshot(), fields, [&](const P& p, FUSIONHUD_InspectFrame& out) {
             if (!p.inspectFrame) return false;
             host.provider = Copy(p.name);
             p.inspectFrame(p.user, &subject, &out, &sink);
+            if (subject.workbench && bench.provider.empty() && codec::Readable(out.bench)) {
+                const auto& b = *out.bench;
+                BenchMode mode{host.provider, Copy(b.corner), Copy(b.header), Copy(b.primary), Copy(b.secondary),
+                               b.primaryEnabled != 0, b.secondaryEnabled != 0, {}};
+                for (uint32_t i = 0; i < b.count && i < 128 && codec::Readable(b.costs); ++i) {
+                    const auto& c = codec::At(b.costs, i);
+                    if (!codec::Readable(&c)) continue;
+                    mode.rows.push_back({Copy(c.name) + " " + std::to_string(c.have) + "/" + std::to_string(c.need),
+                                         c.have < c.need, b.tagged && b.tagged[i] != 0});
+                }
+                bench = std::move(mode);
+            }
             return true;
         });
-        return {(merged.set & FUSIONHUD_INSPECT_HIDE) && merged.hide, std::move(host.rows)};
+        return {(merged.set & FUSIONHUD_INSPECT_HIDE) && merged.hide, std::move(host.rows), std::move(bench)};
     }
 
     void PressInspectHint(const std::string& provider, const std::string& id) {
@@ -515,6 +528,18 @@ namespace fusionhud::pull {
             if (entry.name == provider) providers::Call<&P::inspectHint>(entry, "inspectHint", id.c_str());
     }
 
+    // A voice-only row was 80 bytes with junk in its padding: a field there would read as set.
+    static_assert(offsetof(FUSIONHUD_TeamRow, vehicle) >= 80);
+    // A vehicle row was 88 bytes, the same way.
+    static_assert(offsetof(FUSIONHUD_TeamRow, status) >= 88);
+
+    hud::TeamMember::Status RowStatus(const FUSIONHUD_TeamRow& row) {
+        using Status = hud::TeamMember::Status;
+        if (FUSIONHUD_HAS(FUSIONHUD_TeamRow, &row, status))
+            return row.status >= 1 && row.status <= 7 ? static_cast<Status>(row.status) : Status::None;
+        if (!FUSIONHUD_HAS(FUSIONHUD_TeamRow, &row, vehicle)) return Status::None;
+        return row.vehicle == 2 ? Status::Driving : row.vehicle == 1 ? Status::WillDrive : Status::None;
+    }
     std::optional<TeamLook> TeamRows(void (*row)(void* context, const TeamRow& row), void* context) {
         struct Host {
             void (*row)(void*, const TeamRow&);
@@ -532,7 +557,8 @@ namespace fusionhud::pull {
                                     TeamRow copy{value->id,
                                                  {.name = Copy(value->name), .subtitle = Copy(value->subtitle), .health = value->health,
                                                   .downed = value->downed != 0, .leader = value->leader != 0, .rads = value->rads,
-                                                  .level = value->level, .levelUp = value->levelUp != 0, .voice = voice},
+                                                  .level = value->level, .levelUp = value->levelUp != 0, .voice = voice,
+                                                  .status = RowStatus(*value)},
                                                  value->rgba, value->side, value->revision};
                                     self.row(self.context, copy);
                                 },
@@ -540,7 +566,8 @@ namespace fusionhud::pull {
                                     auto& self = *static_cast<Host*>(opaque);
                                     if (!codec::Readable(look) || self.look) return;
                                     self.look = TeamLook{look->portrait, look->shape, look->background, look->border != 0, look->shadow != 0,
-                                                         look->compact != 0};
+                                                         look->compact != 0,
+                                                         FUSIONHUD_HAS(FUSIONHUD_TeamLook, look, weapon) && look->weapon != 0};
                                 }};
         for (const auto& entry : providers::Snapshot())
             providers::Call<&P::team>(entry, "team", &sink);

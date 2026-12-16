@@ -313,7 +313,7 @@ namespace fusionhud::lists {
         bool pipboy{true}, container{true}, trade{true}, quickLoot{true};
         bool descending{}, remember{true};
         bool quickLootHidden{};
-        bool folders{true}, foldersLast{}, folderBack{true};
+        bool folders{true}, foldersLast{}, folderBack{true}, keyring{true};
         int quickLootRows{quicklootrules::kDefaultRows};
         std::string quickLootComponents{"below"};
         // Pinning orders only the list Fusion HUD draws: with [QuickLoot] bEnabled off the game's list keeps its order.
@@ -340,6 +340,7 @@ namespace fusionhud::lists {
             out.folders = ini.GetBool("PipboyList", "bFolders", true);
             out.foldersLast = ini.GetString("PipboyList", "sFolderPlacement", std::string("first")) == "last";
             out.folderBack = ini.GetBool("PipboyList", "bFolderBackOnCancel", true);
+            out.keyring = ini.GetBool("PipboyList", "bKeyring", true);
             out.quickLootRows = quicklootrules::Rows(ini.GetInt("QuickLoot", "iRows", quicklootrules::kDefaultRows));
             out.quickLootComponents = ini.GetString("QuickLoot", "sComponents", out.quickLootComponents);
             const bool drawn = ini.GetBool("QuickLoot", "bEnabled", true);

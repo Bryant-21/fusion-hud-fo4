@@ -4,7 +4,7 @@
 #include <string>
 
 namespace fusionhud::padquery {
-    enum class Target { None, QuickLoot, Pipboy, Workbench };
+    enum class Target { None, QuickLoot, Pipboy, Workbench, Workshop };
 
     // Typing.cpp holds it under its lock.
     class State {

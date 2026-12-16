@@ -11,6 +11,7 @@
 #include "fusionui/screens/Layout.h"
 #include "fusionframework/Translations.h"
 #include "hud/ButtonBar.h"
+#include "hud/HintKeys.h"
 #include "hud/EngineSettings.h"
 #include "hud/CompassRelations.h"
 #include "hud/PowerArmorHud.h"
@@ -71,7 +72,6 @@ namespace {
         fusionhud::statushud::BeforeLoad();
         fusionhud::pickups::Clear();
         fusionhud::currency::BeforeLoad();
-        fusionhud::itemicons::BeforeLoad();
         fusionhud::pipboy::BeforeLoad();
         fusionhud::favorites::BeforeLoad();
         fusionhud::lists::BeforeLoad();
@@ -108,6 +108,7 @@ namespace {
             fusionhud::iconlibraries::Load();
             fusionhud::fusionicons::Load();
             fusionhud::buttonbar::Install();
+            fusionhud::hintkeys::InstallAcceptKey();
             fusionhud::statushud::Install();
             fusionhud::currency::Install();
             fusionhud::pickups::Install();

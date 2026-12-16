@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "workshop/Workshop.h"
+#include "lists/Typing.h"
 #include "workshop/SendSettler.h"
 #include "workshop/Catalog.h"
 #include "workshop/Icons.h"
@@ -252,6 +253,7 @@ namespace fusionhud::workshop {
         }
 
         bool ModifyOnQ() { return settings::Effective()->GetBool("Workshop", "bModifyOnQ", true); }
+        bool Preview3D() { return settings::Effective()->GetBool("Workshop", "bPreview", true); }
         bool RefusalReasons() { return settings::Effective()->GetBool("Workshop", "bRefusalReasons", true); }
 
         void (*g_holdDistance)(const RE::Workshop::ContextData&, bool, float){};
@@ -1262,7 +1264,7 @@ namespace fusionhud::workshop {
             if (const auto* entry = SelectedEntry(); entry && !s.modify)
                 if (const auto* form = icons::Pictured(entry->recipe, entry->object)) object = const_cast<RE::TESForm*>(form)->As<RE::TESBoundObject>();
             if (!object && s.preview) object = static_cast<RE::TESBoundObject*>(const_cast<void*>(s.preview));
-            const auto area = object && fusionui::Available() ? PreviewArea(s.data, s.ui, width, height, card) : std::nullopt;
+            const auto area = object && Preview3D() && fusionui::Available() ? PreviewArea(s.data, s.ui, width, height, card) : std::nullopt;
             if (!area) {
                 ClosePreview();
                 return;
@@ -1289,7 +1291,7 @@ namespace fusionhud::workshop {
             panels::Menu menu{.style = MenuStyle(),
                               .screenWidth = width / std::min(width / 1280, height / 720), .listShift = card.listShift / 1.5F, .cardShift = card.cardShift / 1.5F,
                               .expanded = s.ui.cardExpanded, .modify = s.data.modify, .cameraHelp = s.data.passInput && !s.data.help.empty()};
-            if (const auto& area = card.preview) menu.preview = panels::Box{(*area)[0] / 1.5F, (*area)[1] / 1.5F, (*area)[2] / 1.5F, (*area)[3] / 1.5F};
+            if (const auto& area = card.preview; area && Preview3D()) menu.preview = panels::Box{(*area)[0] / 1.5F, (*area)[1] / 1.5F, (*area)[2] / 1.5F, (*area)[3] / 1.5F};
             return panels::MoveAside(menu, width, height);
         }
 
@@ -1667,6 +1669,8 @@ namespace fusionhud::workshop {
                 removed(menu);
             }
             static void Button(RE::BSInputEventUser* user, const RE::ButtonEvent* event) {
+                // A layer name is being typed: the keys are the text, not the menu's.
+                if (event && event->device == RE::INPUT_DEVICE::kKeyboard && lists::typing::Active(lists::typing::Target::Workshop)) return;
                 if (event && !engine::SendingButton()) {
                     if (const auto stock = Adjust(user, *event)) {
                         if (*stock) button(user, event);

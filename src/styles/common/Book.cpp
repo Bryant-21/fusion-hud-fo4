@@ -75,7 +75,7 @@ namespace fusionhud::book {
         const auto take = fusionhud::i18n::Text("$FusionHUD_Take", "Take"), prev = fusionhud::i18n::Text("$FusionHUD_Prev", "Prev"),
                    nextLabel = fusionhud::i18n::Text("$FusionHUD_Next", "Next"), exitLabel = fusionhud::i18n::Text("$FusionHUD_Exit", "Exit");
         const std::array<fusionui::fo4::Hint, 4> hints{{
-            {FUSIONUI_PAD_A, "E", take.c_str(), view.canTake},
+            {FUSIONUI_PAD_A, kit::AcceptKeyName(), take.c_str(), view.canTake},
             {FUSIONUI_PAD_LT, "Up", prev.c_str(), previous},
             {FUSIONUI_PAD_RT, "Down", nextLabel.c_str(), next},
             {FUSIONUI_PAD_B, "Tab", exitLabel.c_str()},
@@ -91,7 +91,7 @@ namespace fusionhud::book {
             return false;
         };
         if (hint == 3 || nav.cancel) return Request::Exit;
-        if (view.canTake && (hint == 0 || pressed({ImGuiKey_E, ImGuiKey_GamepadFaceDown}))) return Request::Take;
+        if (view.canTake && (hint == 0 || pressed({kit::AcceptKey(), ImGuiKey_GamepadFaceDown}))) return Request::Take;
         const bool back = hint == 1 || nav.dx < 0 || nav.dy < 0 || wheel > 0 || pressed({ImGuiKey_PageUp, ImGuiKey_GamepadL2, ImGuiKey_GamepadL1});
         const bool forward = hint == 2 || nav.dx > 0 || nav.dy > 0 || wheel < 0 || pressed({ImGuiKey_PageDown, ImGuiKey_GamepadR2, ImGuiKey_GamepadR1});
         if (back && previous) {

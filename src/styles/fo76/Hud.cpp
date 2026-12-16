@@ -215,6 +215,8 @@ namespace fusionui::fo76::hud {
         Anchor(Edge::Right);
         alpha = base * fades.needs;
         hud = Fade(palette.hud, alpha);
+        auto sleepPalette = palette;
+        sleepPalette.hud = StrainInk(fusionui::screens::hud::SleepStrain(right.sleep), palette);
         const auto need = [&](float x0, float x1, float iconX, float value, const char* icon) {
             if (value < 0) return;
             Meter(x0, 963, x1, 974, value, palette.hud, alpha, false, kBar);
@@ -225,12 +227,17 @@ namespace fusionui::fo76::hud {
             NeedIcon("hud.hunger", 1782, 932, 28, right.hunger, palette, alpha);
             NeedIcon("hud.thirst", 1820, 932, 28, right.thirst, palette, alpha);
             NeedIcon("hud.feral", 1744, 932, 28, right.feral, palette, alpha);
+            NeedIcon("effect.sleep", right.feral >= 0 ? 1706 : 1744, 932, 28, fusionui::screens::hud::SleepFill(right.sleep), sleepPalette, alpha);
         } else {
             need(1490, 1618, 1641, right.hunger, "hud.hunger");
             need(1679, 1807, 1830, right.thirst, "hud.thirst");
             if (right.feral >= 0) {
                 Meter(1490, 963, 1807, 974, right.feral, palette.hud, alpha, false, kBar);
                 Icon("hud.feral", 1830, 968.5F, 26, palette.hud, alpha, kDrop);
+            }
+            if (right.sleep >= 0) {
+                Meter(1301, 963, 1429, 974, fusionui::screens::hud::SleepFill(right.sleep), sleepPalette.hud, alpha, false, kBar);
+                Icon("effect.sleep", 1452, 968.5F, 26, sleepPalette.hud, alpha, kDrop);
             }
         }
         alpha = base * fades.ap;

@@ -5,6 +5,7 @@
 #include "GameIDs.h"
 #include "hud/UiText.h"
 #include "fusionframework/Api.h"
+#include "fusionframework/WorkshopJournal.h"
 #include "fusionframework/contracts/B21Stash.h"
 
 #include <RE/B/BSVisit.h>
@@ -27,6 +28,7 @@ BlueprintLibrary library;
 std::optional<std::pair<unsigned, std::string>> unreadable;
 
 std::vector<RE::ObjectRefHandle> selection;
+std::vector<std::uint32_t> highlighted;
 
 struct Proxy {
     std::size_t piece{};
@@ -47,6 +49,10 @@ struct Commit {
     PinTracker pin;
     RE::NiPoint3 residual, lastGhost;
     bool observed{};
+    // Set for PlaceAt: told the outcome instead of selecting the pivot's recipe again.
+    PlaceDone done;
+    bool wasModify{};
+    std::optional<CatalogEntry> after;
 };
 std::optional<Commit> commit;
 
@@ -355,9 +361,21 @@ void Finish(bool success, std::string_view reason)
     spdlog::info("workshop: blueprint placement {}: {} ({} of {} pieces placed{})", success ? "done" : "failed", reason,
         commit->placed.size(), commit->entries.size(), success ? "" : std::format(", {} scrapped", refunded));
     RE::UIUtils::PlayMenuSound(success ? "UIWorkshopModeItemPutDownGeneric" : "UIWorkshopModeItemPutDownFail");
-    const auto pivot = commit->entries.front();
+    auto finished = std::move(*commit);
     commit.reset();
-    SelectRecipe(pivot);
+    if (!finished.done) {
+        SelectRecipe(finished.entries.front());
+        fusionframework::workshop::journal::EndAction();
+        return;
+    }
+    std::vector<std::uint32_t> refs;
+    if (success)
+        for (const auto& handle : finished.placed)
+            if (const auto ref = handle.get()) refs.push_back(ref->GetFormID());
+    // Stock placement leaves a ghost of the last piece in hand: put back what the player held, or nothing.
+    if (finished.wasModify || !finished.after) engine::SetModifyMode(true, false);
+    else SelectRecipe(*finished.after);
+    finished.done(success, std::move(refs), std::string(reason));
 }
 
 void PlacePiece(RE::TESObjectREFR& ghost)
@@ -554,6 +572,14 @@ bool Save(std::size_t slot, const Catalog& catalog, std::string& failure)
     return stored != 0;
 }
 
+bool Rename(std::uint64_t id, const std::string& name)
+{
+    const std::lock_guard lock(mutex);
+    if (unreadable || !RenameBlueprint(library, id, name)) return false;
+    spdlog::info("workshop: blueprint {} renamed", id);
+    return true;
+}
+
 bool Delete(std::uint64_t id)
 {
     const std::lock_guard lock(mutex);
@@ -623,14 +649,47 @@ bool Place(const Catalog& catalog, std::string& failure)
     started.targets = targets;
     DestroyProxies();
     const auto id = ghost->GetFormID();
-    if (!RE::Workshop::PlaceCurrentReference(RE::Workshop::ContextData(player))) { failure = "the workshop refused the first piece"; return false; }
+    // Every piece, and the rollback of a failed placement, is one undo.
+    fusionframework::workshop::journal::BeginAction();
+    if (!RE::Workshop::PlaceCurrentReference(RE::Workshop::ContextData(player))) {
+        fusionframework::workshop::journal::EndAction();
+        failure = "the workshop refused the first piece";
+        return false;
+    }
     if (auto* placed = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id)) started.placed.push_back(placed->GetHandle());
     commit = std::move(started);
     spdlog::info("workshop: placing blueprint {} ({} pieces)", blueprint->name, commit->entries.size());
     return true;
 }
 
+bool PlaceAt(std::vector<CatalogEntry> entries, std::vector<Placement> at, PlaceDone done, std::optional<CatalogEntry> after, std::string& failure)
+{
+    std::vector<const CatalogEntry*> pieces;
+    for (const auto& entry : entries) pieces.push_back(&entry);
+    if (commit) failure = "placing";
+    else if (entries.empty() || entries.size() != at.size()) failure = "nothing to place";
+    else if (!Affordable(pieces)) failure = "not enough materials";
+    else if (!(engine::Budget() < 1)) failure = "the workshop budget is full";
+    else failure = OutsideArea(at);
+    if (!failure.empty()) return false;
+    DestroyProxies();
+    previewID = 0;
+    Commit started;
+    started.entries = std::move(entries);
+    started.targets = std::move(at);
+    started.next = 0;
+    started.done = std::move(done);
+    started.wasModify = engine::ModifyMode();
+    started.after = std::move(after);
+    if (started.wasModify) engine::SetModifyMode(false, false);
+    commit = std::move(started);
+    spdlog::info("workshop: placing {} pieces at their spots", commit->entries.size());
+    return true;
+}
+
 bool Placing() { return commit.has_value(); }
+
+void HighlightRefs(std::vector<std::uint32_t> refs) { highlighted = std::move(refs); }
 
 void Tick(float seconds, bool groupSelect, std::uint32_t cursor)
 {
@@ -653,7 +712,11 @@ void Tick(float seconds, bool groupSelect, std::uint32_t cursor)
             for (const auto& proxy : proxies)
                 if (const auto ref = proxy.ref.get()) shown.push_back(ref->Get3D());
         } else DestroyProxies();
-    } else DestroyProxies();
+    } else {
+        DestroyProxies();
+        for (const auto id : highlighted)
+            if (auto* ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id); ref && !ref->IsDisabled()) shown.push_back(ref->Get3D());
+    }
     highlight.Show(std::move(shown), picked);
 }
 

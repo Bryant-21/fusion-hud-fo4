@@ -79,12 +79,13 @@ namespace fusionhud::pipboylist {
             }
             row.SetMember("stars", Value(provided.stars));
             row.SetMember("leftHand", Value(fusionhud::InLeftHand(object, *stack)));
-            if (!options.pipboy) return row;  // the stock list, with icons, the right stars and the left-hand mark
+            row.SetMember("key", Value(object->Is(RE::ENUM_FORM_ID::kKEYM)));
+            if (object->Is(RE::ENUM_FORM_ID::kKEYM)) row.SetMember("baseName", Value(std::string(RE::TESFullName::GetFullName(*object)).c_str()));
+            if (!options.pipboy) return row;  // the stock list, with icons, the right stars, the left-hand mark and the keyring
             row.SetMember("locked", Value(itemlocks::Locked(object, extra)));
             row.SetMember("levelLocked", Value(provided.levelLocked));
             row.SetMember("unique", Value(provided.unique));
             row.SetMember("quest", Value(const_cast<RE::BGSInventoryItem*>(item)->IsQuestObject(stackIndex)));
-            row.SetMember("key", Value(object->Is(RE::ENUM_FORM_ID::kKEYM)));
             row.SetMember("readMark", Value(pipboy::readmarks::StateOf(object->formID)));
             // [ItemSorter]: the FIS category the list sorts by first; the movie strips the tag from the shown name itself,
             // only when it is one of FIS's tags (`tagged`).
@@ -94,7 +95,6 @@ namespace fusionhud::pipboylist {
                 row.SetMember("folder", Value(folder.name.c_str()));
                 row.SetMember("folderOrder", Value(folder.order));
             }
-            if (object->Is(RE::ENUM_FORM_ID::kKEYM)) row.SetMember("baseName", Value(std::string(RE::TESFullName::GetFullName(*object)).c_str()));
             if (options.favoriteNumbers) row.SetMember("favoriteKey", Value(lists::FavoriteKey(extra).c_str()));
             if (const auto rad = options.radBadge ? lists::RadBadge(object) : 0) row.SetMember("rad", Value(FlashRgb(rad)));
             {
@@ -163,6 +163,7 @@ namespace fusionhud::pipboylist {
                 out.SetMember("descending", Value(order.descending));
                 out.SetMember("folders", Value(options.folders));
                 out.SetMember("foldersLast", Value(options.foldersLast));
+                out.SetMember("keyring", Value(!stock && options.enabled && options.keyring));
                 // Read tracking: rows carry readMark (1 read, 2 marked); a read row draws at readAlpha.
                 const auto read = pipboy::readmarks::CurrentLook();
                 out.SetMember("readMarks", Value(read.enabled));
@@ -237,18 +238,26 @@ namespace fusionhud::pipboylist {
 
         // itemCondition(nodeID): the ITEM card's CND meter, a provider's condition (0..2) else its freshness; -1 none.
         class ConditionHandler : public Scaleform::GFx::FunctionHandler {
+            bool threshold;
+        public:
+            explicit ConditionHandler(bool marker) : threshold(marker) {}
             void Call(const Params& params) override {
                 if (!params.retVal) return;
-                *params.retVal = Value(-1.0);
+                *params.retVal = Value(threshold ? 0.0 : -1.0);
                 if (params.argCount < 1 || !params.args[0].IsNumber() || params.args[0].GetNumber() < 0) return;
                 const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(params.args[0].GetNumber()));
                 if (!row.stack) return;
                 const FUSIONHUD_ItemSubject subject{sizeof(FUSIONHUD_ItemSubject), row.item->object, row.stack->extra.get(), RE::PlayerCharacter::GetSingleton(),
                                                     nullptr, row.stackIndex, 0, FUSIONHUD_LIST_PIPBOY};
                 const auto provided = pull::ItemRowOf(subject);
+                if (threshold) {
+                    const double t = provided.conditionThreshold;
+                    *params.retVal = Value(provided.condition && t > 0 && t < 1 ? 1.0 - t : 0.0);
+                    return;
+                }
                 *params.retVal = Value(static_cast<double>(provided.condition.value_or(provided.freshness.value_or(-1.0F))));
             }
-        } g_condition;
+        } g_condition(false), g_threshold(true);
 
         // weaponDps(damage, fireRate): the ITEM card's DPS row.
         class WeaponDpsHandler : public Scaleform::GFx::FunctionHandler {
@@ -401,11 +410,12 @@ namespace fusionhud::pipboylist {
     }
 
     void Bind(Scaleform::GFx::Movie& movie, Value& code) {
-        const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 9> calls{{{"listRows", &g_rows},
+        const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 10> calls{{{"listRows", &g_rows},
                                                                                        {"listOptions", &g_options},
                                                                                        {"listIcon", &g_icon},
                                                                                        {"listRemember", &g_remember},
                                                                                        {"itemCondition", &g_condition},
+                                                                                       {"itemConditionThreshold", &g_threshold},
                                                                                        {"itemCardRows", &g_cardRows},
                                                                                        {"weaponDps", &g_weaponDps},
                                                                                        {"listSearchStart", &g_searchStart},

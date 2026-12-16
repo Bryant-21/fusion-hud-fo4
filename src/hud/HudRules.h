@@ -60,6 +60,13 @@ inline constexpr std::size_t kMaxEffects = 8;
 inline constexpr float kExperienceSeconds = 2.8F;
 inline constexpr float kLevelUpSeconds = 3.0F;
 
+// The radius FO4 placed the markers with (HUDCompassBase reads the bar's width once, when the HUD is built) wins over
+// the bar's width now: a HUD replacer that resizes the bar later (FallUI HUD) would squeeze the markers to the middle.
+inline double CompassRadius(double engineRadius, double barRadius)
+{
+    return std::isfinite(engineRadius) && engineRadius > 0 ? engineRadius : barRadius;
+}
+
 inline float CompassPosition(double x, double radius = kCompassHalfWidth, double rightEnd = 1)
 {
     return std::isfinite(x) ? static_cast<float>(std::clamp(x / radius, -1.0, rightEnd)) : 0.0F;
@@ -506,7 +513,10 @@ inline void HideForImmersion(hud::Right& right, const Immersion& hide)
     }
     if (hide.needs) {
         right.hunger = right.thirst = -1;
-        std::erase_if(right.effects, [](const hud::Effect& effect) { return effect.icon == "effect.hunger" || effect.icon == "effect.thirst"; });
+        right.sleep = -1;
+        std::erase_if(right.effects, [](const hud::Effect& effect) {
+            return effect.icon == "effect.hunger" || effect.icon == "effect.thirst" || effect.icon == "effect.sleep";
+        });
     }
 }
 

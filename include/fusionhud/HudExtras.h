@@ -151,6 +151,8 @@ namespace fusionui::screens::hud {
         float age = 0.0F;
     };
     void CurrencyFlyout(const CurrencyUpdate& update, float alpha);
+    // [Notifications] bCurrencyColors: each currency icon in its own colours instead of the HUD colour. Any thread.
+    void SetCurrencyColors(bool on);
 
     // Progress on one challenge ("Kill a Mutant Hound  2/3").
     struct ChallengeProgress {
@@ -180,6 +182,9 @@ namespace fusionui::screens::hud {
         int level = -1;              // "[99]" after the name; < 0 hides it
         bool levelUp = false;        // level-up badge beside the level
         enum class Voice { None, HasMic, Speaking, Muted, Channel } voice = Voice::None;
+        std::vector<IconRun> weapon;  // side render of the equipped weapon; empty draws nothing
+        // One icon in the row's status slot; the values are FUSIONHUD_TeamRow::status.
+        enum class Status { None, Downed, Attacking, Driving, WillDrive, Riding, Holding, Busy } status = Status::None;
     };
     // Portrait presentation (Tales' companion options): side in stage units, shape, a tile behind the picture
     // (0: none), a border in the row colour, a drop shadow, and compact rows: the portrait alone with health
@@ -189,6 +194,7 @@ namespace fusionui::screens::hud {
         enum class Shape { Square, Rounded, Circle } shape = Shape::Square;
         ImU32 background = 0;
         bool border = false, shadow = false, compact = false;
+        bool weapon = false;  // each member's TeamMember::weapon beside the row
     };
     // Rows stacked upward from the HP bar, left edge.
     void TeamRows(std::span<const TeamMember> team, const Palette& palette, float alpha, const TeamLook& look = {});
@@ -390,4 +396,13 @@ namespace fusionui::screens::hud {
     void SetClockCorner(const FUSIONUI_HudElementsApi* api, ClockCorner corner);
     // Call it before the rest of the HUD: what the style has in that corner then starts under it.
     void ClockWidget(const Clock& clock, float alpha);
+
+    // The player's carry weight by the bottom-right meters: an element of fusionui/HudElements.h, as the clock is.
+    struct CarryWeight {
+        float carried = 0, maximum = 0;
+        float warning = 0.9F;  // share of the maximum that turns it yellow
+    };
+    // Once is enough; it stays in the layout editor. Any thread.
+    void AddCarryWeightElement(const FUSIONUI_HudElementsApi* api);
+    void CarryWeightWidget(const CarryWeight& weight, const Palette& palette, float alpha);
 }

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "inspect/BenchMode.h"
 #include "repair/Repair.h"
 #include "inspect/Inspect.h"
 #include "inspect/GameCursor.h"
@@ -1154,6 +1155,26 @@ namespace fusionhud::inspect {
                 view.rightRows = std::move(rightRows->rows);
                 view.rightX = rightRows->x;
                 view.rightWidth = rightRows->width;
+            }
+            if (inventory && benchAlternate && workbenches::IsExamineMenu(menu)) {
+                auto& rows = view.layout ? view.layout->rightRows : view.rightRows;
+                if (view.layout) {
+                    view.layout->corner = benchView.corner;
+                    view.layout->rightHeader = benchView.header;
+                }
+                const float first = view.layout || rows.empty() ? 564.6F : rows.front().top;
+                const float height = view.layout || rows.empty() ? 33.4F : rows.front().height;
+                rows.clear();
+                const auto step = (std::min)(height + 1.6F, (screens::kWorkbenchRightRows.y1 - first) /
+                    static_cast<float>((std::max)(std::size_t{1}, benchView.rows.size())));
+                for (const auto& line : benchView.rows) {
+                    auto& row = rows.emplace_back();
+                    row.top = first + step * static_cast<float>(rows.size() - 1);
+                    row.height = (std::min)(height, step);
+                    row.item.name = line.name;
+                    row.item.disabled = line.missing;
+                    row.item.tagged = line.tagged;
+                }
             }
             // The fo76 style's panel rows take its own width; the stock rows' boxes are wider than the panel.
             view.x = fo76 ? screens::kWorkbenchCentreRows.x0 : read->x;

@@ -257,7 +257,7 @@ namespace fusionhud::repair {
                 const bool staged = !pending.empty();
                 const auto allowed = [&](int i) { return eligible(i) && (frame_.barter || rows[i].item.value <= caps); };
                 std::vector<fusionui::fo4::Hint> hints{
-                    {FUSIONUI_PAD_A, "E", repair.c_str(), allowed(old)},
+                    {FUSIONUI_PAD_A, fusionui::fo4::AcceptKeyName(), repair.c_str(), allowed(old)},
                     {FUSIONUI_PAD_B, "TAB", leave.c_str()},
                     {FUSIONUI_PAD_Y, "T", staged ? reset.c_str() : pattern.c_str(), staged || (!all.empty() && (frame_.barter || total <= caps))},
                     {FUSIONUI_PAD_RS, "Q", state.damagedOnly ? frame_.showFull.c_str() : frame_.onlyDamaged.c_str()}};
@@ -331,7 +331,7 @@ namespace fusionhud::repair {
                         state.confirmAll = true;
                         state.confirmSelected = 0;
                     }
-                } else if ((input.accept || input.hint == 0 || ImGui::IsKeyPressed(ImGuiKey_E, false)) && allowed(selected_)) {
+                } else if ((input.accept || input.hint == 0 || ImGui::IsKeyPressed(fusionui::fo4::AcceptKey(), false)) && allowed(selected_)) {
                     if (frame_.barter) state.pending[selected_] = !state.pending[selected_];
                     else ServiceAction(owner, frame_.revision, {static_cast<std::size_t>(selected_)}, false);
                 }
@@ -343,6 +343,7 @@ namespace fusionhud::repair {
                 fusionui::fo4::BeginMenu("##fusionhud-repair", 0.0F, fusionui::fo4::kFo76Stage);
                 const auto press = fusionui::screens::ConfirmPanel({.header = frame_.title, .before = frame_.before, .options = options,
                                                                     .notice = frame_.notice, .confirm = confirm.c_str(),
+                                                                    .alt = frame_.alternateLabel.empty() ? nullptr : frame_.alternateLabel.c_str(),
                                                                     .alt2 = kit.empty() ? nullptr : kit.c_str(), .cancel = cancel.c_str()},
                                                                    selected_, fusionui::fo4::ReadNav(), frame_.conditionThreshold);
                 fusionui::fo4::EndMenu();
@@ -350,6 +351,7 @@ namespace fusionhud::repair {
                 using Press = fusionui::screens::RepairPress;
                 if (press == Press::Cancel) Send(owner, frame_.revision, "close", 0);
                 else if (press == Press::Confirm && CanRepair(frame_, selected_)) Send(owner, frame_.revision, "repair", static_cast<std::uint32_t>(selected_));
+                else if (press == Press::Alt && !frame_.alternateLabel.empty()) Send(owner, frame_.revision, "alternate", 0);
                 else if (press == Press::Alt2) Send(owner, frame_.revision, "kit", 0);
             }
 
@@ -383,6 +385,8 @@ namespace fusionhud::repair {
             const bool confirm = FUSIONHUD_HAS(FUSIONHUD_RepairFrame, &c, ways);
             if (confirm) {
                 frame.confirm = c.confirm != 0;
+                if (frame.confirm && FUSIONHUD_HAS(FUSIONHUD_RepairFrame, &c, alternateLabel))
+                    frame.alternateLabel = codec::Text(c.alternateLabel);
                 frame.before = c.before;
                 if (FUSIONHUD_HAS(FUSIONHUD_RepairFrame, &c, conditionThreshold)) frame.conditionThreshold = c.conditionThreshold;
                 frame.kitCount = c.kitCount;
@@ -428,7 +432,8 @@ namespace fusionhud::repair {
                         if (const auto& cost = codec::At(way->costs, k); codec::Readable(&cost))
                             copy.costs.push_back({.name = codec::Text(cost.name), .need = cost.need, .have = cost.have});
                 }
-                if (const auto& offer = codec::At(c.offers, i); frame.service && codec::Readable(&offer)) {
+                if (const auto* entry = frame.service ? &codec::At(c.offers, i) : nullptr; codec::Readable(entry)) {
+                    const auto& offer = *entry;
                     copy.after = offer.after;
                     copy.threshold = offer.threshold;
                     copy.balance = codec::Text(offer.balance);

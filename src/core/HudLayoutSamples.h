@@ -48,6 +48,7 @@ namespace fusionhud::layoutsamples {
         s.right.ap = 0.9F;
         s.right.hunger = 0.6F;
         s.right.thirst = 0.45F;
+        s.right.sleep = 2;
         s.right.condition = 0.8F;
         s.right.conditionThreshold = 0.75F;
         s.right.ammo = {{24, 180}};
@@ -68,8 +69,8 @@ namespace fusionhud::layoutsamples {
         s.encounter = {.name = "BOUNTY BOSS", .health = 0.44F};
         s.experience = {.level = 25, .gained = 125, .from = 0.55F, .to = 0.87F};
         s.hold = {.title = "Workbench", .action = "Hold to open Workbench menu", .key = "V", .progress = 0.45F};
-        s.team = {{.name = "Grahm", .subtitle = "Lone Wanderer", .health = 0.8F, .level = 30},
-                  {.name = "Sofia", .health = 0.55F, .level = 27}};
+        s.team = {{.name = "Grahm", .subtitle = "Lone Wanderer", .health = 0.8F, .level = 30, .status = hud::TeamMember::Status::Driving},
+                  {.name = "Sofia", .health = 0.55F, .level = 27, .status = hud::TeamMember::Status::Attacking}};
         s.quickLoot = {.title = "Footlocker",
                        .rows = {{.text = "Stimpak", .count = 2, .favorite = true},
                                 {.text = "Combat Rifle", .count = 1, .better = true, .stars = 3, .condition = 0.7F, .unique = true},

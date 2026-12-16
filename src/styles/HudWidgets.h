@@ -67,6 +67,9 @@ namespace fusionui::styles::hudDraw {
         Key(left, top, size, {}, pad, ink);
         Text(left + key + gap, top, size, label, ink, Align::Left, bold, labelWidth);
     }
+    // Key-hint labels draw in the style's heavy face: its bold one, except Starfield's, whose bold slot is a light display face.
+    inline bool HintBold() { return modern::theme::CurrentAppearance().family != modern::theme::Family::Starfield; }
+
     // The rollover's hints in one row centred on x, "[KEY] Action" each (Skyrim, Pip-Boy 3000): FO4's activation, its
     // second hint, then a provider's. A lone hint keeps the single-hint fit.
     inline void RolloverHintRow(const Hold& hold, float x, float top, float size, ImU32 ink, float fit) {

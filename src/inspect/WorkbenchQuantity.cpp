@@ -71,9 +71,19 @@ namespace fusionhud::inspect::quantity {
             for (std::uint32_t i = 0; i < entries.GetArraySize(); ++i) {
                 Value entry, value;
                 if (!entries.GetElement(i, &entry) || !entry.IsObject()) continue;
-                const auto number = [&](const char* name) { return entry.GetMember(name, &value) && value.IsNumber() ? value.GetNumber() : 0.0; };
+                const auto number = [&](const char* name) -> std::optional<double> {
+                    if (!entry.GetMember(name, &value)) return std::nullopt;
+                    if (value.IsNumber()) return value.GetNumber();
+                    if (value.IsInt()) return value.GetInt();
+                    if (value.IsUInt()) return value.GetUInt();
+                    return std::nullopt;
+                };
                 const auto flag = [&](const char* name, bool fallback) { return entry.GetMember(name, &value) && value.IsBoolean() ? value.GetBoolean() : fallback; };
-                rows.push_back({number("accountedFor"), number("requiredCount"), flag("isPerk", false), flag("hasPerk", true)});
+                const bool perk = flag("isPerk", false);
+                const auto have = number("accountedFor"), need = number("requiredCount");
+                // An unread cost would read as free and skip the build's confirm.
+                if (!perk && (!have || !need)) return std::nullopt;
+                rows.push_back({have.value_or(0.0), need.value_or(0.0), perk, flag("hasPerk", true)});
             }
             return rows;
         }
@@ -252,7 +262,7 @@ namespace fusionhud::inspect::quantity {
                                                                 fusionui::fo4::ReadNav());
                 fusionui::fo4::EndMenu();
                 if (!held_ && age_ >= messagebox::kArmSeconds && result.choice >= 0) held_ = result.choice == 0 ? quantity_.value : 0;
-                constexpr ImGuiKey kAnswerKeys[]{ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_E, ImGuiKey_GamepadFaceDown,
+                const ImGuiKey kAnswerKeys[]{ImGuiKey_Enter, ImGuiKey_KeypadEnter, fusionui::fo4::AcceptKey(), ImGuiKey_GamepadFaceDown,
                                                  ImGuiKey_Escape, ImGuiKey_Tab, ImGuiKey_GamepadFaceRight, ImGuiKey_MouseLeft};
                 if (!held_ || std::ranges::any_of(kAnswerKeys, [](ImGuiKey key) { return ImGui::IsKeyDown(key); })) return;
                 const int count = *held_;

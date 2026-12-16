@@ -86,8 +86,9 @@ namespace fusionui::core::hud::fo4 {
     inline float EffectTop(int row) { return kEffectsY + static_cast<float>(row) * (kEffectSize + kEffectSpacer); }
 
     // Tales' hunger and thirst (a ghoul's feral meter in their place) sit under the HP bar, as the effects row sits under
-    // the AP bar: each a 20-unit icon centred on (x, kNeedsY) and a 43 x 4 meter from x + 15.
-    inline constexpr float kNeedsY = 672, kHungerX = 106, kThirstX = 189, kNeedIcon = 20, kNeedMeter = 43, kFeralMeter = 160;
+    // the AP bar: each a 20-unit icon centred on (x, kNeedsY) and a 43 x 4 meter from x + 15. Sleep follows them, or the
+    // feral meter's end.
+    inline constexpr float kNeedsY = 672, kHungerX = 106, kThirstX = 189, kSleepX = 272, kNeedIcon = 20, kNeedMeter = 43, kFeralMeter = 160, kSleepAfterFeralX = 300;
 
     // StealthMeter.SetStealthMeter: an auto-sized centred text field (2-unit gutters) with each 6.55-wide bracket
     // `gap` off it; the engine passes the detection percent * 0.7, so spread 1 is 70 units.

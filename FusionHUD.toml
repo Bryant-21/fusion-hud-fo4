@@ -30,7 +30,7 @@ bEnabled = true
 bHideAmmo = false
 # Immersion: never show the grenade or mine count and its icon, in any style.
 bHideGrenades = false
-# Immersion: never show the hunger and thirst meters or their effect icons.
+# Immersion: never show the hunger, thirst and sleep meters or their effect icons.
 bHideNeeds = false
 # Draw the grenade counter's icon from the equipped grenade or mine, rendered in game; its catalog icon, then the style's, while it is made.
 bDynamicGrenadeIcon = true
@@ -59,6 +59,11 @@ bStockWidgets = true
 # Seconds the crippled-limb Vault Boy stays up while the same limbs stay crippled; a newly crippled or healed limb shows it
 # again. 0: Fallout 4's own, up until every limb is healed.
 fLimbFigureSeconds = 0
+# Your carry weight and limit by the bottom-right meters in every difficulty. false: only where hunger and thirst show
+# (Survival or a needs mod).
+bCarryWeightAlways = false
+# The carry weight turns yellow from this percent of your limit, and red once you are over it.
+fCarryWeightWarning = 90
 # Power armor: hide the helmet's own HUD (its dials and visor display) and show this HUD as outside the armor, with a fusion
 # core gauge (charge, spare cores, a warning when the core is empty).
 bPowerArmorNormalHud = false
@@ -83,8 +88,10 @@ sAmmo = "contextual"
 sCondition = "contextual"
 # always|contextual|hidden. The grenade or mine counter: with the weapon drawn, on a new count, a draw or a swap.
 sGrenades = "contextual"
-# always|contextual|hidden. Hunger, thirst and other needs: after they change and while one runs low.
+# always|contextual|hidden. Hunger, thirst, sleep and other needs: after they change and while one runs low or you are tired.
 sNeeds = "contextual"
+# always|contextual|hidden. Carry weight: after it changes and while you are near or over your limit.
+sCarryWeight = "contextual"
 # always|contextual|hidden. Status effect icons: when an effect is added or removed.
 sEffects = "contextual"
 # always|contextual|hidden. The magicka bar: while not full and after it changes.
@@ -470,6 +477,9 @@ bFolders = true
 sFolderPlacement = "first"
 # Tab or B leaves an open folder; false keeps them closing the Pip-Boy.
 bFolderBackOnCancel = true
+# Keys fold into one Keyring row (select it to open it), with the game's own list too (needs [ItemLists] bEnabled).
+# With bListEnhancements and bFolders on, keys go in the Keys folder instead.
+bKeyring = true
 
 # Read Tracking.
 [ReadTracking]
@@ -642,6 +652,11 @@ sDisplay = "monitor"
 # On the monitor: the terminal's own screen effect (scanlines, flicker, the Pip-Boy tint); false draws a clean screen
 # in the HUD colour. Read when a terminal opens.
 bScreenEffect = true
+# Activating a terminal opens it full screen where the player stands: no walk-up, seat or camera move, so power armor
+# and terminals with a chair always work, and closing it leaves the player in place. Locks, hacking, holotapes and
+# terminal scripts stay the game's. Holotape programs and image pages still show on the terminal's own screen. Needs
+# bEnabled.
+bInstant = false
 
 # Workshop.
 [Workshop]
@@ -651,6 +666,9 @@ bEnabled = true
 # FO76's build menu whatever the HUD style; false draws it in the HUD style (Fallout 4's look under the FO4 style), so it
 # changes nothing under the Fallout 76 styles. For Fallout 4's own build menu set bEnabled = false.
 bFo76Style = true
+# The selected object turns in 3D beside the build menu; false loads and draws no model, and leaves its place to other
+# mods' panels (Sim Settlements 2).
+bPreview = true
 # Q switches between Build and Modify as in Fallout 76, and M tags for search (keyboard only); false keeps M for it.
 bModifyOnQ = true
 # A refused Build says why (missing materials with their counts, perks, a full budget, a placement the workshop refused)
@@ -664,6 +682,32 @@ fMaxGrabDistance = 6144
 # terrain, water and overlap waived while the object is inside the build area). Back to Snap when the workshop closes.
 # "<virtual key>,0".
 sPlacementKey = "82,0"
+# Undo and redo what you built, moved, rotated, scrapped or stored in this settlement (200 steps per settlement, kept
+# until you load a game). Undoing a scrap builds the object again at its cost; wires can't come back and are reported.
+bUndo = false
+# "<virtual key>,0": undo (Z) and redo (Y), in workshop mode.
+sUndoKey = "90,0"
+sRedoKey = "89,0"
+# Modify gets LAYERS: up to 15 named layers per settlement; what you build or move joins the active one, a layer can be
+# highlighted, hidden while you build and renamed. Kept in the save.
+bLayers = false
+# In Modify, copies the object you hold or look at (C): a held object is dropped where it is, then you hold a new
+# one of the same kind, turned the same way, to place at its cost. "<virtual key>,0".
+bClone = false
+sCloneKey = "67,0"
+# While workshop mode is open (all off by default):
+# Free Build: nothing costs materials and a scrap gives nothing back, without god mode.
+bFreeBuild = false
+# Enemies lose track of you, as with a Stealth Boy.
+bInvisible = false
+# No fall damage, also for 5 seconds after you leave.
+bNoFallDamage = false
+# Never over-encumbered.
+bUnlimitedCarry = false
+# Outdoors, clear skies; the weather comes back when you leave.
+bClearWeather = false
+# The clock and everyone else stand still.
+bFreezeTime = false
 # A free camera while you build: V (or View) toggles it, the right stick click looks down from above, the left stick
 # click switches between camera and menu controls. WASD or the sticks move and look, Alt and Ctrl or the D-pad rise and
 # fall, Sprint (D-pad right) moves faster. It can leave the build area, but you still build only inside it.
@@ -765,6 +809,8 @@ sRewardItemArt = "model"
 # A "+N" popup beside the currency icon when you gain caps (with FO4's barter "caps received" sound), or a mod's own
 # currency. Shows with bEnabled off too.
 bCurrencyPopups = true
+# The currency popup's icon in that currency's own colors (caps: a red cap with a white logo) instead of the HUD color.
+bCurrencyColors = false
 
 # Location Name.
 [LocationName]

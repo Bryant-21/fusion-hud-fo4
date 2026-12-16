@@ -64,6 +64,14 @@ namespace fusionhud::ids {
         // its only caller. OG 1.10.163 0x65CDC0, AE 1.11.240 0x6C9020.
         inline constexpr REL::VariantID GetBarterValue{ 984344, 2208969 };
     }
+    namespace Pickpocket {
+        // BGSInventoryInterface::GetStealValue(const uint32_t& handleID, uint32_t stack, TESObjectREFR* target, int count,
+        // bool taking). OG 1.10.163 0x1A38F0, AE 1.11.240 0x347F80.
+        inline constexpr REL::VariantID GetStealValue{ 641537, 2194019 };
+        // ContainerMenu::ShouldPlantExplosiveWeapon(BGSInventoryItem*): a planted grenade or mine counts as one.
+        // OG 1.10.163 0x12668D0, AE 1.11.240 0x1040110.
+        inline constexpr REL::VariantID ShouldPlantExplosiveWeapon{ 177585, 2248623 };
+    }
     namespace Inspect {
         // The generic ExamineMenu show(owner, invHandle, stackIndex, ...).
         inline constexpr REL::VariantID ShowInspectMenu{ 453340, 2223010 };
@@ -413,4 +421,10 @@ namespace fusionhud::ids::ReadMarks {
 // redb; AE 1.11.240 is the other function that names "SelectedItemHPGain" (decompiled: the same Stimpak-only loop).
 namespace fusionhud::ids::HealPreview {
     inline constexpr REL::VariantID GetItemHPGain{ 1483577, 2222629 };
+}
+
+// TESFurniture::Activate, which BGSTerminal::Activate calls once its in-use, lock and hacking checks pass (OG 1.10.163
+// 0x315610, AE 1.11.240 0x44CA40; the call sits at BGSTerminal::Activate +0x3F2 OG, +0x4BC AE 1.11.221 and 240).
+namespace fusionhud::ids::Terminal {
+    inline constexpr REL::VariantID FurnitureActivate{ 37704, 2198054 };
 }

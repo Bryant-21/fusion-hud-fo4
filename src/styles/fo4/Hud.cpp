@@ -15,6 +15,7 @@
 #include "core/Crosshairs.h"
 #include "core/Fo4HudGeometry.h"
 #include "core/HudAnim.h"
+#include "core/InventoryRows.h"
 #include "hud/UiText.h"
 
 #include <array>
@@ -259,6 +260,8 @@ namespace fusionui::styles::fo4 {
                 Icon("hud.feral", geo::kHungerX, geo::kNeedsY, geo::kNeedIcon, needs);
                 Meter(geo::kHungerX + 15, geo::kNeedsY - 2, geo::kFeralMeter, 4, right.feral, needs);
             }
+            Needs("effect.sleep", SleepFill(right.sleep), right.feral >= 0 ? geo::kSleepAfterFeralX : geo::kSleepX, geo::kNeedsY,
+                  Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs));
         }
 
         // `drop` moves it down, under the target's vehicle bar.
@@ -343,7 +346,7 @@ namespace fusionui::styles::fo4 {
             Text(centre, FieldTop(374 - 4 - 20 * 1.171875F, 20), 20, hold.title, ink, Align::Center, true, 321);
             const auto keyText = [](const std::string& key) { return key.empty() ? std::string{} : std::string(core::hud::styles::HintKey(key)) + ")"; };
             const auto hintWidth = [&](const std::string& key, std::uint32_t pad, const std::string& action) {
-                return (key.empty() ? 0 : KeyWidth(20, keyText(key), pad) + 4) + TextWidth(18, action) + 4;
+                return (key.empty() ? 0 : KeyWidth(20, keyText(key), pad) + 4) + TextWidth(18, core::inventory::Upper(action), true) + 4;
             };
             float width = hintWidth(hold.key, hold.pad, hold.action);
             if (!hold.secondAction.empty()) width += 20 + hintWidth(hold.secondKey, hold.secondPad, hold.secondAction);
@@ -355,8 +358,10 @@ namespace fusionui::styles::fo4 {
                     Key(x, FieldTop(bar + 3.5F - 1.5F, 20), 20, keyText(key), pad, ink);
                     x += KeyWidth(20, keyText(key), pad) + 4;
                 }
-                Text(x, FieldTop(bar + 3.2F, 18), 18, action, ink);
-                x += TextWidth(18, action) + 4;
+                // Bold capitals, as the container's bar writes them.
+                const auto label = core::inventory::Upper(action);
+                Text(x, FieldTop(bar + 3.2F, 18), 18, label, ink, Align::Left, true);
+                x += TextWidth(18, label, true) + 4;
                 if (progress > 0) Box(start, bar + 28, (x - 4 - start) * Clamp01(progress), 2, ink);
                 x += 20;
             };

@@ -417,7 +417,7 @@ namespace fusionui::fo76::hud {
         Anchor(Edge::Center);
         constexpr ImU32 kNavy = IM_COL32(24, 42, 64, 255);
         const auto ink = palette.hud;
-        const auto anchors = VatsLayout(vats.parts);
+        const auto anchors = VatsLayout(vats.parts, vats.top);
         auto* list = fo4::Canvas();
         for (std::size_t i = 0; i < vats.parts.size(); ++i) {
             const auto& part = vats.parts[i];

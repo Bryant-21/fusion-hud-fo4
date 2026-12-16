@@ -50,7 +50,7 @@ namespace fusionhud::repair {
         std::vector<Row> rows;
         bool service{}, checkout{}, barter{}, locks{};
         std::string onlyDamaged, showFull, allPattern;
-        std::string adjustmentLabel, barterLabel;
+        std::string adjustmentLabel, barterLabel, alternateLabel;
         int adjustmentPercent{};
         std::array<std::string, 4> tabs;
         std::string beforeLabel, afterLabel, currencyIcon, costLabel;

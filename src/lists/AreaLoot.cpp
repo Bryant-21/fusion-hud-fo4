@@ -187,6 +187,8 @@ namespace {
     REL::Relocation<UpdateListFn> g_updateList;
     Owners g_containerOwners;
     Owners g_quickOwners;
+    // Quick Loot is hooked separately; without these hooks its rows would reach a null g_entryCount.
+    bool g_hooksInstalled{};
     bool g_quickLootEnabled{true};
     bool g_stackItems{};
     bool g_refreshQuick{};
@@ -366,7 +368,7 @@ void QuickLootUpdate(void* model, const void* target, std::int32_t phase) {
     const bool loot = quick::at<std::int32_t>(model, quick::kMode) == kModeLoot;
     if (phase == 0) {
         if (std::exchange(g_refreshQuick, false)) inv.entriesInvalid = true;
-        const bool quickLootEnabled = GetSettings().QuickLootEnabled();
+        const bool quickLootEnabled = g_hooksInstalled && GetSettings().QuickLootEnabled();
         const bool stackItems = GetSettings().stackItems;
         if (quickLootEnabled != g_quickLootEnabled || stackItems != g_stackItems) {
             inv.entriesInvalid = true;
@@ -452,6 +454,7 @@ void Install() {
     ArmAndWrite(REL::Relocation<std::uintptr_t>{RE::VTABLE::ContainerMenu[0]}, 0x20, g_updateList, UpdateList);
     if (auto* ui = RE::UI::GetSingleton()) ui->RegisterSink<RE::MenuOpenCloseEvent>(&g_menuEvents);
     GetSettings();
+    g_hooksInstalled = true;
     spdlog::info("area loot: hooks installed");
 }
 

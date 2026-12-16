@@ -4,6 +4,7 @@
 #include "hud/Style.h"
 #include "hud/UiText.h"
 #include "pipboy/core/Keys.h"
+#include "fusionui/Common.h"
 #include "fusionui/Keybindings.h"
 #include "fusionui/Settings.h"
 #include "fusionui/modern/SkinWidgets.h"
@@ -175,6 +176,13 @@ namespace fusionhud::settingsview {
                 ImGui::PopID();
             }
             return clicked;
+        }
+
+        // FusionUI.toml [Style] font keys: Fusion Framework draws and saves them, the same picker as Fusion Settings → Style.
+        std::string FontText() {
+            return fusionhud::i18n::Text("$FusionHUD_OptFont", "Fonts") + ' ' +
+                   fusionhud::i18n::Text("$FusionHUD_OptFont_Help",
+                                         "Fonts of every Fusion window, this HUD included: text, headings and terminals, from the fonts Fusion ships or your own in Data/Interface/Fusion/Fonts. Restart the game to see a new font.");
         }
 
         // [General] rows on the overview; the others are on Look & Colors.
@@ -426,6 +434,7 @@ namespace fusionhud::settingsview {
             const auto name = std::format("{}: {}", fusionhud::i18n::Text("$FusionHUD_OptInterfaceColors", "Interface Colors"), enginesettings::Shown(target.label));
             entries.push_back({name, look, std::format("{} color colour", target.label), "#look||"});
         }
+        entries.push_back({fusionhud::i18n::Text("$FusionHUD_OptFont", "Fonts"), look, FontText(), "#look||"});
         for (const auto& category : config::Categories())
             for (const auto label : category.engineRows) engine(label, category.title.Shown(), std::format("#{}||", category.id));
         for (const auto& feature : config::Features()) {
@@ -575,6 +584,7 @@ namespace fusionhud::settingsview {
         if (look)
             for (const auto& row : config::Globals())
                 if (!OnOverview(row.key)) Rows(host, document, {&row, 1}, config::Presets::From(document));
+        if (look) fusionui::common::FontPicker();
         for (const auto label : category.engineRows) EngineRow(host, label);
         for (const auto& feature : config::Features())
             if (feature.category == category.id) FeatureRow(host, document, feature);
@@ -698,6 +708,10 @@ namespace fusionhud::settingsview {
             any = true;
             w::Heading(CategoryTitle("look"));
             for (const auto* row : globals) Row(host, document, *row, hints);
+        }
+        if (Matches(FontText(), query)) {
+            any = true;
+            fusionui::common::FontPicker();
         }
         for (const auto& feature : config::Features()) {
             std::vector<std::pair<const config::Setting*, std::string>> hits;

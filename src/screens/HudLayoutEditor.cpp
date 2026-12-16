@@ -122,7 +122,12 @@ namespace fusionui::screens::hudlayout {
         return true;
     }
 
-    void Editor::LoadPresets() { presets_ = hl::PresetNames(hl::Load(fo4hud::layout::File())); }
+    // A preset keeps one table per style family; this editor lists and deletes only its own family's.
+    void Editor::LoadPresets() {
+        const auto document = hl::Load(fo4hud::layout::File());
+        presets_ = hl::PresetNames(document);
+        std::erase_if(presets_, [&](const std::string& name) { return !document.Table("presets." + name + "." + std::string(hl::FamilyKey(family_))); });
+    }
 
     void Editor::DrawSamples(const hud::Palette& palette) const {
         using namespace hud;
@@ -460,7 +465,11 @@ namespace fusionui::screens::hudlayout {
                 ImGui::PopID();
             }
             if (!remove.empty()) {
-                hl::Update(fo4hud::layout::File(), [&](hl::cfg::Document& document) { hl::RemovePreset(document, remove); });
+                hl::Update(fo4hud::layout::File(), [&](hl::cfg::Document& document) {
+                    const auto table = "presets." + remove;
+                    document.Remove(table, hl::FamilyKey(family_));
+                    if (const auto* rest = document.Table(table); !rest || rest->as_table().empty()) hl::RemovePreset(document, remove);
+                });
                 LoadPresets();
             }
             const auto name = hl::PresetName(presetName_);

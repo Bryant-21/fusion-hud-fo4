@@ -22,6 +22,8 @@ struct WorldMarker {
 struct Extras {
     float alpha = 1.0F;
     std::shared_ptr<const hud::Clock> clock;
+    std::optional<hud::CarryWeight> carryWeight;
+    float carryWeightAlpha = 1.0F;  // the Contextual HUD's
     bool clockHidden{};  // V.A.T.S.: it keeps its room, so the tracker under it does not jump
     bool damageOnly{};  // a scope hid the HUD: only the damage numbers stay
     bool messagesOnly{};  // the Pip-Boy or dialogue hid the HUD: FO4 keeps its notification group over it

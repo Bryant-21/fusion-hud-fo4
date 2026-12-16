@@ -10,6 +10,7 @@
 #include "styles/HudWidgets.h"
 #include "hud/UiText.h"
 
+#include <algorithm>
 #include <format>
 #include <numbers>
 
@@ -50,6 +51,52 @@ namespace fusionui::styles::pipboy3000 {
             const float twice = 2 * At(x, y).y;
             for (int i = start; i < list->VtxBuffer.Size; ++i) list->VtxBuffer[i].pos.y = twice - list->VtxBuffer[i].pos.y;
         }
+        float TextMidpoint(int first, float fallback) {
+            const auto& vertices = kit::Canvas()->VtxBuffer;
+            if (first >= vertices.Size) return fallback;
+            const auto [lo, hi] = std::minmax_element(vertices.Data + first, vertices.Data + vertices.Size,
+                [](const ImDrawVert& a, const ImDrawVert& b) { return a.pos.y < b.pos.y; });
+            return (lo->pos.y + hi->pos.y) * 0.5F;
+        }
+
+        void NewVegasCondition(const screens::hud::ConditionSpan& span, float center, ImU32 ink) {
+            const float width = span.x1 - span.x0;
+            const float x = span.x0 + width * span.threshold;
+            const float half = std::min(3.0F, std::min(x - span.x0, span.x1 - x) * 0.9F);
+            const bool notch = span.condition <= 1 && span.threshold > 0 && span.threshold < 1 && half > 0.25F;
+            const float top = center - 7.5F, bottom = center + 7.5F, depth = 4.5F;
+            auto* list = kit::Canvas();
+            const auto draw = [&](float fraction, ImU32 color) {
+                if (fraction <= 0) return;
+                const float end = span.x0 + width * fraction;
+                if (!notch || end <= x - half) {
+                    list->AddRectFilled(At(span.x0, top), At(end, bottom), color);
+                    return;
+                }
+                // Trim the silhouette itself so HUD layout transforms also move the fill boundary.
+                ImVec2 points[10];
+                int n = 0;
+                points[n++] = At(span.x0, top);
+                points[n++] = At(x - half, top);
+                if (end > x) points[n++] = At(x, top + depth);
+                if (end > x + half) points[n++] = At(x + half, top);
+                const float cut = depth * std::max(0.0F, 1.0F - std::abs(end - x) / half);
+                points[n++] = At(end, top + cut);
+                points[n++] = At(end, bottom - cut);
+                if (end > x + half) points[n++] = At(x + half, bottom);
+                if (end > x) points[n++] = At(x, bottom - depth);
+                points[n++] = At(x - half, bottom);
+                points[n++] = At(span.x0, bottom);
+                list->AddConcavePolyFilled(points, n, color);
+            };
+            if (span.condition < 1) draw(1, Fade(ink, 0.25F));
+            draw(std::clamp(span.condition, 0.0F, 1.0F), ink);
+            if (span.condition > 1) {
+                const float start = span.x1 - width * std::min(1.0F, span.condition - 1);
+                list->AddRectFilled(At(start, center - 2.5F), At(span.x1, center + 2.5F), Fade(ink & IM_COL32_A_MASK, 0.75F));
+            }
+        }
+
         void Segments(float x, float y, float width, float fill, ImU32 ink, float height = 16, float pending = -1, float pendingAlpha = 0.45F) {
             const float end = width * std::clamp(fill, 0.0F, 1.0F), faint = width * std::clamp(pending, 0.0F, 1.0F);
             // The tick fills only the top of its art; the empty rest would leave the bar floating over its bracket.
@@ -169,11 +216,16 @@ namespace fusionui::styles::pipboy3000 {
             if (right.condition >= 0 || ammo)
                 Art("fnv.hud.bracket.cnd", 951, 659, 400, 53.33F,
                     Fade(palette.hud, alpha * std::max(right.condition >= 0 ? fades.condition : 0.0F, ammo ? fades.ammo : 0.0F)));
+            const bool nv = right.condition >= 0 && right.conditionNewVegas;
+            constexpr float rowCenter = 679.0F;
+            float centerY = At(0, rowCenter).y;
             if (ammo) {
                 // Two guns with their own reserves make a line too long for the bay at full size.
                 const auto line = screens::hud::AmmoLine(right, 1, "/", "|");
                 const float size = line.size() > 10 ? 17.0F : 22.0F;
+                const int first = kit::Canvas()->VtxBuffer.Size;
                 Text(1232, 667 + (22 - size) / 2, size, line, Fade(palette.hud, alpha * fades.ammo), Align::Right);
+                if (nv) centerY = TextMidpoint(first, centerY);
                 if (!right.equippedArt.empty()) {
                     fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
                     const float x1 = 1232 - TextWidth(size, line) - 6;
@@ -184,14 +236,28 @@ namespace fusionui::styles::pipboy3000 {
             if (right.condition >= 0) {
                 fusionhud::weaponlayout::Part layer(fusionhud::weaponlayout::Slot::Condition);
                 ink = Fade(palette.hud, alpha * fades.condition);
-                if (display.icon) Weapon(right, 1001 - (display.swap && !display.percent.empty() ? 88 : display.text ? 61 : 17), 679, 22, ink);
-                if (!display.percent.empty()) Text(display.swap ? 997 : 1103, display.swap ? 670 : 691, 15, display.percent, ink, Align::Right, true, display.swap ? 74.0F : 100.0F);
+                const float meterLeft = nv ? (right.leftCondition >= 0 ? 1001.0F : 1058.0F) : 1001.0F;
+                const float center = rowCenter + (centerY - At(0, rowCenter).y) / Px(1);
+                const float labelY = At(0, center).y;
+                if (display.icon) Weapon(right, meterLeft - (display.swap && !display.percent.empty() ? 88 : display.text ? 61 : 17), center, 22, ink);
+                if (!display.percent.empty()) Text(display.swap ? meterLeft - 4 : 1103, display.swap ? center - 9 : 691, 15, display.percent, ink, Align::Right, true, display.swap ? 74.0F : 100.0F);
                 if (display.text) {
                     const auto label = fusionhud::i18n::Text("$ItemInfo_CND", "CND");
                     if (display.swap) Text(1103, 691, 15, label, ink, Align::Right, true, 70);
-                    else Text(956, 670, 15, label, ink);
+                    else if (nv) {
+                        auto& vertices = kit::Canvas()->VtxBuffer;
+                        const int first = vertices.Size;
+                        Text(meterLeft - 4, center - 11, 20, label, ink, Align::Right, true, meterLeft - 960);
+                        // Localized glyphs have different ascenders and descenders.
+                        const float shift = std::round(labelY - TextMidpoint(first, labelY));
+                        for (int i = first; i < vertices.Size; ++i) vertices[i].pos.y += shift;
+                    } else Text(956, 670, 15, label, ink);
                 }
-                for (const auto& span : screens::hud::ConditionSpans(right, 1001, 1103, 6)) {
+                for (const auto& span : screens::hud::ConditionSpans(right, meterLeft, 1103, 6)) {
+                    if (nv) {
+                        NewVegasCondition(span, center, ink);
+                        continue;
+                    }
                     const auto look = screens::hud::ConditionMeter(span.condition);
                     if (span.art) {
                         ConditionArt(*span.art, span.condition, span.x0, 664, span.x1, 688, ink);
@@ -222,6 +288,8 @@ namespace fusionui::styles::pipboy3000 {
             ink = Fade(palette.hud, alpha * fades.needs);
             Hardcore(fusionhud::i18n::Text("$FOOD", "FOOD"), right.hunger, 956, 570, ink);
             Hardcore("H2O", right.thirst, 1110, 570, ink);
+            Hardcore(fusionhud::i18n::Text("$FusionHUD_SleepShort", "SLP"), SleepFill(right.sleep), 956, 585,
+                     Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs));
             if (right.feral >= 0) {
                 Text(956, 556, 15, fusionhud::i18n::Text("$FusionHUD_Feral", "FERAL"), ink);  // between HEAT and FOD/H2O, which share 570
                 Segments(1001, 559, 231, right.feral, ink, 12);

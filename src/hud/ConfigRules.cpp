@@ -40,7 +40,10 @@ namespace fusionhud::config {
 
         constexpr std::array elementChoices{Choice{"on", Text("$FusionHUD_OptOn", "On")}, Choice{"hud", Text("$FusionHUD_OptHudOnly", "HUD Only")}, Choice{"hints", Text("$FusionHUD_OptPipBoyHotkeyHintsOnly", "Pip-Boy Hotkey Hints Only")}, Choice{"off", Text("$FusionHUD_OptOff", "Off")}};
         constexpr std::array hintsOnly{
-            Override{"Workshop", "bEnabled", false},
+            Override{"Workshop", "bEnabled", false}, Override{"AreaLoot", "bEnabled", false},
+            // The workbench's own switches act even with its list off, as HUD Only knows.
+            Override{"Workbench", "bAdvancedModDescriptions", false}, Override{"Workbench", "bConfirmPanel", false},
+            Override{"Workbench", "bCraftQuantity", false}, Override{"Workbench", "bQuickFree", false}, Override{"Workbench", "bScrapItems", false},
             Override{"Status", "bEnabled", false}, Override{"Status", "bObjectivePopups", true}, Override{"Notifications", "bEnabled", false}, Override{"LocationName", "bEnabled", false}, Override{"Subtitles", "bEnabled", false}, Override{"Experience", "bEnabled", false}, Override{"WeaponCondition", "bEnabled", false}, Override{"Clock", "bEnabled", false},
             Override{"Crosshair", "bEnabled", false}, Override{"DamageNumbers", "bEnabled", false}, Override{"ItemHover", "bEnabled", false},
             Override{"ItemHover", "bStats", false}, Override{"Healthbars", "bEnemies", false},
@@ -120,12 +123,14 @@ namespace fusionhud::config {
             Toggle("Status", "bHealthBarSegments", Text("$FusionHUD_OptHealthBarSegments", "Health Bar Segments"), Text("$FusionHUD_OptStatus_bHealthBarSegments_Help", "Fallout 76 styles: dark lines split the health bar into five parts. Off: a plain bar."), true),
             Toggle("Status", "bEdgeHitFlash", Text("$FusionHUD_OptScreenEdgeHitFlash", "Screen-Edge Hit Flash"), Text("$FusionHUD_OptStatus_bEdgeHitFlash_Help", "When you are hit, the screen edge on the attacker's side flashes red, as in Fallout 76. Fallout 4's own direction arcs stay."), true),
             Toggle("Status", "bStockWidgets", Text("$FusionHUD_OptLimbAndPowerWarnings", "Limb and Power Warnings in Style"), Text("$FusionHUD_OptStatus_bStockWidgets_Help", "Fallout 4's crippled-limb Vault Boy takes the style's colour, and the power armor no-power warning shows as a plate in the style's look. Off: Fallout 4's own."), true),
+            Toggle("Status", "bCarryWeightAlways", Text("$FusionHUD_OptCarryWeightAlways", "Carry Weight Outside Survival"), Text("$FusionHUD_OptStatus_bCarryWeightAlways_Help", "Your carry weight and limit by the bottom-right meters in every difficulty. Off: only where hunger and thirst show (Survival or a needs mod)."), false),
+            Float("Status", "fCarryWeightWarning", Text("$FusionHUD_OptCarryWeightWarning", "Carry Weight Warning %"), Text("$FusionHUD_OptStatus_fCarryWeightWarning_Help", "The carry weight turns yellow from this share of your limit, and red once you are over it."), "90", 1, 100, 1, Applies::Live),
             Float("Status", "fLimbFigureSeconds", Text("$FusionHUD_OptLimbFigureSeconds", "Hide Crippled-Limb Vault Boy After"), Text("$FusionHUD_OptStatus_fLimbFigureSeconds_Help", "Seconds the crippled-limb Vault Boy stays up while a limb stays crippled; it comes back when another limb is crippled or healed. 0: Fallout 4's own, up until every limb is healed."), "0", 0, 60, 1, Applies::Live),
         };
         constexpr std::array immersion{
             Toggle("Status", "bHideAmmo", Text("$FusionHUD_OptHideAmmoCounter", "Hide Ammo Counter"), Text("$FusionHUD_OptStatus_bHideAmmo_Help", "Immersion: never show the clip and reserve numbers."), false),
             Toggle("Status", "bHideGrenades", Text("$FusionHUD_OptHideGrenadeCounter", "Hide Grenade Counter"), Text("$FusionHUD_OptStatus_bHideGrenades_Help", "Immersion: never show the grenade or mine count."), false),
-            Toggle("Status", "bHideNeeds", Text("$FusionHUD_OptHideHungerAndThirst", "Hide Hunger and Thirst"), Text("$FusionHUD_OptStatus_bHideNeeds_Help", "Immersion: never show the hunger and thirst meters."), false),
+            Toggle("Status", "bHideNeeds", Text("$FusionHUD_OptHideHungerThirstAndSleep", "Hide Hunger, Thirst and Sleep"), Text("$FusionHUD_OptStatus_bHideNeeds_Help2", "Immersion: never show the hunger, thirst and sleep meters."), false),
         };
         // Keys follow contextual::kKeys; the master's off is Always.
         constexpr std::array contextualMaster{
@@ -144,7 +149,9 @@ namespace fusionhud::config {
                  contextualModes),
             Pick("ContextualHUD", "sGrenades", Text("$FusionHUD_OptGrenadeCounter", "Grenade Counter"), Text("$FusionHUD_OptContextualHUD_sGrenades_Help", "Contextual: shows when the grenade count changes or you draw a weapon."),
                  "contextual", contextualModes),
-            Pick("ContextualHUD", "sNeeds", Text("$FusionHUD_OptHungerAndThirst", "Hunger and Thirst"), Text("$FusionHUD_OptContextualHUD_sNeeds_Help", "Contextual: shows after needs change and while one runs low."), "contextual",
+            Pick("ContextualHUD", "sNeeds", Text("$FusionHUD_OptHungerThirstAndSleep", "Hunger, Thirst and Sleep"), Text("$FusionHUD_OptContextualHUD_sNeeds_Help2", "Contextual: shows after needs change and while one runs low or you are tired."), "contextual",
+                 contextualModes),
+            Pick("ContextualHUD", "sCarryWeight", Text("$FusionHUD_OptCarryWeight", "Carry Weight"), Text("$FusionHUD_OptContextualHUD_sCarryWeight_Help", "Contextual: shows after your carry weight changes and while you are near or over your limit."), "contextual",
                  contextualModes),
             Pick("ContextualHUD", "sEffects", Text("$FusionHUD_OptStatusEffectIcons", "Status Effect Icons"), Text("$FusionHUD_OptContextualHUD_sEffects_Help", "Contextual: shows when an effect is added or removed."),
                  "contextual", contextualModes),
@@ -193,9 +200,10 @@ namespace fusionhud::config {
             Choice{"text", Text("$FusionHUD_OptCndText", "Text Only")},
             Choice{"both", Text("$FusionHUD_OptCndBoth", "Icon and Text")},
             Choice{"none", Text("$FusionHUD_OptCndNone", "Neither")}};
-        constexpr std::array conditionStyles{Choice{"bar", Text("$FusionHUD_OptBar", "Bar")}, Choice{"weapon", Text("$FusionHUD_OptWeapon", "Weapon")}};
+        constexpr std::array conditionStyles{Choice{"bar", Text("$FusionHUD_OptBar", "Bar")}, Choice{"weapon", Text("$FusionHUD_OptWeapon", "Weapon")},
+                                             Choice{"nv", Text("$FusionHUD_OptNewVegas", "New Vegas")}};
         constexpr std::array weaponCondition{
-            Pick("WeaponCondition", "sStyle", Text("$FusionHUD_OptConditionDisplay", "Condition Display"), Text("$FusionHUD_OptWeaponCondition_sStyle_Help", "Show condition as the style's bar, or as a picture of the weapon that darkens."),
+            Pick("WeaponCondition", "sStyle", Text("$FusionHUD_OptConditionDisplay", "Condition Display"), Text("$FusionHUD_OptWeaponCondition_sStyle_Help", "Show a bar or a weapon image that darkens as condition drops. New Vegas uses a continuous bar with a threshold notch in the Fallout 3 / New Vegas HUD. Other HUD styles use their normal bar."),
                  "bar", conditionStyles),
             Pick("WeaponCondition", "sLabel", Text("$FusionHUD_OptConditionLabel", "Bar Label"), Text("$FusionHUD_OptConditionLabelHelp", "Choose the icon and text shown with the condition bar."), "style", conditionLabels),
             Toggle("WeaponCondition", "bShowPercent", Text("$FusionHUD_OptCndPercent", "Show Percentage"), Text("$FusionHUD_OptCndPercentHelp", "Show remaining condition, including values above 100%."), false),
@@ -567,7 +575,12 @@ namespace fusionhud::config {
             Toggle("PipboyList", "bFolderBackOnCancel", Text("$FusionHUD_OptBackOnCancel", "Back on Cancel"), Text("$FusionHUD_OptPipboyList_bFolderBackOnCancel_Help", "Tab or B leaves an open folder. Off, they close the Pip-Boy as usual and only the Back row leaves."),
                    true),
         };
-        constexpr std::array pipboyListGroups{Group{Text("$FusionHUD_OptFolders", "Folders"), pipboyListFolders},
+        constexpr std::array pipboyListKeys{
+            Toggle("PipboyList", "bKeyring", Text("$FusionHUD_Keyring", "Keyring"), Text("$FusionHUD_OptPipboyList_bKeyring_Help", "Keys fold into one Keyring row in the Pip-Boy's item list; select it to open or close it. Works with the game's own list too. With the item list's Folders on, keys go in the Keys folder instead."),
+                   true, Applies::NextUse),
+        };
+        constexpr std::array pipboyListGroups{Group{Text("$FusionHUD_OptKeys", "Keys"), pipboyListKeys, true},
+                                              Group{Text("$FusionHUD_OptFolders", "Folders"), pipboyListFolders},
                                               Group{Text("$FusionHUD_OptSharedListOptions", "Shared List Options"), pipboyListLinks, true}};
         constexpr std::array readTrackingMaster{
             Toggle("ReadTracking", "bEnabled", Text("$FusionHUD_OptReadTracking", "Read Tracking"), Text("$FusionHUD_OptReadTracking_bEnabled_Help", "Read notes, holotapes and magazines draw dimmed in the Pip-Boy list with a suffix; reading or playing one there marks it read."), true),
@@ -709,6 +722,9 @@ namespace fusionhud::config {
             Toggle("Terminals", "bScreenEffect", Text("$FusionHUD_OptTerminalScreenEffect", "Screen Effect"),
                    Text("$FusionHUD_OptTerminals_bScreenEffect_Help", "On the monitor: the terminal's scanlines, flicker and Pip-Boy tint. Off draws a clean screen in the HUD colour."),
                    true, Applies::NextUse),
+            Toggle("Terminals", "bInstant", Text("$FusionHUD_OptInstantTerminals", "Instant Terminals"),
+                   Text("$FusionHUD_OptTerminals_bInstant_Help", "A terminal opens full screen where you stand: no walk-up or seat, so power armor works at every terminal. Locks, hacking, holotapes and scripts stay the game's."),
+                   false, Applies::NextUse),
         };
         constexpr std::array terminalGroups{Group{Text("$FusionHUD_OptTerminals", "Terminals"), terminalDisplay}};
         constexpr std::array workshopMaster{
@@ -727,6 +743,9 @@ namespace fusionhud::config {
         constexpr std::array workshopStyle{
             Toggle("Workshop", "bFo76Style", Text("$FusionHUD_OptFO76BuildMenu", "FO76 Build Menu in Every Style"), Text("$FusionHUD_OptWorkshop_bFo76Style_Help", "Off: the build menu is drawn in your HUD style, so with a Fallout 76 style nothing changes. For Fallout 4's own build menu, turn off Workshop Menu."),
                    true, Applies::NextUse),
+            Toggle("Workshop", "bPreview", Text("$FusionHUD_OptWorkshopPreview", "3D Preview"),
+                   Text("$FusionHUD_OptWorkshop_bPreview_Help", "The selected object turns in 3D beside the menu. Off: no model is loaded or drawn, and Sim Settlements 2's panels may use that space."),
+                   true, Applies::Live),
             Toggle("Workshop", "bModifyOnQ", Text("$FusionHUD_OptModifyOnQ", "Q Switches Build / Modify"), Text("$FusionHUD_OptWorkshop_bModifyOnQ_Help", "Q switches between Build and Modify as in Fallout 76, and M tags for search."),
                    true, Applies::Live),
             Toggle("Workshop", "bRefusalReasons", Text("$FusionHUD_OptRefusalReasons", "Why a Build Was Refused"), Text("$FusionHUD_OptWorkshop_bRefusalReasons_Help", "A refused Build says why (materials, perks, budget, placement) in a box that fades after a few seconds."),
@@ -736,8 +755,38 @@ namespace fusionhud::config {
             Bind("Workshop", "sPlacementKey", Text("$FusionHUD_OptCyclePlacement", "Placement Mode"),
                  Text("$FusionHUD_OptWorkshop_sPlacementKey_Help", "While placing or holding an object, cycles Snap (Fallout 4's rules), Collide (no snapping, must-snap waived) and Free (no snapping; floating, clipping, unsupported, terrain, water and overlap waived inside the build area). X on a pad. Back to Snap when you leave the workshop."),
                  "82,0"),
+            Toggle("Workshop", "bUndo", Text("$FusionHUD_OptUndo", "Undo / Redo"),
+                   Text("$FusionHUD_OptWorkshop_bUndo_Help", "Undo and redo what you built, moved, rotated, scrapped or stored in this settlement, up to 200 steps, until you load a game. Undoing a scrap builds the object again and charges its cost again; wires can't come back."),
+                   false, Applies::NextUse),
+            Bind("Workshop", "sUndoKey", Text("$FusionHUD_OptUndoKey", "Undo"), Text("$FusionHUD_OptWorkshop_sUndoKey_Help", "In workshop mode."), "90,0"),
+            Bind("Workshop", "sRedoKey", Text("$FusionHUD_OptRedoKey", "Redo"), Text("$FusionHUD_OptWorkshop_sRedoKey_Help", "In workshop mode."), "89,0"),
+            Toggle("Workshop", "bLayers", Text("$FusionHUD_OptLayers", "Layers"),
+                   Text("$FusionHUD_OptWorkshop_bLayers_Help", "Modify gets LAYERS: up to 15 named layers per settlement. What you build or move joins the active one; a layer can be highlighted, hidden while you build and renamed. Kept in the save."),
+                   false, Applies::NextUse),
+            Toggle("Workshop", "bClone", Text("$FusionHUD_OptClone", "Clone Objects"),
+                   Text("$FusionHUD_OptWorkshop_bClone_Help", "In Modify, a key copies the object you hold or look at."), false, Applies::Live),
+            Bind("Workshop", "sCloneKey", Text("$FusionHUD_OptCloneKey", "Clone"),
+                 Text("$FusionHUD_OptWorkshop_sCloneKey_Help", "In Modify, copies the object you hold or look at: a held object is dropped where it is, then you hold a new one of the same kind, turned the same way, to place at its cost."),
+                 "67,0"),
         };
-        constexpr std::array workshopGroups{Group{Text("$FusionHUD_OptBuildMenu", "Build Menu"), workshopStyle}, Group{Text("$FusionHUD_OptBuildCamera", "Build Camera"), workshopCamera}};
+        constexpr std::array workshopSession{
+            Toggle("Workshop", "bFreeBuild", Text("$FusionHUD_OptFreeBuild", "Free Build"),
+                   Text("$FusionHUD_OptWorkshop_bFreeBuild_Help", "While you build, nothing costs materials and a scrap gives nothing back, without god mode."),
+                   false, Applies::NextUse),
+            Toggle("Workshop", "bInvisible", Text("$FusionHUD_OptWorkshopInvisible", "Invisible to Enemies"),
+                   Text("$FusionHUD_OptWorkshop_bInvisible_Help", "While you build, enemies lose track of you, as with a Stealth Boy."), false, Applies::NextUse),
+            Toggle("Workshop", "bNoFallDamage", Text("$FusionHUD_OptNoFallDamage", "No Fall Damage"),
+                   Text("$FusionHUD_OptWorkshop_bNoFallDamage_Help", "While you build and for 5 seconds after."), false, Applies::NextUse),
+            Toggle("Workshop", "bUnlimitedCarry", Text("$FusionHUD_OptUnlimitedCarry", "Unlimited Carry Weight"),
+                   Text("$FusionHUD_OptWorkshop_bUnlimitedCarry_Help", "While you build you are never over-encumbered."), false, Applies::NextUse),
+            Toggle("Workshop", "bClearWeather", Text("$FusionHUD_OptClearWeather", "Clear Weather"),
+                   Text("$FusionHUD_OptWorkshop_bClearWeather_Help", "Outdoors, the sky clears while you build and the weather comes back when you stop."), false, Applies::NextUse),
+            Toggle("Workshop", "bFreezeTime", Text("$FusionHUD_OptFreezeTime", "Freeze Time"),
+                   Text("$FusionHUD_OptWorkshop_bFreezeTime_Help", "While you build, the clock and everyone else stand still."), false, Applies::NextUse),
+        };
+        constexpr std::array workshopGroups{Group{Text("$FusionHUD_OptBuildMenu", "Build Menu"), workshopStyle},
+                                            Group{Text("$FusionHUD_OptWhileBuilding", "While Building"), workshopSession},
+                                            Group{Text("$FusionHUD_OptBuildCamera", "Build Camera"), workshopCamera}};
         constexpr std::array workbenchOriginal{
             Toggle("Workbench", "bUseOriginalMenus", Text("$FusionHUD_OptUseOriginalWorkbenchMenus", "Use Fallout 4's Workbench Menus"),
                    Text("$FusionHUD_OptWorkbench_bUseOriginalMenus_Help",
@@ -858,6 +907,7 @@ namespace fusionhud::config {
             Pick("Notifications", "sRewardItemArt", Text("$FusionHUD_OptRewardItemArt", "Reward Banner Item"), Text("$FusionHUD_OptNotifications_sRewardItemArt_Help", "What the reward banner shows with a legendary or unique item's name: its turning 3D model, its icon, or nothing."),
                  "model", rewardItemArt),
             Toggle("Notifications", "bCurrencyPopups", Text("$FusionHUD_OptCurrencyPopups", "Currency Popups"), Text("$FusionHUD_OptNotifications_bCurrencyPopups_Help", "A \"+N\" popup beside the currency icon when you gain caps, or a mod's own currency."), true),
+            Toggle("Notifications", "bCurrencyColors", Text("$FusionHUD_OptCurrencyColors", "Colored Currency Icons"), Text("$FusionHUD_OptNotifications_bCurrencyColors_Help", "Currency popups draw each currency's icon in its own colors (caps: a red cap with a white logo) instead of the HUD color."), false),
         };
         constexpr std::array messagesLinks{Link("Status", "bObjectivePopups", Text("$FusionHUD_OptFallout4ObjectivePopups", "Fallout 4 Objective Popups"))};
         constexpr std::array messagesGroups{Group{Text("$FusionHUD_OptRewards", "Rewards"), rewards, true},

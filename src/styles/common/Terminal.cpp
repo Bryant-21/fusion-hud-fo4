@@ -50,24 +50,66 @@ namespace fusionhud::terminal {
             return font ? font : ImGui::GetFont();
         }
 
-        float MonoWidth(float size, std::string_view text) {
+        float RunWidth(float size, std::string_view text) {
             if (text.empty()) return 0;
             return Mono()->CalcTextSizeA(Px(size), FLT_MAX, 0, text.data(), text.data() + text.size()).x / Px(1);
         }
 
         std::size_t Length(std::string_view text) { return text.size() - static_cast<std::size_t>(std::ranges::count_if(text, lockterm::Continuation)); }
 
-        float Advance(float size) { return MonoWidth(size, "0"); }
+        float Advance(float size) { return RunWidth(size, "0"); }
+
+        // The terminal face's CJK fallback is proportional, about 1.4 cells at the cell size, which breaks the grid; a wide
+        // character takes two cells instead, as a CJK terminal draws it. `run` gets each narrow run or wide character.
+        template <class Run>
+        void MonoRuns(float size, std::string_view text, Run&& run) {
+            const float cell = Advance(size);
+            float x = 0;
+            std::size_t from = 0;
+            namespace lb = fusionui::core::linebreak;
+            const char* end = text.data() + text.size();
+            for (const char *p = text.data(), *next = p; p < end; p = next) {
+                next = lb::Next(p, end);
+                if (!lb::Wide(lb::Decode(p, end))) continue;
+                const auto start = static_cast<std::size_t>(p - text.data()), stop = static_cast<std::size_t>(next - text.data());
+                const auto narrow = text.substr(from, start - from);
+                run(x, narrow, false);
+                x += static_cast<float>(lockterm::Cells(narrow)) * cell;
+                run(x, text.substr(start, stop - start), true);
+                x += cell * 2;
+                from = stop;
+            }
+            run(x, text.substr(from), false);
+        }
+
+        float MonoWidth(float size, std::string_view text) { return static_cast<float>(lockterm::Cells(text)) * Advance(size); }
+
+        // The header and welcome fields have one line before the page starts: a longer one shrinks to fit it.
+        float FitSize(float size, std::string_view text, float width) {
+            const float natural = MonoWidth(size, text);
+            return natural > width ? size * std::max(width / natural, 0.6F) : size;
+        }
 
         void MonoText(const Screen& screen, float x, float y, float size, std::string_view text, ImU32 ink, bool glow = true) {
             if (text.empty()) return;
             auto* canvas = kit::Canvas();
-            if (glow && Crt(screen.look)) {
-                const auto halo = Fade(ink, 0.16F);
-                for (const auto [dx, dy] : {std::pair{-0.9F, 0.0F}, {0.9F, 0.0F}, {0.0F, -0.9F}, {0.0F, 0.9F}})
-                    canvas->AddText(Mono(), Px(size), At(x + dx, y + dy), halo, text.data(), text.data() + text.size());
-            }
-            canvas->AddText(Mono(), Px(size), At(x, y), ink, text.data(), text.data() + text.size());
+            const float cell = Advance(size);
+            MonoRuns(size, text, [&](float dx, std::string_view run, bool wide) {
+                if (run.empty()) return;
+                float px = size, left = x + dx, top = y;
+                if (wide) {
+                    // Scaled to two cells and centred on the cell size's line, so it stays inside the row.
+                    if (const float natural = RunWidth(size, run); natural > 0) px = size * std::min(cell * 2 / natural, 1.6F);
+                    left += (cell * 2 - RunWidth(px, run)) / 2;
+                    top += (size - px) / 2;
+                }
+                if (glow && Crt(screen.look)) {
+                    const auto halo = Fade(ink, 0.16F);
+                    for (const auto [hx, hy] : {std::pair{-0.9F, 0.0F}, {0.9F, 0.0F}, {0.0F, -0.9F}, {0.0F, 0.9F}})
+                        canvas->AddText(Mono(), Px(px), At(left + hx, top + hy), halo, run.data(), run.data() + run.size());
+                }
+                canvas->AddText(Mono(), Px(px), At(left, top), ink, run.data(), run.data() + run.size());
+            });
         }
 
         float Measure(const Screen& screen, std::string_view text) { return screen.mono ? MonoWidth(screen.size, text) : TextWidth(screen.size, text, false); }
@@ -198,8 +240,9 @@ namespace fusionhud::terminal {
         void Headings(const Screen& screen, const Layout& layout, const View& view) {
             const float cx = (screen.glass.x * 2 + screen.glass.w) / 2;
             if (screen.mono) {
-                MonoText(screen, layout.left, layout.header, screen.size, view.header, screen.ink);
-                MonoText(screen, layout.left, layout.welcome, screen.size, view.welcome, screen.ink);
+                const float width = layout.right - layout.left;
+                MonoText(screen, layout.left, layout.header, FitSize(screen.size, view.header, width), view.header, screen.ink);
+                MonoText(screen, layout.left, layout.welcome, FitSize(screen.size, view.welcome, width), view.welcome, screen.ink);
                 return;
             }
             if (screen.look == Look::Starfield) {
@@ -408,12 +451,27 @@ namespace fusionhud::terminal {
             for (std::size_t i = 0; i < view.log.size(); ++i) MonitorText(screen, g.log, static_cast<float>(i) * g.lineHeight, view.log[i], screen.ink);
         }
 
+        // The stage's right margin mirrors its left one; nothing the stage shows runs past it.
+        float MonitorRight(float left) { return kStageW - left; }
+
+        float MonitorWidth(Spot at) { return Unit(MonitorRight(at.x) - at.x - kGutter * 2); }
+
+        // DisplayText_tf holds its lines unwrapped: each wraps at the right margin, one stock line height apart.
+        void MonitorLines(const Screen& screen, Spot at, float lineHeight, std::string_view text) {
+            const auto lines = Wrap(screen, text, MonitorWidth(at));
+            for (std::size_t i = 0; i < lines.size(); ++i) MonitorText(screen, at, static_cast<float>(i) * lineHeight, lines[i], screen.ink);
+        }
+
+        void MonitorHeading(const Screen& screen, Spot at, std::string_view text) {
+            MonoText(screen, Unit(at.x + kGutter), Unit(at.y + kGutter), FitSize(screen.size, text, MonitorWidth(at)), text, screen.ink);
+        }
+
         void MonitorList(const Screen& screen, const View& view, const Geometry& g) {
             for (const auto& row : g.rows) {
                 if (row.entry < 0 || row.entry >= static_cast<int>(view.entries.size())) continue;
                 auto color = screen.ink;
                 if (view.listReady && row.entry == view.selected)
-                    color = Select(screen, {Unit(g.rowX), Unit(row.y), Unit(g.rowWidth), Unit(g.rowHeight)});
+                    color = Select(screen, {Unit(g.rowX), Unit(row.y), Unit(std::min(g.rowWidth, MonitorRight(g.rowX) - g.rowX)), Unit(g.rowHeight)});
                 MonitorText(screen, {g.rowTextX, row.textY}, 0, view.entries[static_cast<std::size_t>(row.entry)].text, color, color == screen.ink);
             }
             // The arrow clips' registration point is their top-left; ours point away from the list, 7 units tall.
@@ -431,13 +489,12 @@ namespace fusionhud::terminal {
         Screen screen{.look = LookNow(), .ink = view.screenEffect ? IM_COL32_WHITE : ScreenInk(), .back = IM_COL32_BLACK, .mono = true};
         screen.size = g.charWidth > 0 ? Unit(g.charWidth) / Advance(1) : Unit(25);
         Box(0, 0, Unit(kStageW), Unit(kStageH), screen.back | IM_COL32_A_MASK);
-        MonitorText(screen, g.header, 0, view.header, screen.ink);
-        MonitorText(screen, g.welcome, 0, view.welcome, screen.ink);
+        MonitorHeading(screen, g.header, view.header);
+        MonitorHeading(screen, g.welcome, view.welcome);
         if (view.mode == Mode::Hack) {
             MonitorBoard(screen, view, g);
         } else {
-            const auto lines = lockterm::SplitLines(view.display);
-            for (std::size_t i = 0; i < lines.size(); ++i) MonitorText(screen, g.display, static_cast<float>(i) * g.lineHeight, lines[i], screen.ink);
+            MonitorLines(screen, g.display, g.lineHeight, view.display);
             MonitorList(screen, view, g);
         }
         if (view.prompt) {
@@ -453,7 +510,7 @@ namespace fusionhud::terminal {
         if (state.session != view.session) state = {.session = view.session};
         // The press that opened the terminal is still down on its first frames; nothing accepts until it is released.
         if (!state.armed)
-            state.armed = !ImGui::IsKeyDown(ImGuiKey_Enter) && !ImGui::IsKeyDown(ImGuiKey_E) && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) &&
+            state.armed = !ImGui::IsKeyDown(ImGuiKey_Enter) && !ImGui::IsKeyDown(fusionui::fo4::AcceptKey()) && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) &&
                           !ImGui::IsMouseDown(ImGuiMouseButton_Left);
         const bool armed = state.armed;
 

@@ -9,6 +9,7 @@
 #include "styles/fo76/RewardTimelines.h"
 #include "core/OverlayStyles.h"
 #include "styles/HudWidgets.h"
+#include "styles/CurrencyColors.h"
 #include "styles/Frames.h"
 #include "screens/Fallback.h"
 #include "core/HintBarMirror.h"
@@ -288,8 +289,13 @@ namespace fusionui::fo76::hud {
         // The pack's currency art is full colour (drawn untinted); a mask icon takes the gold. icons::Draw's own shadow
         // is the hard copy, as shadow taps would tint full-colour art.
         constexpr float kIconY = 726.4F;
-        if (pose.iconAlpha > 0)
-            icons::Draw(fo4::Canvas(), update.icon, fo4::Stage(901, kIconY), fo4::Px(52 * pose.iconScale), Tint(kGold), alpha * pose.iconAlpha, true);
+        if (pose.iconAlpha > 0) {
+            const auto own = styles::currency::g_ownColors ? styles::currency::ColorsOf(update.icon) : std::nullopt;
+            const auto layers = own ? styles::currency::LayersOf(*own, styles::currency::SolidDisc(update.icon)) : styles::currency::Layers{0, Tint(kGold), 0};
+            const float size = 52 * pose.iconScale, a = alpha * pose.iconAlpha;
+            if (layers.radius > 0) fo4::Canvas()->AddCircleFilled(fo4::Stage(901, kIconY), fo4::Px(size * layers.radius), Fade(layers.disc, a));
+            icons::Draw(fo4::Canvas(), update.icon, fo4::Stage(901, kIconY), fo4::Px(size), layers.mask, a, true);
+        }
         // Total: 57 px #F5CB5B, left at 939.2; it rolls from `before` to `before + change`. Roboto Condensed Bold stands in for
         // the commercial script face, its caps centred on the icon.
         const int total = update.before + static_cast<int>(static_cast<float>(update.change) * pose.roll);
@@ -356,6 +362,14 @@ namespace fusionui::fo76::hud {
             const auto color = member.downed ? WarningInk(palette) : uicolors::Color(uicolors::Role::Friendly, palette.hud);
             const float health = std::clamp(member.health, 0.0F, 1.0F), rads = std::clamp(member.rads, 0.0F, 1.0F - health);
             const float px0 = look.compact && look.shape == TeamLook::Shape::Circle ? 79.0F : 73.0F, py0 = top, px1 = px0 + side, py1 = top + side;
+            const auto status = [&](float cx, float cy, float size) {
+                if (member.status == TeamMember::Status::None) return;
+                Filtered(kDrop, Fade(color, alpha), [&](float dx, float dy, ImU32 c) {
+                    fusionui::screens::hud::TeamStatusIcon(
+                        list, [&](float x, float y) { return fo4::Stage(x + dx + GroupShift().x, y + dy + GroupShift().y); }, cx, cy, size, c,
+                        static_cast<int>(member.status));
+                });
+            };
             if (pictures) {
                 if (look.shadow)
                     ShadowLayers(kShadow, alpha, [&](ImVec2 o, ImU32 c) {
@@ -389,6 +403,9 @@ namespace fusionui::fo76::hud {
                     if (health > 0) Box(px1 + 7, py1 - 1 - inner * health, px1 + 11, py1 - 1, Fade(color, alpha));
                     if (rads > 0) Box(px1 + 7, py0 + 1, px1 + 11, py0 + 1 + inner * rads, Fade(RadsInk(palette), alpha));
                 }
+                if (look.weapon && !member.weapon.empty())
+                    ConditionArt(member.weapon, 1, px1 + 20, (py0 + py1) / 2 - 12, px1 + 84, (py0 + py1) / 2 + 12, color, alpha, kDrop);
+                status(px0 + 8, py1 - 8, 12);
                 top += pitch;
                 continue;
             }
@@ -399,6 +416,7 @@ namespace fusionui::fo76::hud {
             } else {
                 Icon("hud.team.link", iconX, top + 10.5F, 16, color, alpha, kDrop);
             }
+            status(iconX, top + 33, 14);
             Caps(textX, top + 4, 15, member.name, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
             float x = textX + CapsWidth(15, member.name) + 8;
             if (member.level >= 0) {
@@ -413,15 +431,13 @@ namespace fusionui::fo76::hud {
             }
             static constexpr const char* kVoice[] = {"", "hud.voice.mic", "hud.voice.speaking", "hud.voice.muted", "hud.voice.channel"};
             if (member.voice != TeamMember::Voice::None) Icon(kVoice[static_cast<int>(member.voice)], x + 8, top + 10.5F, 16, color, alpha, kDrop);
-            const float barX0 = textX - 2, barX1 = barX0 + 165;
-            ShadowLayers(kShadow, alpha, [&](ImVec2 o, ImU32 c) {
-                list->AddRectFilled({fo4::Stage(barX0, top + 24).x + o.x, fo4::Stage(barX0, top + 24).y + o.y},
-                                    {fo4::Stage(barX1 + 1, top + 31).x + o.x, fo4::Stage(barX1 + 1, top + 31).y + o.y}, c);
-            });
-            Box(barX0, top + 24, barX1, top + 30, Fade(dark ? kPartyBacker : IM_COL32(20, 21, 18, 230), alpha));
-            if (health > 0) Box(barX0 + 1, top + 25, barX0 + 1 + 164 * health, top + 28, Fade(color, alpha));
-            if (rads > 0) Box(barX0 + 1 + 164 * (1 - rads), top + 25, barX0 + 165, top + 28, Fade(RadsInk(palette), alpha));
+            // Built like the HP meter: a track with a black outline and a rimmed fill inside, no blurred shadow.
+            const float barX0 = textX - 2, barX1 = barX0 + 165, inner0 = barX0 + 2, inner = barX1 - 2 - inner0;
+            Panel(barX0, top + 23, barX1, top + 31, Fade(kTrack, alpha), Fade(kBlack, alpha));
+            if (health > 0) Fill(inner0, top + 25, inner0 + inner * health, top + 29, color, alpha);
+            if (rads > 0) Fill(inner0 + inner * (1 - rads), top + 25, inner0 + inner, top + 29, RadsInk(palette), alpha);
             Caps(textX, top + 35, 10.5F, member.subtitle, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
+            if (look.weapon && !member.weapon.empty()) ConditionArt(member.weapon, 1, barX1 + 10, top + 6, barX1 + 74, top + 30, color, alpha, kDrop);
             top += pitch;
         }
     }
@@ -669,8 +685,8 @@ namespace fusionui::fo76::hud {
             } else {
                 KeyCaps(hintX, keyY, kKey, key, pad, ink, Align::Left, kDrop);
             }
-            Caps(actionX, keyY, kAction, Upper(action), ink, false, Align::Left, 0.0F, kDrop);
-            hintX = actionX + CapsWidth(kAction, Upper(action), false) + 20;
+            Caps(actionX, keyY, kAction, Upper(action), ink, true, Align::Left, 0.0F, kDrop);
+            hintX = actionX + CapsWidth(kAction, Upper(action), true) + 20;
         };
         hint(item.key, item.pad, item.action, -1);
         if (!item.secondAction.empty()) hint(item.secondKey, item.secondPad, item.secondAction, -1);

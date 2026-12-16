@@ -14,10 +14,19 @@ namespace fusionhud::vats {
         using namespace menuparts;
         namespace screen = fusionui::screens::hud;
 
-        ImVec2 Point(const Limb& limb) {
+        // lowest: the highest the part's point may sit, so its label stays under the Awareness bar.
+        ImVec2 Point(const Limb& limb, float lowest) {
             const auto& display = ImGui::GetIO().DisplaySize;
             const auto stage = fusionui::fo4::hud::ScreenToStage({limb.at.x * display.x, limb.at.y * display.y});
-            return {stage.x / Scale(), stage.y / Scale()};
+            return {stage.x / Scale(), std::max(stage.y / Scale(), lowest)};
+        }
+
+        bool AwarenessShown(const View& view) { return !view.playback && !(view.resistances.empty() && view.level.empty()); }
+
+        // A target close to the camera puts its head part up where the bar sits; the bar stays put and the parts drop
+        // under it.
+        float UnderAwareness(const View& view, float barTop, float barHeight, float labelAbove) {
+            return AwarenessShown(view) ? barTop + barHeight + 6 + labelAbove : 0.0F;
         }
 
         std::string Upper(std::string text) {
@@ -55,9 +64,7 @@ namespace fusionhud::vats {
             Line(x, y, x + r * 0.6F, y + r * 2.2F, ink, 2);
         }
 
-        void Fo4Limb(const Limb& limb, bool selected, float age, ImU32 hud) {
-            const auto p = Point(limb);
-            const float x = p.x - 0.4F;
+        void Fo4Limb(const Limb& limb, bool selected, float age, ImU32 hud, float barBottom) {
             const bool health = limb.health < 1 || limb.queued > 0 || selected;
             // Only TintedContainer flashes: the chance, bar, name and info bracket, not the queued brackets.
             const auto ink = Fade(hud, selected ? Fo4Pulse(age) : 1.0F);
@@ -65,6 +72,8 @@ namespace fusionhud::vats {
             const auto name = Upper(limb.name);
             const float content = std::max({TextWidth(22, chance), health ? 32.05F : 0.0F, selected ? TextWidth(16, name) : 0.0F});
             const auto box = Fo4PartBox(selected, health, content);
+            const auto p = Point(limb, barBottom > 0 ? barBottom - box.top + (limb.queued > 0 ? 5.25F : 0.0F) : 0.0F);
+            const float x = p.x - 0.4F;
             // VATSMenu turns the shaded background on for the part info.
             frames::Fo4Shaded(x - box.width / 2, p.y + box.top, box.width, box.bottom - box.top, ink);
             Brackets(x - box.width / 2, p.y + box.top, x + box.width / 2, p.y + box.bottom, 1.45F, 11, ink);
@@ -121,8 +130,9 @@ namespace fusionhud::vats {
         }
 
         void Fallout4(const View& view, ImU32 ink) {
+            const float barBottom = UnderAwareness(view, 90, 30.5F, 0);
             for (std::size_t i = 0; i < view.limbs.size(); ++i)
-                if (view.limbs[i].visible) Fo4Limb(view.limbs[i], static_cast<int>(i) == view.selected, view.age, ink);
+                if (view.limbs[i].visible) Fo4Limb(view.limbs[i], static_cast<int>(i) == view.selected, view.age, ink, barBottom);
             if (!view.playback) Fo4Resistances(view, ink);
             CriticalPrompt(view, ink, fusionhud::i18n::Text("$FusionHUD_CriticalCaps", "CRITICAL"), 556, 26);
             HintBar(view, ink);
@@ -130,7 +140,9 @@ namespace fusionhud::vats {
 
         void Fallout76(const View& view, ImU32 ink) {
             if (!view.playback) {
-                screen::VatsOverlay overlay{.selected = view.selected, .critical = view.criticalReady, .age = view.age, .hintBar = false};
+                // 72: the selected part's name above its plate.
+                screen::VatsOverlay overlay{.selected = view.selected, .critical = view.criticalReady, .age = view.age, .hintBar = false,
+                                            .top = UnderAwareness(view, 124, 30.5F, 0) * Scale() + (AwarenessShown(view) ? 72.0F : 0.0F)};
                 const auto& display = ImGui::GetIO().DisplaySize;
                 for (const auto& limb : view.limbs)
                     overlay.parts.push_back({fusionui::fo4::hud::ScreenToStage({limb.at.x * display.x, limb.at.y * display.y}), limb.name,
@@ -139,7 +151,7 @@ namespace fusionhud::vats {
                 palette.hud = ink;
                 fusionui::fo76::hud::VatsLabels(overlay, palette, 1.0F);
                 // FO4's queued shots ride under each plate.
-                const auto anchors = screen::VatsLayout(overlay.parts);
+                const auto anchors = screen::VatsLayout(overlay.parts, overlay.top);
                 for (std::size_t i = 0; i < view.limbs.size(); ++i)
                     if (view.limbs[i].visible && view.limbs[i].queued > 0)
                         Text(anchors[i].x / Scale(), anchors[i].y / Scale() + 16, 15, std::format("x{}", view.limbs[i].queued), ink, Align::Center, true);
@@ -151,8 +163,8 @@ namespace fusionhud::vats {
             CriticalPrompt(view, ink, fusionhud::i18n::Text("$FusionHUD_CriticalCaps", "CRITICAL"), 556, 24);
         }
 
-        void SkyrimLimb(const Limb& limb, bool selected, float age, ImU32 hud) {
-            const auto p = Point(limb);
+        void SkyrimLimb(const Limb& limb, bool selected, float age, ImU32 hud, float lowest) {
+            const auto p = Point(limb, lowest);
             const auto ink = Fade(hud, selected ? screen::VatsPulse(age) : 0.7F);
             if (selected) Text(p.x, p.y - 44, 17, lockterm::TitleCase(limb.name), ink, Align::Center, false, 160);
             Text(p.x, p.y - 22, selected ? 24.0F : 19.0F, Percent(limb.chance), ink, Align::Center, false);
@@ -165,8 +177,8 @@ namespace fusionhud::vats {
                 frames::Diamond(p.x + (static_cast<float>(i) - (limb.queued - 1) / 2.0F) * 10, p.y + 24, 3.5F, hud);
         }
 
-        void StarfieldLimb(const Limb& limb, bool selected, float age, ImU32 hud) {
-            const auto p = Point(limb);
+        void StarfieldLimb(const Limb& limb, bool selected, float age, ImU32 hud, float lowest) {
+            const auto p = Point(limb, lowest);
             const auto ink = Fade(hud, selected ? screen::VatsPulse(age) : 0.8F);
             const float w = selected ? 96.0F : 78.0F, h = 34;
             frames::Panel(p.x - w / 2, p.y - h / 2, w, h, ink);
@@ -176,8 +188,8 @@ namespace fusionhud::vats {
             if (limb.queued > 0) Text(p.x + w / 2 + 6, p.y - h / 2, 13, std::format("x{}", limb.queued), hud, Align::Left, true);
         }
 
-        void ClassicLimb(const Limb& limb, bool selected, ImU32 ink) {
-            const auto p = Point(limb);
+        void ClassicLimb(const Limb& limb, bool selected, ImU32 ink, float lowest) {
+            const auto p = Point(limb, lowest);
             const float w = 104, h = 46, x = p.x - w / 2, y = p.y - h / 2;
             Shadowed([&] {
                 if (selected) Highlight({x, y, w, h}, ink);
@@ -190,7 +202,7 @@ namespace fusionhud::vats {
         }
 
         void ResistancePanel(const View& view, ImU32 ink, bool title, float y) {
-            if (view.playback || (view.resistances.empty() && view.level.empty())) return;
+            if (!AwarenessShown(view)) return;
             const std::string immune = title ? fusionhud::i18n::Text("$FusionHUD_Immune", "Immune") : fusionhud::i18n::Text("$FusionHUD_ImmuneCaps", "IMMUNE");
             const auto text = [&](const Resistance& entry) { return entry.immune ? immune : entry.text; };
             const std::string level = std::vformat(title ? fusionhud::i18n::Text("$FusionHUD_LevelNumber", "Level {}") : fusionhud::i18n::Text("$FusionHUD_LevelNumberCaps", "LEVEL {}"),
@@ -227,14 +239,18 @@ namespace fusionhud::vats {
         case Family::Fallout76: Fallout76(view, ink); break;
         case Family::Skyrim:
             for (std::size_t i = 0; i < view.limbs.size(); ++i)
-                if (view.limbs[i].visible) SkyrimLimb(view.limbs[i], static_cast<int>(i) == view.selected, view.age, ink);
+                if (view.limbs[i].visible)
+                    SkyrimLimb(view.limbs[i], static_cast<int>(i) == view.selected, view.age, ink,
+                               UnderAwareness(view, 36, 30, static_cast<int>(i) == view.selected ? 44.0F : 22.0F));
             ResistancePanel(view, ink, true, 36);
             CriticalPrompt(view, ink, fusionhud::i18n::Text("$FusionHUD_CriticalStrike", "Critical Strike"), 556, 26);
             HintBar(view, ink);
             break;
         case Family::Starfield:
             for (std::size_t i = 0; i < view.limbs.size(); ++i)
-                if (view.limbs[i].visible) StarfieldLimb(view.limbs[i], static_cast<int>(i) == view.selected, view.age, ink);
+                if (view.limbs[i].visible)
+                    StarfieldLimb(view.limbs[i], static_cast<int>(i) == view.selected, view.age, ink,
+                                  UnderAwareness(view, 84, 30, static_cast<int>(i) == view.selected ? 35.0F : 17.0F));
             ResistancePanel(view, ink, false, 84);
             CriticalPrompt(view, ink, fusionhud::i18n::Text("$FusionHUD_CriticalCaps", "CRITICAL"), 556, 24);
             HintBar(view, ink);
@@ -242,7 +258,7 @@ namespace fusionhud::vats {
         case Family::Fallout3:
         case Family::NewVegas:
             for (std::size_t i = 0; i < view.limbs.size(); ++i)
-                if (view.limbs[i].visible) ClassicLimb(view.limbs[i], static_cast<int>(i) == view.selected, ink);
+                if (view.limbs[i].visible) ClassicLimb(view.limbs[i], static_cast<int>(i) == view.selected, ink, UnderAwareness(view, 84, 30, 23));
             ResistancePanel(view, ink, true, 84);
             Shadowed([&] { CriticalPrompt(view, ink, fusionhud::i18n::Text("$FusionHUD_CriticalExclaim", "Critical!"), 556, 26); });
             HintBar(view, ink);

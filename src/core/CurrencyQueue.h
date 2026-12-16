@@ -16,6 +16,7 @@ namespace fusionhud::currency {
         float elapsed{};
         const void* appear{};     // RE::BGSSoundDescriptorForm* played as it shows, or null
         const void* disappear{};
+        bool separate{};  // a Grant: nothing folds into it, nor it into another
     };
 
     inline constexpr float kSettle = 0.2F, kLife = 2.3F;
@@ -24,12 +25,15 @@ namespace fusionhud::currency {
     public:
         // A popup of its own, never folded into another (a pack opened: the total starts again).
         void Grant(const Award& award) {
-            if (award.after > award.before) pending_.push_back(Fresh(award));
+            if (award.after <= award.before) return;
+            auto fresh = Fresh(award);
+            fresh.separate = true;
+            pending_.push_back(fresh);
         }
 
         void Change(const Award& award) {
             if (award.before == award.after) return;
-            const auto found = std::ranges::find(pending_, award.icon, &Award::icon);
+            const auto found = std::ranges::find_if(pending_, [&](const Award& queued) { return !queued.separate && queued.icon == award.icon; });
             if (found == pending_.end()) pending_.push_back(Fresh(award));
             else { found->after = award.after; found->elapsed = 0; }
         }
@@ -43,7 +47,8 @@ namespace fusionhud::currency {
                 if (it->elapsed < kSettle) { ++it; continue; }
                 if (it->after > it->before) {
                     it->elapsed = 0;
-                    if (!ready_.empty() && ready_.back().icon == it->icon && ready_.back().after == it->before)
+                    if (!it->separate && !ready_.empty() && !ready_.back().separate && ready_.back().icon == it->icon &&
+                        ready_.back().after == it->before)
                         ready_.back().after = it->after;
                     else ready_.push_back(*it);
                 }

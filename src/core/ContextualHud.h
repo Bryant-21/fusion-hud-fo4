@@ -12,14 +12,14 @@
 namespace fusionhud::contextual {
     enum class Element : std::uint8_t {
         Health, ActionPoints, Rads, Ammo, Condition, Grenades, Needs, Effects, Magicka, Compass, Crosshair, Quests,
-        Experience, HintBar, kCount
+        Experience, HintBar, CarryWeight, kCount
     };
     inline constexpr std::size_t kElements = static_cast<std::size_t>(Element::kCount);
     constexpr std::size_t Index(Element element) { return static_cast<std::size_t>(element); }
 
     inline constexpr std::array<std::string_view, kElements> kKeys{
         "sHealth", "sActionPoints", "sRads", "sAmmo", "sCondition", "sGrenades", "sNeeds", "sEffects", "sMagicka", "sCompass",
-        "sCrosshair", "sQuests", "sExperience", "sHintBar"};
+        "sCrosshair", "sQuests", "sExperience", "sHintBar", "sCarryWeight"};
 
     enum class Mode : std::uint8_t { Always, Contextual, Hidden };
     constexpr Mode DefaultMode(Element element) {
@@ -75,6 +75,10 @@ namespace fusionhud::contextual {
         float leftCondition = -1;
         int grenades = -1;
         float hunger = -1, thirst = -1, feral = -1;
+        int sleep = -1;
+        bool tired = false;    // sleep has reached a warning level
+        int carried = -1;      // whole carry weight units
+        bool heavy = false;    // near or over the carry limit
         float magicka = -1;
         bool magickaFull = true;
         std::uint64_t effects = 0;    // signature of the status-effect cards (icon, sign, stack count)
@@ -121,7 +125,9 @@ namespace fusionhud::contextual {
 
         const auto low = [](float value) { return value >= 0 && value < kNeedWarning; };
         set(Element::Needs, step(now.hunger, 100) != step(before.hunger, 100) || step(now.thirst, 100) != step(before.thirst, 100) ||
-                                step(now.feral, 100) != step(before.feral, 100) || low(now.hunger) || low(now.thirst));
+                                step(now.feral, 100) != step(before.feral, 100) || low(now.hunger) || low(now.thirst) ||
+                                now.sleep != before.sleep || now.tired);
+        set(Element::CarryWeight, now.carried >= 0 && (now.carried != before.carried || now.heavy));
         set(Element::Effects, now.effects != before.effects);
         set(Element::Magicka, now.magicka >= 0 && (!now.magickaFull || step(now.magicka, 100) != step(before.magicka, 100)));
         // A new or finished objective also moves the compass's quest markers.

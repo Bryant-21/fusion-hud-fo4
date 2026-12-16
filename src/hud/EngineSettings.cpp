@@ -37,7 +37,15 @@ namespace fusionhud::enginesettings {
             return degrees >= 1 && degrees <= 179 ? degrees : 0;
         }
 
+        // A string setting written this session: the engine keeps its old value until restart, the row shows the saved one.
+        std::mutex g_savedStringsMutex;
+        std::unordered_map<std::string, std::string> g_savedStrings;
+
         std::optional<std::string> Read(std::string_view name) {
+            {
+                std::lock_guard lock(g_savedStringsMutex);
+                if (const auto at = g_savedStrings.find(std::string(name)); at != g_savedStrings.end()) return at->second;
+            }
             if (name == kNoPipboyEffects) return settings::Effective()->GetBool("QuickBoy", "bDisableScreenEffects", true) ? "1" : "0";
             if (name == kGunFov) return detail::Format("%.4f", GunFov());
             const auto* setting = Find(name).setting;
@@ -99,8 +107,13 @@ namespace fusionhud::enginesettings {
             const std::string section{name->section}, key{name->key};
             if (!WritePrivateProfileStringA(section.c_str(), key.c_str(), write.value.c_str(), file.string().c_str()))
                 spdlog::warn("engine settings: could not write {} to {} (error {})", write.setting, file.string(), GetLastError());
-            else
+            else {
                 spdlog::info("engine settings: wrote {} = {} to {}", write.setting, write.value, file.string());
+                if (setting->GetType() == Type::kString) {
+                    std::lock_guard lock(g_savedStringsMutex);
+                    g_savedStrings[std::string(write.setting)] = write.value;
+                }
+            }
         }
 
         void ApplyLive(const Write& write) {

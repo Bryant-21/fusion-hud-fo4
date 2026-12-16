@@ -231,6 +231,29 @@ namespace fusionhud::messagebox {
         return body;
     }
 
+    // A choice keeps its style's text size and wraps, as FO3 / FO4's own boxes do; each line past the first adds a line to
+    // its row.
+    inline float ChoiceHeight(int lines, float row, float line) { return row + static_cast<float>(std::max(lines, 1) - 1) * line; }
+
+    // The list shows any run of `rows` choices as it scrolls, so it takes the tallest run and the box keeps one size;
+    // rows drop while that run is taller than `cap`, so many wrapped choices scroll rather than run off the screen.
+    struct ListFit {
+        int rows;
+        float height;
+    };
+    inline ListFit FitList(const std::vector<float>& pitches, int rows, float cap) {
+        const int count = static_cast<int>(pitches.size());
+        for (rows = std::min(rows, count);; --rows) {
+            float tallest = 0;
+            for (int first = 0; first + rows <= count; ++first) {
+                float run = 0;
+                for (int i = first; i < first + rows; ++i) run += pitches[static_cast<std::size_t>(i)];
+                tallest = std::max(tallest, run);
+            }
+            if (tallest <= cap || rows <= 1) return {rows, tallest};
+        }
+    }
+
     inline int FirstVisible(int selected, int count, int visible = kVisibleButtons) {
         return std::clamp(selected - visible + 1, 0, std::max(0, count - visible));
     }

@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <functional>
+#include <vector>
 
 namespace fusionhud::messagebox {
     using namespace menuparts;
@@ -66,11 +67,16 @@ namespace fusionhud::messagebox {
             const int count = static_cast<int>(view.buttons.size());
             const bool listed = count > 1;
             constexpr float kWidth = 750 / 1.5F, kRow = 35 / 1.5F, kPitch = kRow + 7.5F / 1.5F;
-            constexpr float kSize = 26 / 1.5F, kBodyCap = 330;
+            constexpr float kSize = 26 / 1.5F, kBodyCap = 330, kLabel = 12, kLine = kLabel + 5;
             const float cx = Width() / 2, x = cx - kWidth / 2;
             const float full = PadWrappedHeight(kSize, kWidth - 44 / 1.5F, view.body), text = std::min(full, kBodyCap);
-            const int rows = listed ? std::min(count, kVisibleButtons) : 0;
-            const float height = std::max(73 / 1.5F, 16 + text + (text > 0 ? 14.0F : 0.0F) + (rows > 0 ? rows * kPitch + 4 : 0.0F) + 12);
+            const float labelWidth = kWidth - 40 / 1.5F - 30;
+            std::vector<float> pitches;
+            for (const auto& button : view.buttons)
+                pitches.push_back(ChoiceHeight(static_cast<int>(PadWrappedHeight(kLabel, labelWidth, button) / kLine + 0.5F), kRow, kLine) + kPitch - kRow);
+            const float chrome = 16 + text + (text > 0 ? 14.0F : 0.0F) + 4 + 12;
+            const auto [rows, list] = FitList(pitches, listed ? kVisibleButtons : 0, 640 - chrome);
+            const float height = std::max(73 / 1.5F, rows > 0 ? chrome + list : chrome - 4);
             const float top = std::max(40.0F, (720 - height) / 2);
             frames::Panel(x, top, kWidth, height, ink);
 
@@ -91,9 +97,10 @@ namespace fusionhud::messagebox {
             int chosen = -1;
             if (hovered) *hovered = -1;
             if (listed) {
-                const int first = FirstRow({x + 20 / 1.5F, y, kWidth - 40 / 1.5F, rows * kPitch}, selected, count, rows);
+                const int first = FirstRow({x + 20 / 1.5F, y, kWidth - 40 / 1.5F, list}, selected, count, rows);
                 for (int i = first; i < count && i < first + rows; ++i) {
-                    const Rect row{x + 20 / 1.5F, y, kWidth - 40 / 1.5F, kRow};
+                    const auto at = static_cast<std::size_t>(i);
+                    const Rect row{x + 20 / 1.5F, y, kWidth - 40 / 1.5F, pitches[at] - (kPitch - kRow)};
                     if (Hover(row)) {
                         if (hovered) *hovered = i;
                         if (mouseMoved) selected = i;
@@ -102,13 +109,12 @@ namespace fusionhud::messagebox {
                     const bool lit = i == selected;
                     if (lit) Highlight(row, ink);
                     else Fill(row.x, row.y, row.width, row.height, fusionui::modern::theme::SchemeFill(sf::kGlassRow));
-                    Text(row.x + 27 / 1.5F, TextTop(row.y, row.height, 12, false), 12, view.buttons[static_cast<std::size_t>(i)], lit ? OnHighlight(ink) : ink,
-                         Align::Left, false, row.width - 30);
-                    y += kPitch;
+                    PadWrapped(row.x + 27 / 1.5F, TextTop(row.y, kRow, kLabel, false), kLabel, labelWidth, view.buttons[at], lit ? OnHighlight(ink) : ink, false, Align::Left);
+                    y += pitches[at];
                 }
             }
             const std::string label = listed ? fusionhud::i18n::Text("$ACCEPT", "ACCEPT") : count == 1 ? view.buttons.front() : fusionhud::i18n::Text("$OK", "OK");
-            const fusionui::fo4::Hint hint{FUSIONUI_PAD_A, "E", label.c_str()};
+            const fusionui::fo4::Hint hint{FUSIONUI_PAD_A, fusionui::fo4::AcceptKeyName(), label.c_str()};
             if (ScreenHints({&hint, 1}, ink, armed) == 0)
                 chosen = listed ? selected : 0;
             if (armed && nav.accept && count > 0) chosen = selected;
@@ -120,7 +126,7 @@ namespace fusionhud::messagebox {
     void SetBodyScroll(bool on) { g_scrollBody = on; }
 
     bool AnswerKeyDown() {
-        constexpr ImGuiKey kAnswerKeys[]{ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_E, ImGuiKey_Space, ImGuiKey_R, ImGuiKey_T,
+        const ImGuiKey kAnswerKeys[]{ImGuiKey_Enter, ImGuiKey_KeypadEnter, fusionui::fo4::AcceptKey(), ImGuiKey_Space, ImGuiKey_R, ImGuiKey_T,
                                          ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceUp,
                                          ImGuiKey_Escape, ImGuiKey_Tab, ImGuiKey_GamepadFaceRight, ImGuiKey_MouseLeft};
         return std::ranges::any_of(kAnswerKeys, [](ImGuiKey key) { return ImGui::IsKeyDown(key); });
@@ -131,10 +137,18 @@ namespace fusionhud::messagebox {
         const auto ink = fusionui::fo76::theme::MenuInk();
         const int count = static_cast<int>(view.buttons.size());
         const float width = FamilyNow() == Family::Skyrim ? 560.0F : Classic() ? 520.0F : 500.0F, cx = Width() / 2, x = cx - width / 2;
-        constexpr float kPitch = 34, kBodyCap = 330, kSize = 18;
+        constexpr float kPitch = 34, kBodyCap = 330, kSize = 18, kLine = kSize + 5;
         const float full = PadWrappedHeight(kSize, width - 50, view.body), body = std::min(full, kBodyCap);
-        const int rows = std::min(count, kVisibleButtons);
-        const float height = 24 + body + (body > 0 ? 22.0F : 0.0F) + rows * kPitch + 14;
+        const float labelWidth = width - 64;
+        std::vector<std::string> labels;
+        std::vector<float> pitches;
+        for (const auto& button : view.buttons) {
+            labels.push_back(Caption(button));
+            pitches.push_back(ChoiceHeight(static_cast<int>(PadWrappedHeight(kSize, labelWidth, labels.back()) / kLine + 0.5F), kPitch - 4, kLine) + 4);
+        }
+        const float chrome = 24 + body + (body > 0 ? 22.0F : 0.0F) + 14;
+        const auto [rows, list] = FitList(pitches, kVisibleButtons, 640 - chrome);
+        const float height = chrome + list;
         const float top = std::max(40.0F, (720 - height) / 2);
         frames::Panel(x, top, width, height, ink, true);  // MessageBoxMenu BGRect_mc
 
@@ -152,25 +166,25 @@ namespace fusionhud::messagebox {
 
         const auto nav = kit::ReadNav();
         selected = Move(selected, nav.dy, count);
-        const int first = FirstRow({x + 24, y, width - 48, rows * kPitch}, selected, count, rows);
+        const int first = FirstRow({x + 24, y, width - 48, list}, selected, count, rows);
+        const float listTop = y;
         const bool mouseMoved = ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0;
         int chosen = -1;
         if (hovered) *hovered = -1;
         for (int i = first; i < count && i < first + rows; ++i) {
-            const Rect row{x + 24, y, width - 48, kPitch - 4};
+            const auto at = static_cast<std::size_t>(i);
+            const Rect row{x + 24, y, width - 48, pitches[at] - 4};
             if (Hover(row)) {
                 if (hovered) *hovered = i;
                 if (mouseMoved) selected = i;
                 if (armed && Click(row)) chosen = i;
             }
             if (i == selected) Highlight(row, ink);
-            Text(cx, TextTop(row.y, row.height, 18, false), 18, Caption(view.buttons[static_cast<std::size_t>(i)]), i == selected ? OnHighlight(ink) : ink, Align::Center, false,
-                 row.width - 16);
-            y += kPitch;
+            PadWrapped(cx, TextTop(row.y, kPitch - 4, kSize, false), kSize, labelWidth, labels[at], i == selected ? OnHighlight(ink) : ink, false, Align::Center);
+            y += pitches[at];
         }
-        const float listTop = y - rows * kPitch;
         if (first > 0) kit::Canvas()->AddTriangleFilled(At(cx - 7, listTop - 3), At(cx + 7, listTop - 3), At(cx, listTop - 10), ink);
-        if (first + rows < count) kit::Canvas()->AddTriangleFilled(At(cx - 7, y), At(cx + 7, y), At(cx, y + 7), ink);
+        if (const float end = listTop + list; first + rows < count) kit::Canvas()->AddTriangleFilled(At(cx - 7, end), At(cx + 7, end), At(cx, end + 7), ink);
         if (armed && nav.accept && count > 0) chosen = selected;
         if (armed && nav.cancel && cancel >= 0 && cancel < count) chosen = cancel;
         return chosen;

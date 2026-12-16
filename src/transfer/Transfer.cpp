@@ -177,6 +177,7 @@ namespace fusionhud::transfer {
             std::optional<Bulk> bulk;
             Opener opener;
             RE::ObjectRefHandle repairTarget{};
+            int pickpocketCount{-1};  // the quantity box's count for the selection; -1 is the whole row
         } g_state;
 
         bool Enabled() {
@@ -256,6 +257,32 @@ namespace fusionhud::transfer {
             out.stack = StackAt(*out.item, out.stackIndex);
             out.owner = OwnerOf(*out.entry);
             return out;
+        }
+
+        // ContainerMenu::UpdateItemPickpocketInfo's odds, taken from the same inputs: the engine only hands them to the
+        // hidden movie's text fields, which did not reach the window.
+        std::optional<std::uint32_t> PickpocketChance(RE::ContainerMenuBase& menu, bool inContainer, std::uint32_t index, int count) {
+            const auto stack = StackOf(menu, inContainer, index);
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            const auto target = menu.containerRef.get();
+            auto* actor = target ? target->As<RE::Actor>() : nullptr;
+            auto* values = RE::ActorValue::GetSingleton();
+            if (!stack.item || !player || !actor || !values) return std::nullopt;
+            using Plants = bool (*)(RE::ContainerMenuBase*, RE::BGSInventoryItem*);
+            static REL::Relocation<Plants> plants{ids::Pickpocket::ShouldPlantExplosiveWeapon};
+            if (plants(&menu, stack.item)) count = 1;
+            else if (count < 0) {
+                count = 0;
+                for (const auto at : stack.entry->stackIndex)
+                    if (const auto* part = StackAt(*stack.item, at)) count += static_cast<int>(part->GetCount());
+            }
+            using Steal = std::uint32_t (*)(RE::BGSInventoryInterface*, const std::uint32_t&, std::uint32_t, RE::TESObjectREFR*, std::int32_t, bool);
+            static REL::Relocation<Steal> steal{ids::Pickpocket::GetStealValue};
+            const auto value = steal(RE::BGSInventoryInterface::GetSingleton(), stack.entry->invHandle.id, stack.stackIndex, target.get(), count, inContainer);
+            const float weight = RE::TESWeightForm::GetFormWeight(stack.item->object, nullptr) * static_cast<float>(count);
+            return RE::AIFormulas::ComputePickpocketSuccess(player->GetActorValue(*values->agility), actor->GetActorValue(*values->perception),
+                                                            static_cast<std::int32_t>(std::max(value, 1u)), weight, player, actor, stack.item->object,
+                                                            !inContainer);
         }
 
         FUSIONHUD_ItemSubject SubjectOf(const Stack& stack, RE::ContainerMenuBase& menu, bool inContainer) {
@@ -386,18 +413,14 @@ namespace fusionhud::transfer {
                         code.Invoke("sortItems", nullptr, args, 3);
                     }
                     break;
-                case Command::Focus: {
-                    Value args[]{Value(request.index), Value(inContainer), Value(-1)};
-                    code.Invoke("updateItemPickpocketInfo", nullptr, args, 3);
+                case Command::Focus:
+                    g_state.pickpocketCount = -1;
                     if (request.count == 0) PlaySound(code, "UIMenuFocus");  // count 1: the selection moved with a tab change
                     break;
-                }
-                case Command::Quantity: {
-                    Value args[]{Value(request.index), Value(inContainer), Value(request.count)};
-                    code.Invoke("updateItemPickpocketInfo", nullptr, args, 3);
-                    PlaySound(code, "UIMenuQuantity");
+                case Command::Quantity:
+                    g_state.pickpocketCount = request.count;
+                    if (request.count >= 0) PlaySound(code, "UIMenuQuantity");  // -1: the picker closed, odds for the whole stack
                     break;
-                }
                 case Command::Inspect: Inspect(menu, inContainer, request.index); break;
                 case Command::Bulk:
                     if (!barter && !g_state.bulk) {
@@ -646,7 +669,7 @@ namespace fusionhud::transfer {
             return line;
         }
 
-        void ReadPanels(RE::ContainerMenuBase& menu, bool barter, Snapshot& snapshot) {
+        void ReadPanels(RE::ContainerMenuBase& menu, bool barter, const Selection& selection, Snapshot& snapshot) {
             auto* player = RE::PlayerCharacter::GetSingleton();
             const auto container = menu.containerRef.get();
             snapshot.playerWeight = Weight(player);
@@ -678,10 +701,9 @@ namespace fusionhud::transfer {
             }
             snapshot.status = barter ? ModSign(menu.menuObj) : std::string{};
             if (barter) snapshot.modButton = ReadModButton(menu.menuObj);
-            Value info, percent, caption;
-            if (snapshot.mode == Mode::Pickpocket && menu.menuObj.GetMember("PickpocketInfo_mc", &info) && info.IsObject() &&
-                info.GetMember("Percent_tf", &percent) && Flag(percent, "visible") && info.GetMember("Caption_tf", &caption))
-                snapshot.status = Text(percent, "text") + Text(caption, "text");
+            if (snapshot.mode == Mode::Pickpocket && selection.side >= 0)
+                if (const auto chance = PickpocketChance(menu, selection.side == 1, selection.index, g_state.pickpocketCount))
+                    snapshot.status = std::format("{}% {}", *chance, Translate(selection.side == 1 ? "$TO STEAL" : "$TO PLACE"));
         }
 
         std::string ContainerName(RE::ContainerMenuBase& menu, bool barter) {
@@ -755,13 +777,13 @@ namespace fusionhud::transfer {
                     }
                 }
                 snapshot.table = std::move(lists);
-                ReadPanels(menu, barter, snapshot);
+                ReadPanels(menu, barter, wanted, snapshot);
                 s.sizes = sizes;
                 s.rowOptions = rowOptions;
                 s.listRewritten = false;
                 s.dirty = false;
                 s.nextRows = now + kRowsInterval;
-            } else if (s.panelsDirty) ReadPanels(menu, barter, snapshot);
+            } else if (s.panelsDirty) ReadPanels(menu, barter, wanted, snapshot);
             s.panelsDirty = false;
             if (card) {
                 s.card = wanted;
@@ -1019,7 +1041,8 @@ namespace fusionhud::transfer {
                                           .lockable = view_->lockable, .sortField = sortField, .gamepad = gamepad,
                                           .otherListEmpty = items[1 - column_].empty(), .containerName = containerName,
                                           .canInvest = view_->canInvest, .offers = view_->offers, .offer = view_->offer,
-                                          .offeredRow = at && table.entries[column_][*at].offered})
+                                          .offeredRow = at && table.entries[column_][*at].offered,
+                                          .acceptKey = fusionui::fo4::AcceptKeyName()})
                            : ContainerHints({.mode = view_->mode,
                                              .containerFocused = column_ == 1,
                                              .listEmpty = items[column_].empty(),
@@ -1035,7 +1058,8 @@ namespace fusionhud::transfer {
                                              .gamepad = gamepad,
                                              .otherListEmpty = items[1 - column_].empty(),
                                              .containerEmpty = table.entries[1].empty(),
-                                             .containerName = containerName});
+                                             .containerName = containerName,
+                                             .acceptKey = fusionui::fo4::AcceptKeyName()});
                 // The mod's own C / LB turn the tabs here.
                 const bool modPad = view_->modButton && !view_->modButton->label.empty();
                 if (modPad)
@@ -1094,6 +1118,8 @@ namespace fusionhud::transfer {
                                              .interactive = !modal,
                                              .session = view_->session};
                 const bool searchKey = tools && lists.search && !modal && !typing && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F);
+                // Activate may be bound to F: the search chord must not also move the selected item.
+                if (searchKey) nav.accept = false;
                 const std::string shownFormat = fusionhud::i18n::Text("$FusionHUD_ShownWeight", "SHOWN WT {}");
                 const std::string columnsFormat = fusionhud::i18n::Text("$FusionHUD_ColumnsPage", "Columns {}/{} >");
                 const std::string searchHint = fusionhud::i18n::Text("$FusionHUD_SearchHint", "Search...");
@@ -1164,7 +1190,7 @@ namespace fusionhud::transfer {
                             act(specs[result.hint].action);
                         else if (nav.cancel)
                             act(Action::Exit);
-                        else if (!typing) {
+                        else if (!typing && !searchKey) {
                             for (const auto& spec : specs) {
                                 // The mod says why when its greyed button is pressed.
                                 if (!spec.enabled && spec.action != Action::ModButton) continue;
@@ -1273,8 +1299,9 @@ namespace fusionhud::transfer {
                             keyringOpen_[column_] = !keyringOpen_[column_];
                             return;
                         }
-                        // Moving an item in or out of the offer renumbers the rows: wait for the new ones.
-                        if (!entry || (view_->offers && sentRevision_ == view_->table->revision)) return;
+                        // Moving an item in or out of the offer renumbers the rows: wait for the new ones. A bulk run renumbers
+                        // them too, under a pending quantity or confirm.
+                        if (!entry || view_->bulkBusy || (view_->offers && sentRevision_ == view_->table->revision)) return;
                         const auto press = OnPress(*entry, view_->barter, column_ == 0, view_->offers);
                         if (!press.quantity && !press.confirm && press.count <= 0) return;
                         pending_ = {column_, entry->index, view_->table->rows[column_][*at].name, entry->value, press.confirm};
@@ -1371,7 +1398,7 @@ namespace fusionhud::transfer {
                         if (pending_.confirm) modal_ = Modal::Confirm;
                         else Finish();
                     } else if (q.choice == 1) {
-                        modal_ = Modal::None;
+                        Close();
                     }
                     return;
                 }
@@ -1393,13 +1420,18 @@ namespace fusionhud::transfer {
                                                      .disabled = deal.affordable ? -1 : 0},
                                                     confirmSelected_, nav);
                 if (chosen == 0) Finish();
-                else if (chosen == 1) modal_ = Modal::None;
+                else if (chosen == 1) Close();
             }
 
             void Finish() {
                 Send({Command::Transfer, pending_.side, pending_.index, quantity_.value});
                 if (view_->barter && !view_->offers) Send({Command::Complete});
                 sentRevision_ = view_->table->revision;
+                Close();
+            }
+
+            void Close() {
+                Send({Command::Quantity, pending_.side, pending_.index, -1});
                 modal_ = Modal::None;
             }
 

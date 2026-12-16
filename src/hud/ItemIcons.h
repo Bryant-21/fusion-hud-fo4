@@ -41,6 +41,4 @@ namespace fusionhud::itemicons {
     // Any thread. While true the icon renderer drives the engine's inventory 3D: a 3D preview on screen meanwhile
     // flickered with each render and lost its model when the renderer closed, so previews wait for it.
     bool Rendering();
-    // kPreLoadGame: created forms' IDs name other forms in the next save.
-    void BeforeLoad();
 }

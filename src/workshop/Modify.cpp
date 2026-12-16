@@ -10,11 +10,16 @@
 #include "workshop/WorkshopPull.h"
 #include "workshop/core/HistoryRules.h"
 #include "workshop/core/WorkshopRules.h"
+#include "GameIDs.h"
 #include "hud/Providers.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
+#include "lists/Typing.h"
 #include "pipboy/core/Keys.h"
 #include "fusionframework/Translations.h"
+#include "fusionframework/WorkshopJournal.h"
+#include "fusionframework/WorkshopLayers.h"
+#include "fusionframework/WorkshopSession.h"
 #include "fusionhud/Provider.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Keybindings.h"
@@ -31,7 +36,11 @@
 namespace fusionhud::workshop::modify {
 namespace {
 namespace provided = pull::workshop;
+namespace journal = fusionframework::workshop::journal;
+namespace layers = fusionframework::workshop::layers;
 using Clock = std::chrono::steady_clock;
+
+constexpr std::uint32_t kUndoSteps = 200;
 
 constexpr std::uint32_t kHistoryRecord = 'WRCT', kHistoryVersion = 1;
 
@@ -54,6 +63,87 @@ std::uint32_t lockTarget{}, lockViewed{};
 std::size_t lockChoice{};
 std::string message;
 Clock::time_point messageUntil{};
+
+// Clone: the held object is dropped first, then the copy's ghost is selected and turned like the original.
+struct CloneStep {
+    CatalogEntry entry;
+    float yaw{};
+    Clock::time_point until;
+    bool selected{};
+};
+std::optional<CloneStep> cloning;
+
+// LAYERS: the chosen tile, kNewLayer for New Layer.
+constexpr std::uint32_t kNewLayer = UINT32_MAX;
+std::uint32_t layerChoice{};
+
+// A layer or blueprint name being typed; the typing callback writes it on the input thread.
+struct Naming {
+    std::string typed, prompt;
+};
+std::mutex nameMutex;
+std::optional<Naming> naming;
+
+std::uint64_t deleteArmed{};
+Clock::time_point deleteArmedUntil{};
+
+bool LayersOn() { return settings::Effective()->GetBool("Workshop", "bLayers", false); }
+
+std::vector<layers::Info> Layers()
+{
+    std::array<layers::Info, layers::kMaxLayers + 1> found{};
+    const auto count = std::min<std::size_t>(layers::List(found.data(), static_cast<std::uint32_t>(found.size())), found.size());
+    return {found.begin(), found.begin() + static_cast<std::ptrdiff_t>(count)};
+}
+
+std::optional<layers::Info> ChosenLayer()
+{
+    for (const auto& info : Layers())
+        if (info.id == layerChoice) return info;
+    return std::nullopt;
+}
+
+std::string LayerLabel(const layers::Info& info)
+{
+    return info.id == layers::kDefault ? fusionhud::i18n::Text("$FusionHUD_LayerDefault", "Default") : std::string(info.name);
+}
+
+std::vector<std::uint32_t> LayerMembers(std::uint32_t layer)
+{
+    std::vector<std::uint32_t> refs(layers::Members(layer, nullptr, 0));
+    refs.resize(layers::Members(layer, refs.data(), static_cast<std::uint32_t>(refs.size())));
+    return refs;
+}
+
+// `rename` runs on the main thread with the finished text.
+void StartNaming(const std::string& initial, std::string prompt, bool pad, std::function<bool(const std::string&)> rename)
+{
+    if (lists::typing::Active(lists::typing::Target::Workshop)) return;
+    {
+        const std::lock_guard lock(nameMutex);
+        naming = Naming{initial, std::move(prompt)};
+    }
+    if (pad) lists::typing::ExpectPad(lists::typing::Target::Workshop);
+    lists::typing::Start(lists::typing::Target::Workshop, initial, [rename = std::move(rename)](const std::string& text, bool done) {
+        {
+            const std::lock_guard lock(nameMutex);
+            if (done) naming.reset();
+            else if (naming) naming->typed = text;
+        }
+        if (done && !text.empty())
+            F4SE::GetTaskInterface()->AddTask([rename, text] {
+                if (rename(text)) RE::UIUtils::PlayMenuSound("UIMenuOK");
+            });
+    });
+}
+
+void RenameLayer(bool pad)
+{
+    const auto chosen = ChosenLayer();
+    if (!chosen || chosen->id == layers::kDefault) return;
+    StartNaming(chosen->name, fusionhud::i18n::Text("$FusionHUD_LayerNamePrompt", "Layer name: {}"), pad,
+        [id = chosen->id](const std::string& text) { return layers::Rename(id, text.c_str()); });
+}
 
 std::string Text(std::string_view key, std::string_view english)
 {
@@ -164,6 +254,13 @@ void Refresh(const FUSIONHUD_WorkshopState& state)
             replaceChoice = replaceCandidates.empty() ? UINT32_MAX : replaceCandidates.front();
     }
     if (!FindBlueprint(blueprints, blueprintChoice)) blueprintChoice = blueprints.blueprints.empty() ? 0 : blueprints.blueprints.front().id;
+    if (category == "layers") {
+        if (layerChoice != kNewLayer && !ChosenLayer()) layerChoice = layers::Active();
+        blueprint::HighlightRefs(layerChoice == kNewLayer ? std::vector<std::uint32_t>{} : LayerMembers(layerChoice));
+    } else {
+        blueprint::HighlightRefs({});
+        lists::typing::Stop(lists::typing::Target::Workshop);
+    }
 }
 
 bool CanLock(const FUSIONHUD_WorkshopState& state)
@@ -211,9 +308,150 @@ void Refused(const std::string& failure)
     spdlog::info("workshop: blueprint refused: {}", failure);
 }
 
+// The recipe the player would build `object` with.
+const CatalogEntry* EntryForObject(const RE::TESForm* object)
+{
+    const auto positions = object ? Positions(catalog.byObject, Identity(object)) : std::span<const std::uint32_t>{};
+    const auto found = std::ranges::find_if(positions, [](auto index) {
+        const auto& entry = catalog.entries[index];
+        return entry.placementSupported && !entry.recipe.plugin.empty() && Known(entry);
+    });
+    return found != positions.end() ? &catalog.entries[*found] : nullptr;
+}
+
+std::optional<CatalogEntry> HeldGhost()
+{
+    if (engine::ModifyMode()) return std::nullopt;
+    const auto* data = RE::Workshop::GetCurrentPlacementItemData();
+    const auto ghost = data && data->isSet ? data->placementItem.get() : nullptr;
+    const auto* entry = ghost ? EntryForObject(ghost->GetObjectReference()) : nullptr;
+    return entry ? std::optional(*entry) : std::nullopt;
+}
+
+// The journal's placer: what an undo or redo brings back is built again through the blueprint placement, at its cost.
+void PlacePieces(const journal::Piece* pieces, std::uint32_t count, journal::PlaceDone done)
+{
+    std::vector<CatalogEntry> entries;
+    std::vector<Placement> at;
+    std::vector<std::size_t> buildable;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto* entry = EntryForObject(RE::TESForm::GetFormByID(pieces[i].object));
+        if (!entry) continue;
+        const auto& [position, angle] = pieces[i].at;
+        entries.push_back(*entry);
+        at.push_back({{position[0], position[1], position[2]}, {angle[0], angle[1], angle[2]}});
+        buildable.push_back(i);
+    }
+    const auto report = [done, count, buildable](bool ok, std::vector<std::uint32_t> placed, std::string reason) {
+        std::vector<std::uint32_t> refs(count);
+        for (std::size_t i = 0; ok && i < placed.size() && i < buildable.size(); ++i) refs[buildable[i]] = placed[i];
+        done(ok, refs.data(), count, reason.c_str());
+    };
+    if (entries.empty()) return report(true, {}, {});
+    std::string failure;
+    if (!blueprint::PlaceAt(std::move(entries), std::move(at), report, HeldGhost(), failure)) done(false, nullptr, 0, failure.c_str());
+}
+
+void Undone(bool undo, const journal::Report& report)
+{
+    if (!report.ok) {
+        RE::UIUtils::PlayMenuSound("UIWorkshopModeItemPutDownFail");
+        Notify(undo ? fusionhud::i18n::Text("$FusionHUD_UndoRefused", "Can't undo that: not enough materials, budget or room.") :
+                      fusionhud::i18n::Text("$FusionHUD_RedoRefused", "Can't redo that: not enough materials, budget or room."));
+        return;
+    }
+    auto text = undo ? fusionhud::i18n::Text("$FusionHUD_Undone", "Undone") : fusionhud::i18n::Text("$FusionHUD_Redone", "Redone");
+    if (const auto gone = report.missing)
+        text += std::vformat(fusionhud::i18n::Text("$FusionHUD_UndoGone", " ({} already gone)"), std::make_format_args(gone));
+    if (const auto wires = report.lostWires)
+        text += std::vformat(fusionhud::i18n::Text("$FusionHUD_UndoWiresLost", ". {} wires can't be restored; connect them again."), std::make_format_args(wires));
+    Notify(std::move(text));
+}
+
+void Journal(bool undo)
+{
+    const auto status = undo ? journal::Undo([](const journal::Report& report) { Undone(true, report); }) :
+                               journal::Redo([](const journal::Report& report) { Undone(false, report); });
+    if (status == journal::Status::Nothing)
+        Notify(undo ? fusionhud::i18n::Text("$FusionHUD_NothingToUndo", "Nothing to undo") : fusionhud::i18n::Text("$FusionHUD_NothingToRedo", "Nothing to redo"));
+    else if (status == journal::Status::Unavailable) RE::UIUtils::PlayMenuSound("UIWorkshopModeItemPutDownFail");
+}
+
+const CatalogEntry* CloneSource(const FUSIONHUD_WorkshopState& state)
+{
+    auto* ref = state.modify ? InView(state) : nullptr;
+    const auto* base = ref ? ref->GetObjectReference() : nullptr;
+    return base && base->GetFormType() != RE::ENUM_FORM_ID::kBNDS ? EntryForObject(base) : nullptr;
+}
+
+void Clone(const FUSIONHUD_WorkshopState& state)
+{
+    const auto* entry = CloneSource(state);
+    auto* ref = InView(state);
+    if (!entry || !ref) return Notify(fusionhud::i18n::Text("$FusionHUD_CloneNoRecipe", "There is no recipe to copy this with."));
+    if (!AvailableCount(*entry)) {
+        RE::UIUtils::PlayMenuSound("UIWorkshopModeItemPutDownFail");
+        return Notify(fusionhud::i18n::Text("$FusionHUD_CloneNoMaterials", "Not enough materials to copy this."));
+    }
+    if (state.holding) {
+        auto* workshop = Workbench();
+        if (!engine::PerformEdit(Act::ModifyAccept, engine::ReadEditTarget(workshop), workshop)) return;
+    }
+    cloning = CloneStep{*entry, ref->data.angle.z, Clock::now() + std::chrono::seconds(2)};
+}
+
+// Main thread, each frame: waits for the drop and the switch to Build, then turns the new ghost once.
+void AdvanceClone()
+{
+    if (!cloning) return;
+    if (Clock::now() > cloning->until) {
+        spdlog::info("workshop: clone of {} gave up waiting for the workshop", cloning->entry.label);
+        cloning.reset();
+        return;
+    }
+    if (!cloning->selected) {
+        if (engine::EditingObject()) return;
+        if (engine::ModifyMode()) {
+            engine::SetModifyMode(false, false);
+            return;
+        }
+        cloning->selected = SelectRecipe(cloning->entry);
+        return;
+    }
+    const auto* data = RE::Workshop::GetCurrentPlacementItemData();
+    const auto ghost = data && data->isSet ? data->placementItem.get() : nullptr;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!ghost || !player || engine::ModifyMode() || ghost->GetObjectReference() != FormOf(cloning->entry.object)) return;
+    // The held object's yaw is kept relative to the player's facing.
+    static REL::Relocation<float*> rotation{ids::Workshop::ItemZRotation};
+    *rotation = cloning->yaw - player->data.angle.z;
+    RE::UIUtils::PlayMenuSound("UIWorkshopModeItemPickUpGeneric");
+    cloning.reset();
+}
+
+// The workshop-mode conveniences the player turned on, each off by default.
+std::uint32_t SessionEffects()
+{
+    namespace session = fusionframework::workshop::session;
+    const auto config = settings::Effective();
+    std::uint32_t effects{};
+    for (const auto& [key, effect] : std::array<std::pair<const char*, std::uint32_t>, 6>{{{"bInvisible", session::kInvisible},
+             {"bNoFallDamage", session::kNoFallDamage}, {"bUnlimitedCarry", session::kUnlimitedCarry}, {"bClearWeather", session::kClearWeather},
+             {"bFreezeTime", session::kFreezeTime}, {"bFreeBuild", session::kFreeBuild}}})
+        if (config->GetBool("Workshop", key, false)) effects |= effect;
+    return effects;
+}
+
+std::uint32_t KeySetting(const char* key, const char* fallback)
+{
+    return static_cast<std::uint32_t>(pipboy::keys::ParseKey(settings::Effective()->GetString("Workshop", key, fallback)));
+}
+
 void Begin()
 {
     open = true;
+    journal::SetLimit(settings::Effective()->GetBool("Workshop", "bUndo", false) ? kUndoSteps : 0);
+    fusionframework::workshop::session::Set(SessionEffects());
     catalog = {};
     Forget();
     replaceTarget = lockTarget = lockViewed = groupCursor = 0;
@@ -222,6 +460,8 @@ void Begin()
     lockChoice = overwriteArmed = 0;
     blueprintChoice = 0;
     blueprintSaving = grouping = false;
+    cloning.reset();
+    layerChoice = layers::kDefault;
     message.clear();
 }
 
@@ -230,6 +470,8 @@ void End()
     open = false;
     replace::Abort("the menu closed");
     blueprint::Stop("the menu closed");
+    blueprint::HighlightRefs({});
+    lists::typing::Stop(lists::typing::Target::Workshop);
     camera::UseCameraControls();
     catalog = {};
     Forget();
@@ -247,6 +489,24 @@ bool Act(std::string_view category, std::int32_t action, const char* id)
             RE::UIUtils::PlayMenuSound("UIWorkshopModeItemPutDownFail");
             Notify(fusionhud::i18n::Text("$FusionHUD_BlueprintCantPlaceHere", "You can't place that blueprint at this location."));
         }
+    } else if (category == "layers") {
+        const std::string_view tile = id ? id : "";
+        if (tile == "new") {
+            layerChoice = kNewLayer;
+            if (action != FUSIONHUD_WORKSHOP_ACTIVATE) return true;
+            const auto created = layers::Create(nullptr);
+            if (!created) return Notify(fusionhud::i18n::Text("$FusionHUD_LayersFull", "No more layers: 15 is the most.")), true;
+            layerChoice = created;
+        } else {
+            if (!number) return false;
+            layerChoice = static_cast<std::uint32_t>(*number);
+            if (action != FUSIONHUD_WORKSHOP_ACTIVATE || !layers::Activate(layerChoice)) return true;
+        }
+        RE::UIUtils::PlayMenuSound("UIMenuOK");
+        if (const auto chosen = ChosenLayer()) {
+            const auto name = LayerLabel(*chosen);
+            Notify(std::vformat(fusionhud::i18n::Text("$FusionHUD_LayerNowActive", "Active layer: {}"), std::make_format_args(name)));
+        }
     } else if (category == "lock") {
         if (!number || *number >= kLockLevels.size() || !lockTarget) return false;
         lockChoice = static_cast<std::size_t>(*number);
@@ -260,11 +520,45 @@ bool Act(std::string_view category, std::int32_t action, const char* id)
     return true;
 }
 
-bool Hint(std::string_view hint)
+bool Hint(const FUSIONHUD_WorkshopState& state, std::string_view hint)
 {
     std::string failure;
     if (hint == "camera" || hint == "controls") return true;  // the build camera's own input reads these keys
-    if (hint == "delete") return blueprint::Delete(blueprintChoice), true;
+    if (hint == "delete") {
+        const auto* saved = FindBlueprint(blueprints, blueprintChoice);
+        if (!saved) return true;
+        if (deleteArmed != saved->id || Clock::now() > deleteArmedUntil) {
+            deleteArmed = saved->id;
+            deleteArmedUntil = Clock::now() + std::chrono::seconds(4);
+            const auto& name = saved->name;
+            Notify(std::vformat(fusionhud::i18n::Text("$FusionHUD_BlueprintDeleteConfirm", "Delete {}? Press again to delete it."), std::make_format_args(name)));
+            return true;
+        }
+        deleteArmed = 0;
+        message.clear();
+        return blueprint::Delete(blueprintChoice), true;
+    }
+    if (hint == "bpname") {
+        if (const auto* saved = FindBlueprint(blueprints, blueprintChoice))
+            StartNaming(saved->name, fusionhud::i18n::Text("$FusionHUD_BlueprintNamePrompt", "Blueprint name: {}"), state.gamepad,
+                [id = saved->id](const std::string& text) { return blueprint::Rename(id, text); });
+        return true;
+    }
+    if (hint == "layerhide" || hint == "layername") {
+        if (const auto chosen = ChosenLayer()) {
+            if (hint == "layername") RenameLayer(state.gamepad);
+            else layers::SetHidden(chosen->id, !chosen->hidden);
+        }
+        return true;
+    }
+    if (hint == "clone") {
+        if (!replace::Active() && !blueprint::Placing() && !cloning) Clone(state);
+        return true;
+    }
+    if (hint == "undo" || hint == "redo") {
+        if (!replace::Active() && !blueprint::Placing()) Journal(hint == "undo");
+        return true;
+    }
     if (!grouping || replace::Active() || blueprint::Placing()) return false;
     if (hint == "create") {
         if (blueprint::SelectionSize()) blueprintSaving = true, overwriteArmed = 0;
@@ -310,6 +604,7 @@ void Categories(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopC
     AddCategory(*sink, "lock", fusionhud::i18n::Text("$FusionHUD_LockCaps", "LOCK"), "camp.category.lock", true, CanLock(*state));
     AddCategory(*sink, "blueprint", fusionhud::i18n::Text("$FusionHUD_BlueprintCaps", "BLUEPRINT"), "camp.category.blueprint", true);
     AddCategory(*sink, "replace", fusionhud::i18n::Text("$FusionHUD_ReplaceCaps", "REPLACE"), "camp.category.replace", true, !replaceCandidates.empty() || replace::Active());
+    if (LayersOn()) AddCategory(*sink, "layers", fusionhud::i18n::Text("$FusionHUD_LayersCaps", "LAYERS"), "camp.category.floors", true);
 }
 
 void Tiles(void*, const FUSIONHUD_WorkshopState*, const char* category, FUSIONHUD_WorkshopTileSink* sink)
@@ -342,6 +637,15 @@ void Tiles(void*, const FUSIONHUD_WorkshopState*, const char* category, FUSIONHU
                     lock::Affordable(i) ? FUSIONHUD_WORKSHOP_TILE_BUILDABLE : FUSIONHUD_WORKSHOP_TILE_MISSING_MATERIALS,
                 nullptr, nullptr, i == lockChoice);
         }
+    } else if (id == "layers") {
+        const auto found = Layers();
+        for (const auto& info : found)
+            AddTile(*sink, {std::to_string(info.id), LayerLabel(info),
+                        info.active ? fusionhud::i18n::Text("$FusionHUD_LayerActive", "Active") : fusionhud::i18n::Text("$FusionHUD_LayerMakeActive", "Make Active"), {}},
+                info.hidden ? FUSIONHUD_WORKSHOP_TILE_UNAVAILABLE : FUSIONHUD_WORKSHOP_TILE_BUILDABLE, nullptr, nullptr, info.id == layerChoice);
+        if (!found.empty() && found.size() <= layers::kMaxLayers)
+            AddTile(*sink, {"new", fusionhud::i18n::Text("$FusionHUD_NewLayer", "New Layer"), fusionhud::i18n::Text("$FusionHUD_LayerCreate", "Create"), {}},
+                FUSIONHUD_WORKSHOP_TILE_BUILDABLE, nullptr, nullptr, layerChoice == kNewLayer);
     } else if (id == "replace" && replaceTarget) {
         for (const auto index : replaceCandidates) {
             const auto& candidate = catalog.entries[index];
@@ -394,6 +698,18 @@ void Card(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopCard* o
     } else if (auto* viewed = category == "lock" ? RefByID(lockViewed) : nullptr; viewed && viewed->GetObjectReference()) {
         setName(std::string(RE::TESFullName::GetFullName(*viewed->GetObjectReference())));
         setDescription(lock::Describe(*viewed));
+    } else if (category == "layers" && state->modify) {
+        if (layerChoice == kNewLayer) {
+            setName(fusionhud::i18n::Text("$FusionHUD_NewLayer", "New Layer"));
+            setDescription(fusionhud::i18n::Text("$FusionHUD_NewLayerHelp", "A new layer becomes the active one: what you build or move joins it."));
+        } else if (const auto chosen = ChosenLayer()) {
+            setName(LayerLabel(*chosen));
+            const auto count = chosen->members;
+            auto text = std::vformat(fusionhud::i18n::Text("$FusionHUD_LayerObjects", "{} objects"), std::make_format_args(count));
+            if (chosen->active) text += "\n" + fusionhud::i18n::Text("$FusionHUD_LayerIsActive", "What you build or move joins this layer.");
+            if (chosen->hidden) text += "\n" + fusionhud::i18n::Text("$FusionHUD_LayerIsHidden", "Hidden until you leave workshop mode.");
+            setDescription(std::move(text));
+        }
     } else if (category == "replace" && replaceTarget && replaceChoice < catalog.entries.size()) {
         const auto& choice = catalog.entries[replaceChoice];
         setName(choice.label);
@@ -414,6 +730,13 @@ void Frame(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopFrame*
     static std::vector<std::string> list;
     static std::vector<const char*> listRows;
     text = Clock::now() < messageUntil ? message : std::string{};
+    {
+        const std::lock_guard lock(nameMutex);
+        if (naming) {
+            const auto typed = naming->typed + "_";
+            text = std::vformat(naming->prompt, std::make_format_args(typed));
+        }
+    }
     if (!text.empty()) fusionhud::Claim(out, FUSIONHUD_WORKSHOP_MESSAGE, &FUSIONHUD_WorkshopFrame::message, text.c_str());
     // While a blueprint is placed the budget bar shows the budget it is placed into: FO4 can't price the placement
     // before building.
@@ -456,9 +779,24 @@ void Frame(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopFrame*
         hint("grow", nullptr, 'T', "RB", fusionhud::i18n::Text("$FusionHUD_GrowSelection", "Grow Selection"), count > 0);
         hint("create", "YButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_CreateBlueprint", "Create Blueprint"), count > 0);
         if (count) hint("clear", "Cancel", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_Clear", "Clear"));
+    } else if (state->modify && Open(*state) == "layers") {
+        if (const auto chosen = layerChoice == kNewLayer ? std::nullopt : ChosenLayer()) {
+            hint("layerhide", "XButton", 0, nullptr,
+                chosen->hidden ? fusionhud::i18n::Text("$FusionHUD_LayerShow", "Show") : fusionhud::i18n::Text("$FusionHUD_LayerHide", "Hide"));
+            hint("layername", "YButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_LayerRename", "Rename"), chosen->id != layers::kDefault);
+        }
     } else if (!state->modify && Open(*state) == "blueprints" && blueprintChoice) {
+        hint("bpname", "XButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_LayerRename", "Rename"));
         hint("delete", "YButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_DeleteBlueprint", "Delete Blueprint"));
     }
+    if (settings::Effective()->GetBool("Workshop", "bUndo", false) && !state->holding && !blueprint::Placing() && !replace::Active()) {
+        if (const auto key = KeySetting("sUndoKey", "90,0"); key && journal::UndoCount())
+            hint("undo", nullptr, key, nullptr, fusionhud::i18n::Text("$FusionHUD_Undo", "Undo"));
+        if (const auto key = KeySetting("sRedoKey", "89,0"); key && journal::RedoCount())
+            hint("redo", nullptr, key, nullptr, fusionhud::i18n::Text("$FusionHUD_Redo", "Redo"));
+    }
+    if (const auto key = KeySetting("sCloneKey", "67,0"); key && settings::Effective()->GetBool("Workshop", "bClone", false) && !grouping && !blueprint::Placing() && !replace::Active() && CloneSource(*state))
+        hint("clone", nullptr, key, nullptr, fusionhud::i18n::Text("$FusionHUD_Clone", "Clone"));
     if (settings::Effective()->GetBool("Workshop", "bBuildCamera", true)) {
         hint("camera", nullptr, 'V', "Back", fusionhud::i18n::Text("$FusionHUD_ToggleCamera", "Toggle Camera"));
         if (camera)
@@ -475,7 +813,7 @@ int32_t Action(void*, const FUSIONHUD_WorkshopState* state, int32_t action, cons
     case FUSIONHUD_WORKSHOP_CATEGORY: return 0;
     case FUSIONHUD_WORKSHOP_SELECT:
     case FUSIONHUD_WORKSHOP_ACTIVATE: return Act(Open(*state), action, id);
-    case FUSIONHUD_WORKSHOP_HINT: return Hint(id ? id : "");
+    case FUSIONHUD_WORKSHOP_HINT: return Hint(*state, id ? id : "");
     case FUSIONHUD_WORKSHOP_LIST_ACCEPT: SaveBlueprint(value); return 1;
     case FUSIONHUD_WORKSHOP_LIST_CANCEL:
         blueprintSaving = false;
@@ -501,6 +839,10 @@ bool Placing() { return replace::Active() || blueprint::Placing(); }
 void Install()
 {
     lock::Install();
+    journal::SetPlacer(PlacePieces);
+    if (LayersOn()) layers::List(nullptr, 0);
+    journal::SetLimit(settings::Effective()->GetBool("Workshop", "bUndo", false) ? kUndoSteps : 0);
+    fusionframework::workshop::session::Set(SessionEffects());
     if (!camera::Install()) spdlog::error("workshop: the build camera could not hook in");
     FUSIONHUD_Provider provider{};
     provider.size = sizeof(provider);
@@ -517,6 +859,7 @@ void Tick(float seconds)
 {
     if (!open) return;
     replace::Tick(seconds);
+    AdvanceClone();
     blueprint::Tick(seconds, grouping, groupCursor);
 }
 

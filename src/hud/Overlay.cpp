@@ -174,6 +174,7 @@ public:
         {
             const fusionui::styles::fo4::GlassShadow glass(statushud::ShadowOpacity());
             if (extras && extras->clock) hud::ClockWidget(*extras->clock, extras->clockHidden ? 0 : extras->alpha);
+            if (extras && extras->carryWeight) hud::CarryWeightWidget(*extras->carryWeight, palette, extras->alpha * extras->carryWeightAlpha);
             if (frame) {
                 if (frame->model.enemy) {
                     const auto& point = frame->enemyWorld;
@@ -325,10 +326,19 @@ private:
             }
             team.push_back(std::move(member));
         };
-        const auto shape = pull::Team(row);
+        std::vector<std::uint32_t> ids;
+        auto listed = [&](const pull::TeamRow& value) {
+            ids.push_back(value.id);
+            row(value);
+        };
+        const auto shape = pull::Team(listed);
         ReleasePortraits();
         portraits_ = std::move(kept);
+        const bool weapons = shape && shape->weapon;
+        statushud::TeamWeaponsWanted(weapons ? std::span<const std::uint32_t>{ids} : std::span<const std::uint32_t>{});
         if (team.empty()) return;
+        if (weapons)
+            for (std::size_t i = 0; i < team.size(); ++i) team[i].weapon = statushud::TeamWeapon(ids[i]);
         hud::TeamLook look;
         if (shape) {
             look.portrait = shape->portrait;
@@ -337,6 +347,7 @@ private:
             look.border = shape->border;
             look.shadow = shape->shadow;
             look.compact = shape->compact;
+            look.weapon = shape->weapon;
             const auto hudTile = [&](int a) { return (palette.hud & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a) << IM_COL32_A_SHIFT); };
             switch (shape->background) {
             case 1: look.background = IM_COL32(128, 128, 128, 90); break;

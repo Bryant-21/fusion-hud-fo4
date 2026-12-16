@@ -1,6 +1,8 @@
 #include "styles/common/Overlays.h"
 #include "styles/Frames.h"
 #include "styles/HudWidgets.h"
+#include "styles/CurrencyColors.h"
+#include "fusionui/modern/GameArt.h"
 #include "core/HintBarMirror.h"
 #include "core/OverlayStyles.h"
 #include "core/NoticeTimings.h"
@@ -376,7 +378,21 @@ namespace fusionui::styles::overlays {
         Shadowed([&] {
             const auto lane = Lane(Layout().currency);
             const auto ink = Ink(Alpha(update.age, 2.3F, alpha));
-            Icon(update.icon, lane.x + 12, lane.y + 13, 23, ink);
+            const auto own = currency::g_ownColors ? currency::ColorsOf(update.icon) : std::nullopt;
+            const auto& appearance = modern::theme::CurrentAppearance();
+            const auto art = currency::ArtOf(update.icon, modern::art::Pack(appearance.iconSet, appearance.family));
+            if (own && own->logo && fusionui::icons::HasArt(art)) {
+                // Drawn layer by layer: a pack's black rim (`<art>.back`, Skyrim) under the whole icon would hide the disc.
+                const auto layers = currency::LayersOf(*own, currency::SolidDisc(art));
+                const auto centre = At(lane.x + 12, lane.y + 13);
+                const float a = static_cast<float>(ink >> IM_COL32_A_SHIFT & 0xFF) / 255;
+                const auto back = std::string(art) + ".back";
+                const bool rim = fusionui::icons::HasArt(back);
+                if (rim) fusionui::icons::Draw(kit::Canvas(), back, centre, Px(23), fusionui::Palette4{IM_COL32_BLACK, IM_COL32_BLACK, IM_COL32_BLACK, IM_COL32_BLACK}, a, true);
+                kit::Canvas()->AddCircleFilled(centre, Px(23 * layers.radius), IconInk(layers.disc, ink));
+                fusionui::icons::Draw(kit::Canvas(), art, centre, Px(23), layers.mask | IM_COL32_A_MASK, a, !rim);
+            } else
+                Icon(update.icon, lane.x + 12, lane.y + 13, 23, own ? IconInk(own->body, ink) : ink);
             const float progress = std::clamp((update.age - 0.35F) / 0.5F, 0.0F, 1.0F);
             const auto total = static_cast<long long>(update.before) + std::llround(static_cast<double>(update.change) * progress);
             Text(lane.x + 32, lane.y, 21, std::to_string(total), ink);
@@ -457,9 +473,20 @@ namespace fusionui::styles::overlays {
                     if (rads > 0) Box(tx + width * (1 - rads), y + (look.compact ? side / 2 : 34), width * rads, 4, Fade(RadsInk(palette), alpha));
                 }
                 if (member.leader) Icon("hud.team.leader", x + 5, y - 4, 15, ink);
+                if (member.status != TeamMember::Status::None) {
+                    // On the portrait's corner: a dark disc keeps it readable over the picture.
+                    kit::Canvas()->AddCircleFilled(At(x + 7, y + side - 7), Px(9), Fade(IM_COL32_BLACK, alpha * 0.75F));
+                    fusionui::screens::hud::TeamStatusIcon(kit::Canvas(), [](float px, float py) { return At(px, py); }, x + 7, y + side - 7, 12,
+                                                           ink, static_cast<int>(member.status));
+                }
                 if (member.levelUp) Icon("hud.levelup", tx + width + 15, y + 5, 18, ink);
                 constexpr std::string_view voice[] = {"", "hud.voice.mic", "hud.voice.speaking", "hud.voice.muted", "hud.voice.channel"};
                 if (member.voice != TeamMember::Voice::None) Icon(voice[static_cast<int>(member.voice)], tx + width + 15, y + 28, 14, ink);
+                if (look.weapon && !member.weapon.empty()) {
+                    const float wx = tx + width + 26, wy = look.compact ? y + side / 2 - 12 : y + 8;
+                    fusionhud::conditionart::Draw(kit::Canvas(), member.weapon, wx, wy, wx + 64, wy + 24, 1, ink, ink,
+                                                  [](float px, float py) { return At(px, py); });
+                }
             }
         });
     }
@@ -503,7 +530,7 @@ namespace fusionui::styles::overlays {
             for (const auto& prompt : panel.prompts) {
                 Item item{"[" + prompt.key + "]", fusionhud::hintbar::NamedPads(prompt.key), &prompt.label};
                 item.keyWidth = KeyWidth(14, item.key, item.pads);
-                item.width = item.keyWidth + 5 + TextWidth(14, prompt.label, false);
+                item.width = item.keyWidth + 5 + TextWidth(14, prompt.label, HintBold());
                 if (!rows.back().empty() && row + kGap + item.width > kRowWidth) {
                     rows.emplace_back();
                     row = 0;
@@ -530,7 +557,7 @@ namespace fusionui::styles::overlays {
                 float x = 640 - total / 2;
                 for (const auto& item : items) {
                     Key(x, y, 14, item.key, item.pads, ink);
-                    Text(x + item.keyWidth + 5, y, 14, *item.label, ink, Align::Left, false);
+                    Text(x + item.keyWidth + 5, y, 14, *item.label, ink, Align::Left, HintBold());
                     x += item.width + kGap;
                 }
                 y += 20;
@@ -814,3 +841,4 @@ namespace fusionui::styles::overlays {
 }
 
 void fusionui::screens::hud::SetSubtitleBackground(bool on) { styles::overlays::g_subtitleBackground = on; }
+void fusionui::screens::hud::SetCurrencyColors(bool on) { styles::currency::g_ownColors = on; }

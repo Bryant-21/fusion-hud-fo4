@@ -140,8 +140,9 @@ namespace fusionhud::vats {
                 for (std::uint32_t i = 0, count = data.IsArray() ? data.GetArraySize() : 0; i < count; ++i) {
                     Value entry;
                     if (!data.GetElement(i, &entry) || !entry.IsObject()) continue;
+                    // SelectTarget stores text as an int; the stock entry's TextField converts it.
                     view.resistances.push_back({hudrules::ResistanceKey(static_cast<int>(stock::Number(entry, "damageType"))),
-                                                stock::String(entry, "text"), stock::Flag(entry, "bImmune")});
+                                                std::to_string(static_cast<int>(stock::Number(entry, "text"))), stock::Flag(entry, "bImmune")});
                 }
             }
             view.criticalApplied = Playing(stock::Member(menuObj, "ApplyCriticalInstance"));

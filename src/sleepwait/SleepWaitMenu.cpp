@@ -147,19 +147,22 @@ namespace fusionhud::sleepwait {
             g_opener = {};
         }
 
+        void Begin(RE::IMenu& menu) {
+            Reset();
+            g_menu = &menu;
+            g_skip = !Enabled() || !menu.menuObj.IsObject();
+            if (g_skip) return;
+            HideStock(menu.menuObj);
+            std::lock_guard lock(g_mutex);
+            ++g_shared.session;
+            g_shared.startHours = Int(menu.menuObj, "hours", 1);
+            g_shared.accept.reset();
+            g_shared.cancel = false;
+            spdlog::info("sleep / wait: native menu over {} ({})", kMenu, Flag(menu.menuObj, "sleeping") ? "sleep" : "wait");
+        }
+
         void Refresh(RE::IMenu& menu) {
-            if (g_menu != &menu) {
-                Reset();
-                g_menu = &menu;
-                g_skip = !Enabled() || !menu.menuObj.IsObject();
-                if (g_skip) return;
-                std::lock_guard lock(g_mutex);
-                ++g_shared.session;
-                g_shared.startHours = Int(menu.menuObj, "hours", 1);
-                g_shared.accept.reset();
-                g_shared.cancel = false;
-                spdlog::info("sleep / wait: native menu over {} ({})", kMenu, Flag(menu.menuObj, "sleeping") ? "sleep" : "wait");
-            }
+            if (g_menu != &menu) Begin(menu);
             if (g_skip) return;
             auto& menuObj = menu.menuObj;
             Value code;
@@ -215,7 +218,11 @@ namespace fusionhud::sleepwait {
         class CloseWatch : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
         public:
             RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
-                if (!event.opening && event.menuName == kMenu) Reset();
+                if (event.menuName == kMenu) {
+                    // Hidden before the stock menu's first frame draws; its first advance would be a frame late.
+                    if (const auto menu = event.opening ? menurefs::Get(kMenu) : nullptr) Begin(*menu);
+                    else Reset();
+                }
                 // The menu stops advancing under the pause menu and console, so Refresh's Blocked() never runs; it reopens after.
                 if (event.opening && (event.menuName == RE::PauseMenu::MENU_NAME || event.menuName == RE::Console::MENU_NAME)) fusionui::Close(g_client), g_opener = {};
                 return RE::BSEventNotifyControl::kContinue;

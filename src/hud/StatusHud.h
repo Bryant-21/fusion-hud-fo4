@@ -1,7 +1,11 @@
 #pragma once
 
+#include "fusionui/screens/IconRun.h"
+
 #include <cstdint>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace fusionui::screens::hud { struct Right; }
 
@@ -47,4 +51,8 @@ float ShadowOpacity();
 bool RedDamageNumbers();
 // [WorldMarkers] fQuestDistance in game units; 0 = the game's own. Any thread.
 float QuestMarkerDistance();
+// The team rows that draw a weapon; the next sample renders those actors' equipped weapons. Any thread.
+void TeamWeaponsWanted(std::span<const std::uint32_t> actors);
+// The side render of a wanted actor's equipped weapon; empty while unarmed or not rendered yet. Any thread.
+std::vector<fusionui::screens::hud::IconRun> TeamWeapon(std::uint32_t actor);
 }

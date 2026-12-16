@@ -295,7 +295,7 @@ namespace fusionhud::fnvui {
                     const auto closeKeys = {ImGuiKey_Escape, ImGuiKey_Tab, ImGuiKey_GamepadFaceRight};
                     // The press that opened the menu (activate, A) must not also close or confirm it.
                     const auto armKeys = {ImGuiKey_Escape, ImGuiKey_Tab, ImGuiKey_GamepadFaceRight, ImGuiKey_GamepadFaceDown, ImGuiKey_Enter,
-                                          ImGuiKey_KeypadEnter, ImGuiKey_E};
+                                          ImGuiKey_KeypadEnter, fusionui::fo4::AcceptKey()};
                     if (!modal.armed) modal.armed = std::ranges::none_of(armKeys, [](ImGuiKey key) { return ImGui::IsKeyDown(key); });
                     const bool cancel = modal.armed && Pressed(closeKeys);
                     if (modal.mode == Mode::BookPlain) {
@@ -320,7 +320,7 @@ namespace fusionhud::fnvui {
                                 modal.scroll = std::clamp(modal.scroll + delta, 0.0F, maximum);
                                 Bridge::SetTrait(*bar, "user7", Value::Num(modal.scroll));
                             }
-                            close = cancel || (modal.armed && Pressed({ImGuiKey_E})) || (click && g_bridge.Hit(*root, mx, my, kExitId));
+                            close = cancel || (modal.armed && Pressed({fusionui::fo4::AcceptKey()})) || (click && g_bridge.Hit(*root, mx, my, kExitId));
                         } else {
                             auto& io = ImGui::GetIO();
                             for (const auto c : io.InputQueueCharacters)

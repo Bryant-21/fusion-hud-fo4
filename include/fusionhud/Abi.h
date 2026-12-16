@@ -385,6 +385,17 @@ typedef struct FUSIONHUD_TeamRow {
     /* The voice icon beside the row: 0 none, 1 mic, 2 speaking, 3 muted, 4 channel (hud::TeamMember::Voice). A row
        whose `size` ends before it reads as 0. */
     int32_t voice;
+    /* Was the struct's tail padding before `vehicle`, so a row of that size may hold anything here: never read. */
+    int32_t reserved;
+    /* A steering wheel on the row: 0 none, 1 will drive (faded), 2 driving now. A row whose `size` ends before it reads
+       as 0. */
+    int32_t vehicle;
+    /* Was the struct's tail padding before `status`, so a row of that size may hold anything here: never read. */
+    int32_t reserved2;
+    /* One status icon on the row, where the wheel was: 0 none (following), 1 downed, 2 attacking, 3 driving, 4 will
+       drive (faded wheel), 5 riding, 6 holding position, 7 busy. Set, it replaces `vehicle`; a row whose `size` ends
+       before it shows `vehicle` as 3 or 4. */
+    int32_t status;
 } FUSIONHUD_TeamRow;
 /* Portrait look. shape: 0 square, 1 rounded, 2 circle. background: 0 none, 1 grey, 2 HUD colour, 3 solid grey,
    4 solid HUD colour. `portrait` is the side in stage units. */
@@ -393,6 +404,9 @@ typedef struct FUSIONHUD_TeamLook {
     float portrait;
     int32_t shape, background;
     int32_t border, shadow, compact;
+    /* Nonzero: the host draws each member's equipped weapon beside the row. A look whose `size` ends before it reads
+       as 0. */
+    int32_t weapon;
 } FUSIONHUD_TeamLook;
 typedef struct FUSIONHUD_TeamSink {
     void* host;
@@ -726,6 +740,8 @@ typedef struct FUSIONHUD_RepairFrame {
     /* Nonempty localized hint opts into repairAction("barter") after discard confirmation.
        The provider closes its window and opens barter for its own vendor. */
     const char* barterLabel;
+    /* Optional confirm-panel action. A nonempty label enables repairAction("alternate") without closing. */
+    const char* alternateLabel;
 } FUSIONHUD_RepairFrame;
 
 /* ---- Inspect card (UI thread: ExamineMenu's frame) ---- */
@@ -800,9 +816,21 @@ typedef struct FUSIONHUD_InspectHintSink {
 
 /* `hide` takes the card off screen for now (the provider's own dialog shows over Inspect). */
 enum { FUSIONHUD_INSPECT_HIDE = 1u };
+/* Optional inventory-level workbench mode. Rows are copied before the next provider.
+   Primary and secondary replace the stock Activate and Rename actions. */
+typedef struct FUSIONHUD_BenchMode {
+    uint32_t size;
+    const char *corner, *header, *primary, *secondary;
+    int32_t primaryEnabled, secondaryEnabled;
+    uint32_t count;
+    const FUSIONHUD_RepairCost* costs;
+    const int32_t* tagged;
+} FUSIONHUD_BenchMode;
+
 typedef struct FUSIONHUD_InspectFrame {
     uint32_t size, set;
     int32_t hide;
+    const FUSIONHUD_BenchMode* bench;
 } FUSIONHUD_InspectFrame;
 
 /* ---- Item lists (Pip-Boy inventory, transfer window, quick loot, workbench; main thread) ---- */
