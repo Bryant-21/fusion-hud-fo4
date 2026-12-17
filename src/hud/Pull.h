@@ -23,6 +23,7 @@ namespace fusionhud::pull {
         std::uint32_t id{};
         std::string name;
         float health{};
+        bool hostileTarget{};
     };
     std::vector<Encounter> Encounters();
 
@@ -100,6 +101,7 @@ namespace fusionhud::pull {
         float portrait{56};
         int shape{}, background{};
         bool border{}, shadow{}, compact{}, weapon{};
+        float backgroundOpacity{1};
     };
     std::optional<TeamLook> TeamRows(void (*row)(void* context, const TeamRow& row), void* context);
     template <class Row>

@@ -117,10 +117,11 @@ namespace fusionhud::quickloot {
         }
 
         void ResetSearch() {
+            // Stopping an open search runs its Changed callback, which takes g_mutex itself.
+            lists::typing::Stop(lists::typing::Target::QuickLoot);
             std::lock_guard lock(g_mutex);
             g_query.clear();
             ++g_queryRevision;
-            lists::typing::Stop(lists::typing::Target::QuickLoot);
         }
 
         // Keys stay ordinary rows: a folded key leaves the native list, so taking everything would leave it behind.

@@ -82,17 +82,17 @@ namespace fusionhud::sendsettler {
             void Draw(const fusionui::FrameContext& frame) override {
                 fusionui::icons::Load(frame.d3d);
                 View view;
+                const bool keyDown = messagebox::AnswerKeyDown();
                 {
                     std::lock_guard lock(g_mutex);
                     view = g_shared.view;
-                    if (answer_.Show(g_shared.pending.session)) {
+                    if (answer_.Show(g_shared.pending.session, keyDown)) {
                         selected_ = view.question.empty() ? view.selected : 0;
                         held_.reset();
                     }
                 }
-                answer_.age += frame.deltaSeconds;
                 fusionui::fo4::BeginMenu("##fusionhud-send-settler", 0.0F, fusionui::fo4::kFo76Stage);
-                const auto pressed = sendsettler::Draw(view, selected_, answer_.Armed());
+                const auto pressed = sendsettler::Draw(view, selected_, answer_.Armed(keyDown));
                 fusionui::fo4::EndMenu();
                 if (pressed) {
                     held_ = pressed;

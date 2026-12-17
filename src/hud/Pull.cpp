@@ -66,8 +66,10 @@ namespace fusionhud::pull {
     std::vector<Encounter> Encounters() {
         std::vector<Encounter> rows;
         FUSIONHUD_EncounterSink sink{&rows, [](void* host, const FUSIONHUD_Encounter* row) {
-                                         if (codec::Readable(row))
-                                             static_cast<std::vector<Encounter>*>(host)->push_back({row->id, Copy(row->name), row->health});
+                                         if (!codec::Readable(row)) return;
+                                         const bool target = FUSIONHUD_HAS(FUSIONHUD_Encounter, row, flags) &&
+                                                             (row->flags & FUSIONHUD_ENCOUNTER_HOSTILE_TARGET);
+                                         static_cast<std::vector<Encounter>*>(host)->push_back({row->id, Copy(row->name), row->health, target});
                                      }};
         for (const auto& entry : providers::Snapshot())
             providers::Call<&P::encounters>(entry, "encounters", &sink);
@@ -567,7 +569,9 @@ namespace fusionhud::pull {
                                     if (!codec::Readable(look) || self.look) return;
                                     self.look = TeamLook{look->portrait, look->shape, look->background, look->border != 0, look->shadow != 0,
                                                          look->compact != 0,
-                                                         FUSIONHUD_HAS(FUSIONHUD_TeamLook, look, weapon) && look->weapon != 0};
+                                                         FUSIONHUD_HAS(FUSIONHUD_TeamLook, look, weapon) && look->weapon != 0,
+                                                         FUSIONHUD_HAS(FUSIONHUD_TeamLook, look, backgroundOpacity) && std::isfinite(look->backgroundOpacity)
+                                                             ? std::clamp(look->backgroundOpacity, 0.0F, 1.0F) : 1.0F};
                                 }};
         for (const auto& entry : providers::Snapshot())
             providers::Call<&P::team>(entry, "team", &sink);

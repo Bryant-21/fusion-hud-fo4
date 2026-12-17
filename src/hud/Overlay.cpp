@@ -348,6 +348,7 @@ private:
             look.shadow = shape->shadow;
             look.compact = shape->compact;
             look.weapon = shape->weapon;
+            look.backgroundOpacity = shape->backgroundOpacity;
             const auto hudTile = [&](int a) { return (palette.hud & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a) << IM_COL32_A_SHIFT); };
             switch (shape->background) {
             case 1: look.background = IM_COL32(128, 128, 128, 90); break;

@@ -188,21 +188,19 @@ namespace fusionhud::messagebox {
                 fusionui::icons::Load(frame.d3d);
                 View view;
                 bool cancellable{}, usePanel{};
+                const bool keyDown = AnswerKeyDown();
                 {
                     std::lock_guard lock(g_mutex);
-                    if (g_shared.session != session_) {
-                        session_ = g_shared.session;
+                    if (answer_.Show(g_shared.session, keyDown)) {
                         selected_ = 0;
                         held_ = -1;
-                        age_ = 0;
                     }
                     view = g_shared.view;
                     cancellable = g_shared.cancellable;
                     usePanel = g_shared.usePanel;
                     if (usePanel) panel_ = g_shared.panel;
                 }
-                age_ += frame.deltaSeconds;
-                const bool armed = age_ >= kArmSeconds && pressed_ != session_;
+                const bool armed = answer_.Armed(keyDown);
                 fusionui::fo4::BeginMenu("##fusionhud-examine-confirm", 0.0F, fusionui::fo4::kFo76Stage);
                 int pressed = -1;
                 if (usePanel) {
@@ -212,20 +210,18 @@ namespace fusionhud::messagebox {
                 fusionui::fo4::EndMenu();
                 if (pressed >= 0) {
                     held_ = pressed;
-                    pressed_ = session_;
+                    answer_.Press();
                 }
                 if (held_ < 0 || AnswerKeyDown()) return;
                 std::lock_guard lock(g_mutex);
-                if (g_shared.session == session_) g_shared.press = held_;
+                if (g_shared.session == answer_.session) g_shared.press = held_;
                 held_ = -1;
             }
 
         private:
-            std::uint64_t session_{};
-            std::uint64_t pressed_{};
+            Answer answer_;
             int held_{-1};
             int selected_{};
-            float age_{};
             Panel panel_;
         };
         Box g_box;

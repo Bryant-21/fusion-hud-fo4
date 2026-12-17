@@ -160,6 +160,8 @@ namespace fusionhud::inspect {
     void CompareDamage(std::vector<SourceRow>& rows, std::span<const std::pair<int, double>> original);
     // A recipe has no item to compare with, yet FO4 rates its rows against the equipped weapon or nothing.
     void ClearComparison(std::vector<SourceRow>& rows);
+    // FO4 gives a description row per effect and its ItemCard shows only the last: Addictol's cures all read "HP".
+    void KeepLastDescription(std::vector<SourceRow>& rows);
 
     // What Survival reads off an aid item (HC_ManagerScript); the stages run 0 (fed, hydrated) to 5.
     struct Sustenance {

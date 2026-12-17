@@ -195,6 +195,7 @@ namespace fusionui::screens::hud {
         ImU32 background = 0;
         bool border = false, shadow = false, compact = false;
         bool weapon = false;  // each member's TeamMember::weapon beside the row
+        float backgroundOpacity = 1.0F;  // scales `background` and the shadow tile
     };
     // Rows stacked upward from the HP bar, left edge.
     void TeamRows(std::span<const TeamMember> team, const Palette& palette, float alpha, const TeamLook& look = {});

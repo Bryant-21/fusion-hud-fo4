@@ -73,6 +73,11 @@ namespace fusionui::styles::inventory {
                                    : std::string{};
             if (!parts.empty()) height += WrappedHeight(13, width - 20, parts);
             const bool fo4 = FamilyNow() == Family::Fallout4;
+            const float titleRoom = width - 2 * shownColumns * kColumn - (loot.chilled ? 48 : 0);
+            const auto title = fusionhud::quicklootlayout::FitTitle(loot.title, titleRoom,
+                                                                    [](std::string_view text, float scale) { return TextWidth(20 * scale, text, true); });
+            // A smaller title keeps its baseline; a second line goes above it, and the frame grows up to hold it.
+            const float titleSize = 20 * title.scale, titleY = top + 20 - titleSize, raised = (titleSize + 5) * static_cast<float>(title.lines.size() - 1);
             // FO4's frame closes under the carry-weight line; its hints sit below it, the other games' inside.
             height += fo4 ? 22.0F : 45.0F;
             if (!loot.framed) {
@@ -86,10 +91,12 @@ namespace fusionui::styles::inventory {
                     Line(side, top + 32, side, top + 42, ink, 2);
                     Line(side, top + height - 10, side, top + height, ink, 2);
                 }
-            } else frames::Panel(x - 10, top - 8, width + 20, height + 8, ink);
-            const float titleRoom = width - 2 * shownColumns * kColumn - (loot.chilled ? 48 : 0);
-            Text(x + width / 2, top, 20, loot.title, ink, Align::Center, true, titleRoom);
-            if (loot.chilled) Icon("damage.cold", x + width / 2 + std::min(titleRoom, TextWidth(20, loot.title, true)) / 2 + 14, top + 12, 17, ink);
+            } else frames::Panel(x - 10, top - 8 - raised, width + 20, height + 8 + raised, ink);
+            for (std::size_t i = 0; i < title.lines.size(); ++i)
+                Text(x + width / 2, titleY - (titleSize + 5) * static_cast<float>(title.lines.size() - 1 - i), titleSize, title.lines[i], ink, Align::Center,
+                     true, titleRoom);
+            if (loot.chilled)
+                Icon("damage.cold", x + width / 2 + std::min(titleRoom, TextWidth(titleSize, title.lines.back(), true)) / 2 + 14, titleY + titleSize * 0.6F, 17, ink);
             float headingRight = x + width - 8;
             if (valueColumn) {
                 Text(headingRight, top + 16, 11, !loot.headings[1].empty() ? loot.headings[1] : fusionhud::i18n::Text("$ItemInfo_VAL", "VAL"), ink,

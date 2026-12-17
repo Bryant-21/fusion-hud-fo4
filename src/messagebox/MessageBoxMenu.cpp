@@ -101,17 +101,17 @@ namespace fusionhud::messagebox {
                 fusionui::DrawsHud();
                 fusionui::icons::Load(frame.d3d);
                 View view;
+                const bool keyDown = AnswerKeyDown();
                 {
                     std::lock_guard lock(g_mutex);
-                    if (answer_.Show(g_shared.pending.session)) {
+                    if (answer_.Show(g_shared.pending.session, keyDown)) {
                         selected_ = 0;
                         held_ = -1;
                     }
                     view = g_shared.view;
                 }
-                answer_.age += frame.deltaSeconds;
                 fusionui::fo4::BeginMenu("##fusionhud-message-box", 0.0F, fusionui::fo4::kFo76Stage);
-                const int pressed = messagebox::Draw(view, selected_, answer_.Armed(), CancelButton(view.buttons));
+                const int pressed = messagebox::Draw(view, selected_, answer_.Armed(keyDown), CancelButton(view.buttons));
                 fusionui::fo4::EndMenu();
                 if (pressed >= 0) {
                     held_ = pressed;

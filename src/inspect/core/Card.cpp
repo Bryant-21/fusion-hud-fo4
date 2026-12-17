@@ -220,6 +220,11 @@ namespace fusionhud::inspect {
         }
     }
 
+    void KeepLastDescription(std::vector<SourceRow>& rows) {
+        auto left = std::ranges::count_if(rows, &SourceRow::description);
+        std::erase_if(rows, [&](const SourceRow& row) { return row.description && --left > 0; });
+    }
+
     SustenanceChange SustenanceOf(const Sustenance& item) {
         // The script floors, raises a gain to the stage's least and caps it.
         const auto change = [&](double share) { return static_cast<int>(std::floor(item.price * share)); };

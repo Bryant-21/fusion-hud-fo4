@@ -22,6 +22,8 @@ namespace fusionhud::codec {
     template <class T>
     inline constexpr std::size_t kBaseSize = sizeof(T);
     template <>
+    inline constexpr std::size_t kBaseSize<FUSIONHUD_Encounter> = offsetof(FUSIONHUD_Encounter, flags);
+    template <>
     inline constexpr std::size_t kBaseSize<FUSIONHUD_CompassPoint> = offsetof(FUSIONHUD_CompassPoint, label);
     template <>
     inline constexpr std::size_t kBaseSize<FUSIONHUD_RepairStat> = offsetof(FUSIONHUD_RepairStat, resistanceType);

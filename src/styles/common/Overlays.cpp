@@ -11,6 +11,7 @@
 #include "styles/fo76/HudExtras.h"
 #include "hud/UiText.h"
 #include "styles/starfield/Palette.h"
+#include "styles/RecordBox.h"
 
 #include <algorithm>
 #include <array>
@@ -446,14 +447,20 @@ namespace fusionui::styles::overlays {
                 const float y = bottom - side - row * static_cast<float>(team.size() - i - 1);
                 const auto ink = Fade(member.downed ? WarningInk(palette) : uicolors::Color(uicolors::Role::Friendly, palette.hud), alpha);
                 const float rounding = look.shape == TeamLook::Shape::Circle ? side / 2 : look.shape == TeamLook::Shape::Rounded ? 5.0F : 0;
-                if (look.shadow) kit::Canvas()->AddRectFilled(At(x + 2, y + 2), At(x + side + 2, y + side + 2), Fade(IM_COL32_BLACK, alpha * 0.7F), Px(rounding));
-                if (look.background) kit::Canvas()->AddRectFilled(At(x, y), At(x + side, y + side), Fade(look.background, alpha), Px(rounding));
+                // Without a tile the shadow is the portrait's own cut-out, so "none" leaves no square behind it.
+                if (look.shadow && look.background)
+                    kit::Canvas()->AddRectFilled(At(x + 2, y + 2), At(x + side + 2, y + side + 2), Fade(IM_COL32_BLACK, alpha * 0.7F * look.backgroundOpacity), Px(rounding));
+                else if (look.shadow && member.portrait)
+                    kit::Canvas()->AddImageRounded(member.portrait, At(x + 2, y + 2), At(x + side + 2, y + side + 2), {0, 0}, {1, 1},
+                                                   Fade(IM_COL32_BLACK, alpha * 0.7F), Px(rounding));
+                if (look.background) kit::Canvas()->AddRectFilled(At(x, y), At(x + side, y + side), Fade(look.background, alpha * look.backgroundOpacity), Px(rounding));
                 Image(member.portrait, x, y, side, side, alpha, rounding);
                 if (!member.portrait) Icon(member.downed ? "hud.revive" : "compass.teammate", x + side / 2, y + side / 2, side * 0.7F, ink);
                 if (look.border) kit::Canvas()->AddRect(At(x, y), At(x + side, y + side), ink, Px(rounding), 0, Px(1));
                 const float tx = x + side + 9, width = look.compact ? 45.0F : 175.0F;
                 if (!look.compact) {
-                    Text(tx, y - 2, 15, member.name, ink, Align::Left, true, 140);
+                    const auto title = member.downed ? ink : Fade(fusionui::fo76::theme::HudTint(fusionui::fo76::theme::Gold, palette.hud), alpha);
+                    Text(tx, y - 2, 15, member.name, title, Align::Left, true, 140);
                     if (member.level >= 0) Text(tx + 172, y - 2, 12, std::to_string(member.level), ink, Align::Right);
                     Text(tx, y + 17, 11, member.subtitle, ink, Align::Left, false, 160);
                 }
@@ -802,7 +809,7 @@ namespace fusionui::styles::overlays {
             kit::Canvas()->AddRect(At(x, y), At(x + width, y + height), ink, 0, 0, Px(1.5F));
             Text(x + width / 2, y + height / 2 - 8, 14, fusionhud::i18n::Text("$FusionHUD_VaultBoyCaps", "VAULT BOY"), ink, Align::Center, true, width);
         } else {
-            Box(x, y, width, height, IM_COL32(0, 0, 0, 1));  // all but invisible; it records the slot's box
+            fusionhud::styles::RecordBox(kit::Canvas(), At(x, y), At(x + width, y + height));
         }
         if (left && (slot.playing || slot.preview)) ReserveNotice(y + height + 8, anchors.questGroup);
         // The game puts its movie in this box on any frame it lays the box out, playing or not; a classic notice keyed

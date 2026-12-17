@@ -8,6 +8,7 @@
 #include "styles/fo76/HudWidgets.h"
 #include "hud/UiText.h"
 #include "core/FusionCoreRules.h"
+#include "styles/RecordBox.h"
 
 #include <array>
 #include <format>
@@ -520,7 +521,7 @@ namespace fusionui::fo76::hud {
         const float kTop = core::hud::styles::kFo76VaultBoyTop + drop - core::hud::styles::Fo76BannerLift(fo4::hud::layout::CurrentFamily());
         constexpr float kHeight = core::hud::styles::kFo76VaultBoyHeight;
         constexpr float kWidth = kHeight * 550 / 400, kLeft = 960 - kWidth / 2;
-        if (!slot.preview) return Box(kLeft, kTop, kLeft + kWidth, kTop + kHeight, IM_COL32(0, 0, 0, 1));  // records the slot's box
+        if (!slot.preview) return fusionhud::styles::RecordBox(fo4::Canvas(), fo4::Stage(kLeft, kTop), fo4::Stage(kLeft + kWidth + 1, kTop + kHeight + 1));
         const auto ink = Fade(Tint(kCream, palette), alpha);
         Panel(kLeft, kTop, kLeft + kWidth, kTop + kHeight, 0, ink);
         Field(960, kTop + kHeight / 2 - 14, 24, fusionhud::i18n::Text("$FusionHUD_VaultBoyCaps", "VAULT BOY"), ink, true, Align::Center, kDrop);

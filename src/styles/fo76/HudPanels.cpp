@@ -8,12 +8,14 @@
 #include "styles/fo76/HudWidgets.h"
 #include "styles/fo76/RewardTimelines.h"
 #include "core/OverlayStyles.h"
+#include "core/QuickLootLayout.h"
 #include "styles/HudWidgets.h"
 #include "styles/CurrencyColors.h"
 #include "styles/Frames.h"
 #include "screens/Fallback.h"
 #include "core/HintBarMirror.h"
 #include "hud/UiText.h"
+#include "styles/RecordBox.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -121,7 +123,7 @@ namespace fusionui::fo76::hud {
             slot.textTop = place.textTop;
             if (place.side > 0) {
                 const auto min = fo4::Stage(kCentre - place.side / 2, place.modelTop), max = fo4::Stage(kCentre + place.side / 2, place.modelTop + place.side);
-                fo4::Canvas()->AddRectFilled(min, max, IM_COL32(0, 0, 0, 1));  // all but invisible; it adds the model to the part's box
+                fusionhud::styles::RecordBox(fo4::Canvas(), min, max);
                 slot.frame = ImGui::GetFrameCount();
                 slot.box = {min.x, min.y, max.x, max.y};
             }
@@ -371,12 +373,14 @@ namespace fusionui::fo76::hud {
                 });
             };
             if (pictures) {
-                if (look.shadow)
-                    ShadowLayers(kShadow, alpha, [&](ImVec2 o, ImU32 c) {
-                        list->AddRectFilled({fo4::Stage(px0, py0).x + o.x, fo4::Stage(px0, py0).y + o.y}, {fo4::Stage(px1, py1).x + o.x, fo4::Stage(px1, py1).y + o.y},
-                                            c, fo4::Px(rounding));
+                // Without a tile the shadow is the portrait's own cut-out, so "none" leaves no square behind it.
+                if (look.shadow && (look.background || member.portrait))
+                    ShadowLayers(kShadow, look.background ? alpha * look.backgroundOpacity : alpha, [&](ImVec2 o, ImU32 c) {
+                        const ImVec2 a{fo4::Stage(px0, py0).x + o.x, fo4::Stage(px0, py0).y + o.y}, b{fo4::Stage(px1, py1).x + o.x, fo4::Stage(px1, py1).y + o.y};
+                        if (look.background) list->AddRectFilled(a, b, c, fo4::Px(rounding));
+                        else list->AddImageRounded(member.portrait, a, b, {0, 0}, {1, 1}, c, fo4::Px(rounding));
                     });
-                if (look.background) list->AddRectFilled(fo4::Stage(px0, py0), fo4::Stage(px1, py1), Fade(look.background, alpha), fo4::Px(rounding));
+                if (look.background) list->AddRectFilled(fo4::Stage(px0, py0), fo4::Stage(px1, py1), Fade(look.background, alpha * look.backgroundOpacity), fo4::Px(rounding));
                 if (member.portrait)
                     list->AddImageRounded(member.portrait, fo4::Stage(px0, py0), fo4::Stage(px1, py1), {0, 0}, {1, 1}, Fade(IM_COL32_WHITE, alpha),
                                           fo4::Px(rounding));
@@ -417,11 +421,12 @@ namespace fusionui::fo76::hud {
                 Icon("hud.team.link", iconX, top + 10.5F, 16, color, alpha, kDrop);
             }
             status(iconX, top + 33, 14);
-            Caps(textX, top + 4, 15, member.name, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
+            const auto title = member.downed ? color : Tint(kGold, palette);
+            Caps(textX, top + 4, 15, member.name, Fade(title, alpha), false, Align::Left, 0.0F, kDrop);
             float x = textX + CapsWidth(15, member.name) + 8;
             if (member.level >= 0) {
                 const auto level = std::format("[{}]", member.level);
-                Caps(x, top + 4, 15, level, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
+                Caps(x, top + 4, 15, level, Fade(title, alpha), false, Align::Left, 0.0F, kDrop);
                 x += CapsWidth(15, level) + 6;
                 if (member.levelUp) {
                     Box(x, top + 3, x + 15, top + 18, Fade(color, alpha));
@@ -499,9 +504,15 @@ namespace fusionui::fo76::hud {
         const bool columns = count > 0;
         const float wide = kColumn * static_cast<float>(count), panelRight = kRight + wide, columnsRight = 1405 + wide;
         const float mark = loot.chilled ? 26.0F : 0.0F;
-        const auto title = Ellipsize(Upper(loot.title), kRowCap, (columns ? columnsRight - wide - 8 : kRight) - 1033 - mark, true);
-        Caps(1033, top, kRowCap, title, Fade(tint(kGold), alpha), true, Align::Left, 0.0F, kDrop);
-        if (loot.chilled) Icon("damage.cold", 1033 + CapsWidth(kRowCap, title, true) + 16, top + kRowCap / 2, 20, tint(kGold), alpha, kDrop);
+        const auto title = fusionhud::quicklootlayout::FitTitle(Upper(loot.title), (columns ? columnsRight - wide - 8 : kRight) - 1033 - mark,
+                                                                [&](std::string_view text, float scale) { return CapsWidth(kRowCap * scale, text, true); });
+        // A smaller title keeps its baseline; a second line goes above it.
+        const float titleCap = kRowCap * title.scale, lastTop = top + kRowCap - titleCap;
+        for (std::size_t i = 0; i < title.lines.size(); ++i)
+            Caps(1033, lastTop - (titleCap + 7) * static_cast<float>(title.lines.size() - 1 - i), titleCap, title.lines[i], Fade(tint(kGold), alpha), true,
+                 Align::Left, 0.0F, kDrop);
+        if (loot.chilled)
+            Icon("damage.cold", 1033 + CapsWidth(titleCap, title.lines.back(), true) + 16, lastTop + titleCap / 2, 20, tint(kGold), alpha, kDrop);
         if (columns) {
             const std::array<std::string, 3> stock{fusionhud::i18n::Text("$ItemInfo_WT", "WT"), fusionhud::i18n::Text("$ItemInfo_VAL", "VAL"), "V/W"};
             for (int c = 0; c < count; ++c) {

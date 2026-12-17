@@ -1,7 +1,7 @@
 #pragma once
 // The message box's text and list rules. The stock MessageBoxMenu has no cancel; this one's Esc / B presses the button
-// that backs out (CancelButton). The first frames after a message appears ignore Accept, as the stock list's
-// disableInput does, so the key that raised the box doesn't also answer it.
+// that backs out (CancelButton). A key already down when a message appears answers nothing until it comes up, so the
+// key that raised the box doesn't also answer it, while a fresh confirm goes straight through as in the stock box.
 #include "core/HintBarMirror.h"
 #include "fusionui/PadText.h"
 
@@ -171,18 +171,23 @@ namespace fusionhud::messagebox {
     }
 
     // One answer per message. The stock menu stays open while the engine shows its next queued message, so each new
-    // message (session) re-arms after kArmSeconds; only the message already answered stays disarmed.
+    // message (session) arms again; only the message already answered stays disarmed. `keyDown`: an answer key is down
+    // (AnswerKeyDown). One down as the message appears is the key that raised it (Scrap's R, a held E): the message arms
+    // once it comes up. A timed window instead dropped fast confirms, and scrapping a pile of junk waited on every box.
     struct Answer {
         std::uint64_t session{};
         std::uint64_t answered{};
-        float age{};
-        bool Show(std::uint64_t next) {
+        bool waiting{};
+        bool Show(std::uint64_t next, bool keyDown) {
             if (next == session) return false;
             session = next;
-            age = 0;
+            waiting = keyDown;
             return true;
         }
-        bool Armed() const { return age >= kArmSeconds && answered != session; }
+        bool Armed(bool keyDown) {
+            waiting = waiting && keyDown;
+            return !waiting && answered != session;
+        }
         void Press() { answered = session; }
     };
 

@@ -61,7 +61,7 @@ namespace fusionhud::settingsmenu {
     }
 
     void Register() {
-        fusionui::Register(page, {.name = "FusionHUDSettings", .settings = true, .settingsLabel = "Fusion HUD",
+        fusionui::Register(page, {.name = "FusionHUDSettings", .settings = true, .settingsLabel = "HUD",
                                   .settingsIcon = fusionui::modern::icon::Hud, .settingsCategory = "Fusion",
                                   .settingsReset = [] { settings::Reset(); }});
         const auto index = settingsview::SettingsIndex();

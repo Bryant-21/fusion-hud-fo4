@@ -744,9 +744,10 @@ RE::NiPointer<RE::Actor> HealthTarget()
     return reference ? RE::NiPointer<RE::Actor>{reference->As<RE::Actor>()} : nullptr;
 }
 
-void RefreshCombatMeters(RE::PlayerCharacter* player, std::uint64_t token)
+bool RefreshCombatMeters(RE::PlayerCharacter* player, std::uint64_t token)
 {
     CombatMeters next;
+    bool hostileTarget = false;
     if (player && healthEnabled) {
         const auto* values = RE::ActorValue::GetSingleton();
         const auto addEncounter = [&](RE::Actor* actor, bool boss) {
@@ -757,8 +758,10 @@ void RefreshCombatMeters(RE::PlayerCharacter* player, std::uint64_t token)
             if (maximum > 0 && std::isfinite(current) && std::isfinite(maximum))
                 next.encounters.push_back({actor->formID, actor->GetDisplayFullName(), std::clamp(current / maximum, 0.0F, 1.0F)});
         };
-        for (auto& bar : pull::Encounters())
+        for (auto& bar : pull::Encounters()) {
+            hostileTarget |= bar.hostileTarget;
             if (next.encounters.size() < 3) next.encounters.push_back({bar.id, std::move(bar.name), std::clamp(bar.health, 0.0F, 1.0F)});
+        }
         const auto vehicle = [](const FUSIONHUD_Actor& info) {
             return info.set & FUSIONHUD_ACTOR_VEHICLE && std::isfinite(info.vehicleHealth) ? std::clamp(info.vehicleHealth, 0.0F, 1.0F) : -1.0F;
         };
@@ -782,7 +785,9 @@ void RefreshCombatMeters(RE::PlayerCharacter* player, std::uint64_t token)
         }
     }
     std::scoped_lock lock(combatMutex);
-    if (token == epoch && loaded) combatMeters = std::move(next);
+    if (token != epoch || !loaded) return false;
+    combatMeters = std::move(next);
+    return hostileTarget;
 }
 
 const RE::BSScript::Variable* ScriptVariable(const RE::BSScript::Object& object, const char* name)
@@ -1499,7 +1504,8 @@ void Sample(std::uint64_t token)
         weaponReticle = picked;
     }
     const bool aiming = crosshairEnabled && token == epoch && weaponData && player->GetWeaponMagicDrawn();
-    if (aiming && CrosshairOnHostile(*player, *weaponData)) hostileUntil = now + std::chrono::milliseconds(300);
+    const bool hostileTarget = RefreshCombatMeters(player, token);
+    if (aiming && (hostileTarget || CrosshairOnHostile(*player, *weaponData))) hostileUntil = now + std::chrono::milliseconds(300);
     crosshairHostile = aiming && now < hostileUntil;
     bool mine{};
     RE::TESObjectWEAP* explosive{};
@@ -1515,7 +1521,6 @@ void Sample(std::uint64_t token)
         explosiveRuns = std::move(runs);
     }
     RefreshEffects(player);
-    RefreshCombatMeters(player, token);
     if (token == epoch && player) {
         const auto* values = RE::ActorValue::GetSingleton();
         auto* gameSettings = RE::GameSettingCollection::GetSingleton();

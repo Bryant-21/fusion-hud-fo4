@@ -52,11 +52,14 @@ typedef struct FUSIONHUD_Status {
 } FUSIONHUD_Status;
 
 /* A boss health bar under the compass (up to three; the first shows). */
+enum { FUSIONHUD_ENCOUNTER_HOSTILE_TARGET = 1u };
 typedef struct FUSIONHUD_Encounter {
     uint32_t size;
     uint32_t id;
     const char* name;
     float health;
+    /* Full-width so an older row's trailing padding cannot be read as flags. */
+    uint64_t flags;
 } FUSIONHUD_Encounter;
 typedef struct FUSIONHUD_EncounterSink {
     void* host;
@@ -407,6 +410,9 @@ typedef struct FUSIONHUD_TeamLook {
     /* Nonzero: the host draws each member's equipped weapon beside the row. A look whose `size` ends before it reads
        as 0. */
     int32_t weapon;
+    /* 0-1, multiplies the alpha of the tile behind each portrait and of its drop shadow. A look whose `size` ends
+       before it reads as 1. */
+    float backgroundOpacity;
 } FUSIONHUD_TeamLook;
 typedef struct FUSIONHUD_TeamSink {
     void* host;
@@ -1457,6 +1463,10 @@ typedef const FUSIONHUD_Api* (*FUSIONHUD_GetApiFn)(void);
    screen pixels, in the calling client's style and the player's HUD layout. From a Fusion UI client's Draw only. */
 #define FUSIONHUD_QUICK_LOOT_PLACE "FUSIONHUD_QuickLootPlace"
 typedef void (*FUSIONHUD_QuickLootPlaceFn)(float* x, float* y);
+
+/* Confirm player damage to a non-actor vehicle. Any thread. Optional on older HUDs. */
+#define FUSIONHUD_VEHICLE_HIT "FUSIONHUD_VehicleHit"
+typedef void (*FUSIONHUD_VehicleHitFn)(void);
 
 #ifdef __cplusplus
 }

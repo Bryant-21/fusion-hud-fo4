@@ -166,6 +166,7 @@ namespace fusionhud::inspect {
                 Value row;
                 if (info.GetElement(i, &row) && row.IsObject()) rows.push_back(ReadRow(row));
             }
+            KeepLastDescription(rows);
             return rows;
         }
 

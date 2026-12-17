@@ -75,6 +75,12 @@ public:
 Watch watch;
 }
 
+extern "C" __declspec(dllexport) void FUSIONHUD_VehicleHit()
+{
+    std::scoped_lock lock(mutex);
+    clock.Hit(Now(), false, false);
+}
+
 void Install()
 {
     auto* hitSource = RE::TESHitEvent::GetEventSource();

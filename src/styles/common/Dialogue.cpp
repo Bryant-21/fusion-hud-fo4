@@ -4,6 +4,7 @@
 #include "fusionui/fo4/Hud.h"
 #include "fusionui/fo76/Theme.h"
 #include "hud/UiText.h"
+#include "styles/RecordBox.h"
 
 #include <algorithm>
 #include <array>
@@ -454,7 +455,7 @@ namespace fusionhud::dialogue {
         constexpr float kHintGap = 14, kHintHeight = 30;
         // The piece scales about the box it drew, so that box stays the same with the panel hidden, shown or scrolled
         // (a line cut off at the top edge still counts whole).
-        Box(box.x, box.y - 8, box.width, box.height + 8 + kHintGap + kHintHeight, IM_COL32(0, 0, 0, 1));
+        fusionhud::styles::RecordBox(kit::Canvas(), At(box.x, box.y - 8), At(box.x + box.width, box.y + box.height + kHintGap + kHintHeight));
         bool over = false;
         if (history.shown) {
             std::vector<float> heights;
