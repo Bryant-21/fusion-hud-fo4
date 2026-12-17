@@ -3,6 +3,7 @@
 #include "lists/AreaLoot.h"
 #include "lists/InventoryEntry.h"
 #include "lists/ItemSorter.h"
+#include "lists/RowIcon.h"
 #include "lists/Parts.h"
 #include "lists/Typing.h"
 #include "GameIDs.h"
@@ -298,10 +299,11 @@ namespace fusionhud::quickloot {
             row.ammo = card.ammo;
             row.ammoCount = card.ammoCount;
             if (enhanced && options.icons) {
-                const auto tag = provided.art.empty() ? itemsorter::IconKey(item.object, sorted) : std::string{};
-                row.iconKey = !tag.empty() ? tag : provided.art.empty() ? itemicons::Key(*item.object, extra) : provided.art;
-                if (provided.art.empty() && tag.empty())
+                row.iconKey = lists::PreferredRowIcon(*item.object, sorted, provided);
+                if (row.iconKey.empty()) {
+                    row.iconKey = itemicons::Key(*item.object, extra);
                     shown.push_back({item.object, RE::BSTSmartPointer<RE::ExtraDataList>{const_cast<RE::ExtraDataList*>(extra)}});
+                }
                 row.glyph = itemsorter::GlyphOf(item.object, sorted);
             }
             if (options.favoriteNumbers) row.favoriteKey = lists::FavoriteKey(extra);

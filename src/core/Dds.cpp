@@ -211,6 +211,11 @@ namespace fusionhud::images {
     }
 
     std::optional<Rgba> DecodeDds(std::span<const std::uint8_t> file) {
+        if (file.size() < 128) return std::nullopt;
+        return DecodeDdsRegion(file, 0, 0, U32(file, 16), U32(file, 12));
+    }
+
+    std::optional<Rgba> DecodeDdsRegion(std::span<const std::uint8_t> file, unsigned x0, unsigned y0, unsigned w, unsigned h) {
         if (file.size() < 128 || std::memcmp(file.data(), "DDS ", 4) != 0) return std::nullopt;
         const auto height = U32(file, 12), width = U32(file, 16), flags = U32(file, 80), fourCC = U32(file, 84);
         if (!width || !height || width > kMaxSide || height > kMaxSide) return std::nullopt;
@@ -256,11 +261,13 @@ namespace fusionhud::images {
         // Before the image is allocated: a header alone could ask for a gigabyte.
         if (format == Format::Masks ? file.size() - offset < bytes * width * height : (file.size() - offset) / blockBytes < blocksWide * blocksHigh)
             return std::nullopt;
-        Rgba image{static_cast<int>(width), static_cast<int>(height), std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+        if (!w || !h || x0 >= width || y0 >= height || w > width - x0 || h > height - y0) return std::nullopt;
+        Rgba image{static_cast<int>(w), static_cast<int>(h), std::vector<std::uint8_t>(static_cast<std::size_t>(w) * h * 4)};
         if (format == Format::Masks) {
-            for (std::size_t i = 0; i < static_cast<std::size_t>(width) * height; ++i) {
+            for (std::size_t i = 0; i < static_cast<std::size_t>(w) * h; ++i) {
                 std::uint32_t pixel = 0;
-                std::memcpy(&pixel, file.data() + offset + i * bytes, bytes);
+                const auto source = (y0 + i / w) * width + x0 + i % w;
+                std::memcpy(&pixel, file.data() + offset + source * bytes, bytes);
                 auto* out = image.pixels.data() + i * 4;
                 const bool rgb = masks.r || masks.g || masks.b;
                 out[0] = static_cast<std::uint8_t>(masks.r ? Channel(pixel, masks.r) : rgb ? 0 : 255);
@@ -271,8 +278,8 @@ namespace fusionhud::images {
             return image;
         }
         std::uint8_t pixels[64];
-        for (std::size_t by = 0; by < blocksHigh; ++by)
-            for (std::size_t bx = 0; bx < blocksWide; ++bx) {
+        for (std::size_t by = y0 / 4; by < (y0 + h + 3) / 4; ++by)
+            for (std::size_t bx = x0 / 4; bx < (x0 + w + 3) / 4; ++bx) {
                 const auto* block = file.data() + offset + (by * blocksWide + bx) * blockBytes;
                 switch (format) {
                     case Format::Bc1: Bc1(block, pixels, true); break;
@@ -304,7 +311,8 @@ namespace fusionhud::images {
                 for (int y = 0; y < 4; ++y)
                     for (int x = 0; x < 4; ++x) {
                         const std::size_t px = bx * 4 + x, py = by * 4 + y;
-                        if (px < width && py < height) std::memcpy(image.pixels.data() + (py * width + px) * 4, pixels + (y * 4 + x) * 4, 4);
+                        if (px - x0 < w && py - y0 < h)
+                            std::memcpy(image.pixels.data() + ((py - y0) * w + px - x0) * 4, pixels + (y * 4 + x) * 4, 4);
                     }
             }
         return image;
