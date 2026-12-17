@@ -416,6 +416,7 @@ namespace fusionhud::inspect {
         item.description.clear();
         for (const auto& line : card.effects) {
             // The card shows an item's description inside it, its lines joined by spaces.
+            if (line.text.find_first_not_of(" \t\r\n") == std::string::npos) continue;
             if (line.description) item.description += (item.description.empty() ? "" : " ") + line.text;
             else item.effects.push_back({line.text, line.stars});
         }
@@ -485,6 +486,11 @@ namespace fusionhud::inspect {
                     break;
             }
         }
+        std::erase_if(item.stats, [](const auto& stat) {
+            return stat.label.find_first_not_of(" \t\r\n") == std::string::npos &&
+                   stat.value.find_first_not_of(" \t\r\n") == std::string::npos &&
+                   stat.labelIcon.empty() && stat.valueIcon.empty() && !stat.compare && stat.delta.text.empty();
+        });
     }
 
     std::uint32_t PadButton(std::string_view xenon) {

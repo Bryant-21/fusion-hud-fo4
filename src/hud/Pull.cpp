@@ -199,7 +199,7 @@ namespace fusionhud::pull {
     }
 
     Overlays Advance(const FUSIONHUD_Tick& tick) {
-        itemicons::Tick();
+        itemicons::Tick(tick.gameplay != 0);
         // Every provider advances (its queues age), but each slot takes the first claim, copied immediately.
         Overlays merged;
         std::uint32_t claimed{};

@@ -17,6 +17,8 @@ namespace fusionhud::itemicons {
     // attachments.
     const fusionframework::icons::Icon* ForForm(std::uint32_t formID, bool weapons = true);
     Runs ListRuns(std::uint32_t formID, bool weapons = true);
+    std::string_view FixedListArt(const RE::TESBoundObject& item);
+    std::string ListArtKey(std::string_view art);
     // `request` queues the render the key needs. Any thread.
     std::string Key(RE::TESBoundObject& item, const RE::ExtraDataList* extra, bool request = true);
     struct Lookup {
@@ -24,6 +26,7 @@ namespace fusionhud::itemicons {
         bool pending{};
         Runs runs;
     };
+    void AfterLoad();
     std::string GlyphKey(std::string_view name);
     // Any thread.
     Lookup Find(std::string_view key, int grid = fusionframework::icons::kListIconSize);
@@ -37,7 +40,7 @@ namespace fusionhud::itemicons {
     // Any thread. Drops every rendered icon, so each is drawn again when next shown.
     void Rebuild();
     // Main thread, each HUD or list frame.
-    void Tick();
+    void Tick(bool gameplay = false);
     // Any thread. While true the icon renderer drives the engine's inventory 3D: a 3D preview on screen meanwhile
     // flickered with each render and lost its model when the renderer closed, so previews wait for it.
     bool Rendering();

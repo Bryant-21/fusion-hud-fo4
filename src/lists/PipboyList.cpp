@@ -3,8 +3,10 @@
 #include "lists/Parts.h"
 #include "lists/Typing.h"
 #include "lists/ItemSorter.h"
+#include "lists/RowIcon.h"
 #include "core/FolderRules.h"
 #include "core/InventoryRows.h"
+#include "core/HoverCardRules.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "hud/ItemIcons.h"
 #include "hud/ItemTint.h"
@@ -69,10 +71,11 @@ namespace fusionhud::pipboylist {
             const auto provided = pull::ItemRowOf(subject);
             if (options.icons) {
                 // No render request here: rows are read for the whole list; listIcon asks for the rows on screen.
-                const auto tagIcon = provided.art.empty() ? itemsorter::IconKey(object, sorted) : std::string{};
-                const auto key = !tagIcon.empty() ? tagIcon : provided.art.empty() ? itemicons::Key(*object, extra, false) : provided.art;
+                auto key = lists::PreferredRowIcon(*object, sorted, provided);
+                if (key.empty()) key = itemicons::Key(*object, extra, false);
+                if (key.empty()) key = itemicons::GlyphKey(itemsorter::ClassArt(itemsorter::GlyphOf(object, sorted)));
                 row.SetMember("icon", Value(key.c_str()));
-                row.SetMember("iconForm", Value(object->formID));
+                row.SetMember("iconForm", Value(static_cast<double>(object->formID)));
                 // [General] sIconColors: the category colour as 0xRRGGBB; none keeps the row's ink.
                 if (const auto tint = itemtint::Colored() ? itemtint::OfGlyph(itemsorter::GlyphOf(object, sorted)) : 0)
                     row.SetMember("tint", Value(FlashRgb(tint)));
@@ -120,6 +123,34 @@ namespace fusionhud::pipboylist {
             return row;
         }
 
+        // The movie can see the new row before sortedItems contains its node.
+        std::uint32_t RestoreRow(const Value& hint, lists::PipboyRow& row) {
+            if (hint.GetArraySize() != 3) return 0;
+            std::uint32_t fields[3]{};
+            for (std::uint32_t i = 0; i < 3; ++i) {
+                Value v;
+                if (!hint.GetElement(i, &v)) return 0;
+                if (v.IsUInt()) fields[i] = v.GetUInt();
+                else if (v.IsInt()) fields[i] = static_cast<std::uint32_t>(v.GetInt());
+                else if (v.IsNumber() && v.GetNumber() >= INT32_MIN && v.GetNumber() <= UINT32_MAX &&
+                         std::trunc(v.GetNumber()) == v.GetNumber())
+                    fields[i] = static_cast<std::uint32_t>(static_cast<std::int64_t>(v.GetNumber()));
+                else return 0;
+            }
+            const auto [handle, index, form] = fields;
+            if (!form || index > 65535) return form;
+            auto item = lists::ItemCopy(handle);
+            if (!item || !item->object || item->object->formID != form) return form;
+            auto* stack = item->stackData.get();
+            for (auto left = index; stack && left; --left) stack = stack->nextStack.get();
+            if (stack) {
+                row.item = std::move(item);
+                row.stack = stack;
+                row.stackIndex = index;
+            }
+            return form;
+        }
+
         class RowsHandler : public Scaleform::GFx::FunctionHandler {
             void Call(const Params& params) override {
                 if (!params.retVal || !params.movie) return;
@@ -127,7 +158,6 @@ namespace fusionhud::pipboylist {
                 if (params.argCount < 1 || !params.args[0].IsArray()) return;
                 const auto number = [](const Value& v) { return v.IsNumber() ? v.GetNumber() : v.IsUInt() ? v.GetUInt() : v.IsInt() ? v.GetInt() : -1; };
                 const auto options = lists::Settings();
-                // The form IDs (args[1]) only name a missing row in the log.
                 const auto at = [&](std::uint32_t arg, std::uint32_t i) {
                     Value value;
                     const double n = params.argCount > arg && params.args[arg].IsArray() && params.args[arg].GetElement(i, &value) ? number(value) : -1;
@@ -135,11 +165,17 @@ namespace fusionhud::pipboylist {
                 };
                 std::vector<std::uint32_t> ids(params.args[0].GetArraySize());
                 for (std::uint32_t i = 0; i < ids.size(); ++i) ids[i] = at(0, i);
-                const auto found = lists::PipboyRowsOf(ids);
+                auto found = lists::PipboyRowsOf(ids);
                 Value rows;
                 params.movie->CreateArray(&rows);
                 for (std::uint32_t i = 0; i < ids.size(); ++i) {
-                    if (!found[i].stack) LogMissing(ids[i], at(1, i), found[i].missing);
+                    if (!found[i].stack) {
+                        Value hint;
+                        if (params.argCount > 1 && params.args[1].IsArray() && params.args[1].GetElement(i, &hint) && hint.IsArray()) {
+                            const auto id = RestoreRow(hint, found[i]);
+                            if (!found[i].stack) LogMissing(ids[i], id, found[i].missing);
+                        } else LogMissing(ids[i], at(1, i), found[i].missing);
+                    }
                     rows.PushBack(RowOf(*params.movie, found[i], options));
                 }
                 *params.retVal = rows;
@@ -198,7 +234,7 @@ namespace fusionhud::pipboylist {
         }
 
         void RequestIcon(double nodeID) {
-            if (nodeID < 0) return;
+            if (!(nodeID >= 0 && nodeID <= UINT32_MAX)) return;
             if (const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(nodeID)); row.stack)
                 itemicons::Key(*row.item->object, row.stack->extra.get());
         }
@@ -210,15 +246,44 @@ namespace fusionhud::pipboylist {
                 if (!params.retVal || !params.movie) return;
                 *params.retVal = Value();
                 if (params.argCount < 1 || !params.args[0].IsString()) return;
-                auto found = itemicons::Find(params.args[0].GetString(), 64);
-                if (!found.known) return;
+                std::string_view key = params.args[0].GetString();
+                const double id = params.argCount > 1 ? NumberOf(params.args[1]) : -1;
+                const auto form = id > 0 && id <= UINT32_MAX ? static_cast<std::uint32_t>(id) : 0u;
+                std::string recovered;
+                if (key.starts_with("piprow:") && form) {
+                    const double node = params.argCount > 2 ? NumberOf(params.args[2]) : -1;
+                    if (node >= 0 && node <= UINT32_MAX) {
+                        const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(node));
+                        if (row.stack && row.item->object && row.item->object->formID == form)
+                            recovered = itemicons::Key(*row.item->object, row.stack->extra.get());
+                    }
+                    key = recovered;
+                }
+                auto found = itemicons::Find(key, 64);
+                if (!found.known && !key.empty()) {
+                    if (auto art = pull::IconFor(std::string(key)); art && (art->grid == 64 || art->pending))
+                        found = {true, art->pending, std::move(art->runs)};
+                }
+                if (!found.known && !form) return;
                 if (found.pending) {
                     // An icon library still converting needs no render of the item.
-                    if (const std::string_view key = params.args[0].GetString(); params.argCount > 2 && !key.starts_with("fhl:") && !key.starts_with("fil:"))
+                    if (params.argCount > 2 && key.starts_with("fhr:"))
                         RequestIcon(NumberOf(params.args[2]));
-                    const double id = params.argCount > 1 ? NumberOf(params.args[1]) : -1;
-                    if (id > 0) found.runs = itemicons::ListRuns(static_cast<std::uint32_t>(id), true);
-                    if (found.runs.empty()) return;
+                }
+                if (form && std::ranges::none_of(found.runs, [](const auto& run) { return run.alpha && run.length; })) {
+                    found.runs = itemicons::ListRuns(form, true);
+                    if (found.runs.empty()) {
+                        const auto* object = RE::TESForm::GetFormByID<RE::TESBoundObject>(form);
+                        const auto glyph = itemtint::GlyphOf(object);
+                        found.runs = itemicons::Find(itemicons::ListArtKey(hovercard::GlyphIcon(glyph))).runs;
+                        if (found.runs.empty()) found.runs = itemicons::Find(itemicons::GlyphKey(itemsorter::ClassArt(glyph))).runs;
+                        if (found.runs.empty()) found.runs = itemicons::Find(itemicons::GlyphKey("crate")).runs;
+                    }
+                }
+                if (found.runs.empty()) {
+                    static std::atomic_uint empty{};
+                    if (empty.fetch_add(1) < 8) spdlog::warn("Pip-Boy list: empty icon {} pending={}", key, found.pending);
+                    return;
                 }
                 // The movie opens one Scaleform fill per stretch of equal colour and alpha.
                 std::ranges::stable_sort(found.runs, {}, [](const auto& run) { return std::pair{run.color, run.alpha}; });

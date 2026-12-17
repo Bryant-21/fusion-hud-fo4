@@ -1,4 +1,13 @@
 #include "hud/ItemIcons.h"
+#include "core/InventoryArt.h"
+#include "core/HoverCardRules.h"
+#include "hud/ItemTint.h"
+#include "fusionui/Paths.h"
+#include "fusionui/modern/GameArt.h"
+#include "lists/ItemSorter.h"
+#include "lists/Lists.h"
+#include <atomic>
+#include <chrono>
 #include "core/ItemGlyphs.h"
 #include "core/ItemIconCatalogs.h"
 #include "core/PathText.h"
@@ -29,6 +38,9 @@ namespace fusionhud::itemicons {
 
         // Guards the catalogs and their scaled copies: providers ask for icons from any thread.
         std::mutex mutex;
+        InventoryArt fullArt, listArt;
+        constexpr std::string_view kUiKey = "fhu:";
+        std::atomic_bool startWarmup{};
         std::vector<std::vector<std::string>> encoded;
         std::unordered_map<std::uint32_t, Hit> byForm;
         std::unordered_map<std::uint32_t, icons::Icon> decoded;
@@ -83,6 +95,60 @@ namespace fusionhud::itemicons {
             return *cache.Find(key);
         }
 
+        struct Warmup {
+            std::uint32_t item{}, stack{};
+            unsigned weapons{}, apparel{};
+            std::chrono::steady_clock::time_point next{};
+            std::chrono::steady_clock::time_point deadline{};
+        };
+        std::optional<Warmup> warmup;
+        void WarmNext() {
+            const auto now = std::chrono::steady_clock::now();
+            if (!warmup || now < warmup->next) return;
+            if (now > warmup->deadline) {
+                warmup.reset();
+                return;
+            }
+            if (Rendering()) return;
+            warmup->next = now + std::chrono::milliseconds(20);
+            const auto options = lists::Settings();
+            if (!options.enabled || !options.icons || itemsorter::Settings().icons != itemsorter::IconStyle::Dynamic ||
+                (warmup->weapons >= 12 && warmup->apparel >= 12) || warmup->item >= 512) {
+                warmup.reset();
+                return;
+            }
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player || !player->inventoryList) return;
+            RE::TESBoundObject* object{};
+            RE::BSTSmartPointer<RE::ExtraDataList> extra;
+            {
+                RE::BSAutoReadLock guard{player->inventoryList->rwLock};
+                const auto& entries = player->inventoryList->data;
+                for (int scanned = 0; scanned < 16 && warmup->item < entries.size(); ++scanned) {
+                    const auto& entry = entries[warmup->item];
+                    if (entry.object && ((warmup->weapons < 12 && entry.object->As<RE::TESObjectWEAP>()) ||
+                                         (warmup->apparel < 12 && entry.object->As<RE::TESObjectARMO>()))) {
+                        auto stack = entry.stackData;
+                        for (std::size_t i = 0; stack && i < warmup->stack; ++i) stack = stack->nextStack;
+                        if (stack && warmup->stack < 12) {
+                            ++warmup->stack;
+                            object = entry.object;
+                            extra = stack->extra;
+                            break;
+                        }
+                    }
+                    ++warmup->item;
+                    warmup->stack = 0;
+                }
+                if (warmup->item >= entries.size() && !entries.empty()) warmup.reset();
+            }
+            if (!object || !warmup) return;
+            const auto key = Key(*object, extra.get());
+            if (!key.starts_with(kRenderKey)) return;
+            if (object->As<RE::TESObjectWEAP>()) ++warmup->weapons;
+            else ++warmup->apparel;
+        }
+
         std::optional<int> LoadIndex(std::string_view plugin) {
             const auto* file = fusionframework::forms::LoadedFile(plugin);
             if (!file || file->compileIndex == 0xFF) return std::nullopt;
@@ -91,6 +157,13 @@ namespace fusionhud::itemicons {
     }
 
     void Load() {
+        const auto& appearance = fusionui::modern::theme::CurrentAppearance();
+        const auto pack = appearance.family == fusionui::modern::theme::Family::Fallout76 ? std::string_view("fo76")
+                          : fusionui::modern::art::Pack(appearance.iconSet, appearance.family);
+        auto art = LoadInventoryArt(fusionui::AssetDir() / "icons", pack);
+        InventoryArt scaled;
+        for (const auto& [name, icon] : art)
+            scaled.emplace(name, icons::Downsample(icon, icons::kArmorIconSize, icons::kListIconSize));
         std::map<std::string, std::string> names;
         const auto add = [&](std::string name) { names.emplace(Lower(name), std::move(name)); };
         std::error_code error;
@@ -153,6 +226,8 @@ namespace fusionhud::itemicons {
         }
         spdlog::info("item icons: {} forms from {} catalogs ({} MISC by model)", resolved.size(), sources.size(), borrowed);
         const std::lock_guard lock(mutex);
+        fullArt = std::move(art);
+        listArt = std::move(scaled);
         encoded = std::move(pool);
         byForm = std::move(resolved);
         decoded.clear();
@@ -171,20 +246,41 @@ namespace fusionhud::itemicons {
         return icon ? Copy(Scaled(std::format("{}{}", kCatalogKey, formID), *icon, icons::kArmorIconSize, icons::kListIconSize)) : Runs{};
     }
 
+    std::string_view FixedListArt(const RE::TESBoundObject& item) {
+        if (item.Is(RE::ENUM_FORM_ID::kAMMO)) return "item.type.ammo";
+        if (item.Is(RE::ENUM_FORM_ID::kNOTE)) return "item.type.holotape";
+        return {};
+    }
+
+    std::string ListArtKey(std::string_view art) {
+        const std::lock_guard lock(mutex);
+        return listArt.contains(art) ? std::string(kUiKey).append(art) : std::string{};
+    }
+
     std::string Key(RE::TESBoundObject& item, const RE::ExtraDataList* extra, bool request) {
+        if (const auto fixed = FixedListArt(item); !fixed.empty()) {
+            if (auto key = ListArtKey(fixed); !key.empty()) return key;
+        }
         {
             const std::lock_guard lock(mutex);
             if (Catalog(item.formID, false)) return std::format("{}{}", kCatalogKey, item.formID);
         }
         // Outside the lock: the power armor test asks the providers.
         const auto key = fusionframework::itemrender::Key(item, extra, PowerArmor(item), request);
-        return key.empty() ? std::string{} : std::string(kRenderKey) + key;
+        if (key.empty()) return ListArtKey(hovercard::GlyphIcon(itemtint::GlyphOf(&item)));
+        return std::string(kRenderKey) + key;
     }
 
     std::string GlyphKey(std::string_view name) { return std::string(kGlyphKey).append(name); }
 
     Lookup Find(std::string_view key, int grid) {
         if (grid != icons::kListIconSize && grid != icons::kArmorIconSize) grid = icons::kListIconSize;
+        if (key.starts_with(kUiKey)) {
+            const std::lock_guard lock(mutex);
+            const auto& art = grid == icons::kListIconSize ? listArt : fullArt;
+            const auto it = art.find(key.substr(kUiKey.size()));
+            return it == art.end() ? Lookup{} : Lookup{true, false, Copy(it->second)};
+        }
         if (key.starts_with(kGlyphKey)) {
             const auto glyph = glyphs::Find(key.substr(kGlyphKey.size()), grid);
             return glyph.empty() ? Lookup{} : Lookup{true, false, Copy(glyph)};
@@ -234,7 +330,17 @@ namespace fusionhud::itemicons {
         return revision + fusionframework::itemrender::Revision() + iconlibraries::Revision() + fusionicons::Revision();
     }
 
-    void Tick() { fusionframework::itemrender::Tick(); }
+    void AfterLoad() { startWarmup = true; }
+
+    void Tick(bool gameplay) {
+        fusionframework::itemrender::Tick();
+        if (!gameplay) return;
+        if (startWarmup.exchange(false)) {
+            const auto now = std::chrono::steady_clock::now();
+            warmup = Warmup{.next = now + std::chrono::milliseconds(250), .deadline = now + std::chrono::seconds(60)};
+        }
+        WarmNext();
+    }
 
     void Rebuild() {
         fusionframework::itemrender::Rebuild();

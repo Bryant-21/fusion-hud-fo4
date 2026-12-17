@@ -164,6 +164,7 @@ namespace {
         case F4SE::MessagingInterface::kNewGame:
             if (msg->type == F4SE::MessagingInterface::kNewGame) BeforeLoad();
             if (msg->type == F4SE::MessagingInterface::kNewGame || msg->data) {
+                fusionhud::itemicons::AfterLoad();
                 fusionhud::statushud::AfterLoad();
                 fusionhud::currency::AfterLoad();
             }

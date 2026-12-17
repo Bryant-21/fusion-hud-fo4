@@ -605,8 +605,7 @@ namespace fusionhud::transfer {
                 if (lists.icons) {
                     entry.iconKey = extra.icon;
                     if (const auto tag = itemsorter::IconKey(object, sorted); entry.iconKey.empty() && !tag.empty()) entry.iconRuns = itemicons::Find(tag).runs;
-                    if (entry.iconKey.empty() && entry.iconRuns.empty() && object->Is(RE::ENUM_FORM_ID::kAMMO)) entry.iconKey = "item.type.ammo";
-                    if (entry.iconKey.empty() && entry.iconRuns.empty() && object->Is(RE::ENUM_FORM_ID::kNOTE)) entry.iconKey = "item.type.holotape";
+                    if (entry.iconKey.empty() && entry.iconRuns.empty()) entry.iconKey = itemicons::FixedListArt(*object);
                     if (entry.iconKey.empty() && entry.iconRuns.empty() && !extra.art.empty())
                         if (const auto icon = pull::IconFor(extra.art); icon && !icon->pending) entry.iconRuns = icon->runs;
                     if (entry.iconKey.empty() && entry.iconRuns.empty()) {
