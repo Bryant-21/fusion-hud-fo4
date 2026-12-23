@@ -16,6 +16,7 @@
 #include "hud/LeftHand.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
+#include "hud/ConditionNumbers.h"
 #include "hud/InputHandlers.h"
 #include "pipboy/Parts.h"
 
@@ -171,6 +172,7 @@ namespace fusionhud::pipboylist {
                 out.SetMember("descending", Value(order.descending));
                 out.SetMember("folders", Value(options.folders));
                 out.SetMember("foldersLast", Value(options.foldersLast));
+                out.SetMember("conditionNumberAlign", Value(settings::ConditionAlignment(*settings::Effective())));
                 out.SetMember("conditionNumbers", Value(settings::Effective()->GetBool("PipboyList", "bConditionNumbers", false)));
                 out.SetMember("reverseBars", Value(fusionhud::conditionfill::Reversed(
                     fusionhud::conditionfill::Parse(settings::Effective()->GetString("PipboyList", "sConditionDirection", "auto")), true,

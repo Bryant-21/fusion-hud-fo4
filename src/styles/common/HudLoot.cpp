@@ -1,4 +1,4 @@
-#include "styles/ConditionFill.h"
+#include "styles/common/NumberedCondition.h"
 #include "styles/common/HudLoot.h"
 #include "styles/common/InventoryParts.h"
 #include "styles/HudWidgets.h"
@@ -40,6 +40,7 @@ namespace fusionui::styles::inventory {
             for (const auto& row : rows) { Stat({row.label, row.value, {}, row.icon}, x, top, width, ink); top += pitch; }
             if (condition < 0) return;
             Text(x, top, 14, fusionhud::i18n::Text("$ItemInfo_CND", "CND"), ink, Align::Left, false);
+            if (NumberedCondition(x + 63, top + 8, width - 63, condition, ink, threshold)) return;
             if (threshold <= 0) return Condition(x + 63, top + 8, width - 63, condition, ink);
             Box(x + 63, top + 7, width - 63, 6, Fade(ink, .15F));
             ConditionFill(kit::Canvas(), At(x + 63, top + 7), At(x + width, top + 13), condition, threshold, ink, Fade(ink, .4F));

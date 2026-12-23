@@ -530,8 +530,10 @@ bKeyring = true
 # A condition mod's CND as a bar by each resist number on the INV page's paperdoll: the lowest of
 # the worn pieces covering that body part. Works with the game's own list too.
 bPaperDollCondition = true
-# The condition in percent inside the Pip-Boy's condition bars: the selected item's and the paperdoll's.
+# Show condition percentages in the Pip-Boy, repair menu and equipment cards.
 bConditionNumbers = false
+# left|center|right, independent of the bar fill direction.
+sConditionNumberAlign = "center"
 # auto|left|right: the end those bars fill from. auto follows [Status] bReverseBars.
 sConditionDirection = "auto"
 

@@ -24,6 +24,8 @@
 #include <format>
 #include <span>
 
+#include "styles/ConditionNumbers.h"
+
 namespace fusionui::fo76::hud {
     namespace {
         using namespace draw;
@@ -40,7 +42,21 @@ namespace fusionui::fo76::hud {
 
         // Shadows: names drop 3 with blur 4, titles and descriptions drop 2 with blur 4; fanfare names add a #181c1d inner drop.
 
+        void LootConditionFill(float, float, float, float, float, ImU32);
+
         void LootConditionBar(float left, float top, float width, float condition, float threshold, ImU32 ink) {
+            LootConditionFill(left, top, width, condition, threshold, ink);
+            const auto mode = styles::conditionNumbers.load();
+            if (mode == styles::ConditionNumbers::Off || !std::isfinite(condition)) return;
+            const auto label = styles::ConditionPercent(condition);
+            const float tw = CapsWidth(10, label, true);
+            if (tw + 6 > width) return;
+            const float x = styles::ConditionTextX(mode, left, width, tw, 3);
+            Box(x - 2, top - 3, x + tw + 2, top + 9, Fade(kBlack, .75F));
+            Caps(x, top - 2, 10, label, ink, true, Align::Left, 0, kDrop);
+        }
+
+        void LootConditionFill(float left, float top, float width, float condition, float threshold, ImU32 ink) {
             const auto fill = core::inventory::ConditionBar(condition);
             if (fill.dim <= 0) return;
             const float end = left + width;

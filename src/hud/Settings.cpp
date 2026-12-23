@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "hud/Settings.h"
+#include "hud/ConditionNumbers.h"
+#include "styles/ConditionNumbers.h"
 #include "hud/ConfigRules.h"
 #include "hud/ConfigMigration.h"
 #include "core/HudLayoutEditorRules.h"
@@ -100,6 +102,14 @@ namespace fusionhud::settings {
         config::ApplyPresets(document);
         if (document.GetBool("Workbench", "bUseOriginalMenus", false))
             for (const auto& row : config::OriginalWorkbenchOverrides()) document.Set(std::string(row.section), std::string(row.key), row.value);
+        // Older Framework builds still draw the original meters.
+        using SetNumbers = void (*)(bool, const char*);
+        static const auto setNumbers = reinterpret_cast<SetNumbers>(
+            GetProcAddress(GetModuleHandleW(L"FusionFramework.dll"), "FUSIONUI_SetConditionNumbers"));
+        const bool numbers = document.GetBool("PipboyList", "bConditionNumbers", false);
+        const auto alignment = ConditionAlignment(document);
+        fusionui::styles::SetConditionNumbers(numbers, alignment);
+        if (setNumbers) setNumbers(numbers, alignment);
         effectiveCache = std::make_shared<const fusionframework::config::Document>(std::move(document));
         effectiveUntil = now + std::chrono::seconds(1);
         return effectiveCache;
