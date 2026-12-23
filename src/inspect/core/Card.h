@@ -76,6 +76,7 @@ namespace fusionhud::inspect {
     };
 
     // Charge Time and Charge Bonus show only for weapons that charge while held.
+    [[nodiscard]] std::string FireModeKey(const WeaponStats& weapon);
     [[nodiscard]] bool ShowsCharge(const WeaponStats& weapon);
 
     struct Effect {

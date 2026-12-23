@@ -5,7 +5,7 @@
 // are saved beside other mods' elements.
 namespace fusionhud::weaponlayout {
     namespace hl = fusionui::core::hudlayout;
-    enum class Slot { Condition, Picture, Activate, ItemCard };
+    enum class Slot { Condition, Picture, Activate, ItemCard, Details };
     struct Entry {
         Slot slot;
         const char* key;
@@ -17,7 +17,8 @@ namespace fusionhud::weaponlayout {
         Entry{Slot::Condition, "FusionHUD.weapon_condition", "weapon_condition", "Weapon condition", hl::Id::Weapon},
         Entry{Slot::Picture, "FusionHUD.equipped_weapon", "equipped_weapon", "Equipped weapon", hl::Id::Weapon},
         Entry{Slot::Activate, "FusionHUD.activate_prompt", "activate_prompt", "Activate prompt", hl::Id::Hold},
-        Entry{Slot::ItemCard, "FusionHUD.item_card", "item_card", "Item info card", hl::Id::Loot}};
+        Entry{Slot::ItemCard, "FusionHUD.item_card", "item_card", "Item info card", hl::Id::Loot},
+        Entry{Slot::Details, "FusionHUD.weapon_details", "weapon_details", "Weapon name and fire mode", hl::Id::Weapon}};
 
     // Layouts saved before a piece existed: it starts where the one it was part of is.
     inline void Inherit(hl::ExtLayout& elements, const hl::Layout& own) {

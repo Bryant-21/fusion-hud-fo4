@@ -13,10 +13,26 @@
 #include "styles/common/HudLoot.h"
 #include "styles/HudHitMarkers.h"
 #include "styles/WeaponPart.h"
+#include "styles/fo76/HudDraw.h"
+#include "inspect/core/Card.h"
+#include "fusionframework/Translations.h"
 
 namespace fusionui::screens::hud {
     using detail::Fallback;
     using detail::NativeGameStyle;
+
+    static void WeaponDetails(std::string_view label, ImU32 ink, float alpha) {
+        if (label.empty() || alpha <= 0) return;
+        fusionhud::weaponlayout::Part details(fusionhud::weaponlayout::Slot::Details);
+        fo4::hud::Anchor(fo4::hud::Edge::Right);
+        const auto stage = fo4::CurrentStage();
+        const auto unit = stage.h / 1080.F;
+        namespace draw = fo76::hud::draw;
+        const auto width = draw::CapsWidth(16 * unit, label, true);
+        const auto size = 16 * unit * std::min(1.F, 470 * unit / std::max(1.F, width));
+        const auto color = (ink & ~IM_COL32_A_MASK) | (static_cast<ImU32>(255 * std::clamp(alpha, 0.F, 1.F)) << IM_COL32_A_SHIFT);
+        draw::Caps(stage.w - 82 * unit, 764 * unit, size, label, color, true, fo4::Align::Right, 0.F, draw::kDrop);
+    }
 
     void Draw(const Frame& frame, const Palette& palette) {
         [&] {
@@ -32,6 +48,8 @@ namespace fusionui::screens::hud {
             Fallback("HUD");
             fusionui::fo76::hud::Draw(frame, palette);
         }();
+        if (frame.right.ammo && !frame.powerArmor)
+            WeaponDetails(frame.right.weaponLabel, palette.hud, frame.alpha * frame.fades.ammo);
         if (frame.fusionCore) FusionCoreGauge(*frame.fusionCore, palette, frame.alpha);
     }
 
@@ -57,6 +75,8 @@ namespace fusionui::screens::hud {
     }
 
     void RightGroup(const Right& right, const Palette& palette, float alpha, const Fades& fades) {
+        if (fusionhud::weaponlayout::Current().editing) WeaponDetails("10mm  /  " +
+            fusionhud::inspect::StatLabel(fusionhud::inspect::FireModeKey({}), fusionframework::translations::Translate), palette.hud, alpha);
         if (modern::theme::CurrentAppearance().family == modern::theme::Family::Fallout4)
             return fusionui::styles::fo4::RightGroup(right, palette, alpha, fades);
         if (modern::theme::CurrentAppearance().family == modern::theme::Family::Skyrim)

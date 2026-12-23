@@ -8,6 +8,7 @@
 #include "hud/Nameplates.h"
 #include "hud/HudRules.h"
 #include "hud/StatusHud.h"
+#include "hud/Mwb.h"
 #include "hud/Style.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Common.h"
@@ -184,6 +185,7 @@ public:
                     frame->model.enemy->screenPosition = point ? fo4hud::Project(point->x, point->y, point->z, ImVec2{1, 1}) : std::nullopt;
                 }
                 hud::Draw(frame->model, palette);
+                mwb::DrawCheck(palette.hud);
                 lastDrawn = published.load();
             }
             if (extras) {

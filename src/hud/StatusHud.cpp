@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include "hud/StatusHud.h"
+#include "hud/Mwb.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
 #include "core/OverlayStyles.h"
@@ -1684,6 +1685,8 @@ void Sample(std::uint64_t token)
     const auto* weapon = equipped.object ? equipped.object->As<RE::TESObjectWEAP>() : nullptr;
     const auto* weaponData = weapon ? (equipped.instanceData ? static_cast<RE::TESObjectWEAP::InstanceData*>(equipped.instanceData.get()) : &weapon->weaponData) : nullptr;
     ammoDrawn = token == epoch && weaponData && weaponData->ammo && player->GetWeaponMagicDrawn();
+    if (ammoDrawn) mwb::SampleMode(weaponData->flags.all(RE::WEAPON_FLAGS::kAutomatic),
+                                 weaponData->flags.all(RE::WEAPON_FLAGS::kHoldInputToPower), weaponData->fullPowerSeconds);
     // The hit test drops single samples (animated bounds, a LOS miss while firing); hold red 0.3 s so it doesn't flicker.
     static Clock::time_point hostileUntil{};
     weaponOut = token == epoch && player && player->GetWeaponMagicDrawn();
@@ -2317,6 +2320,7 @@ fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, con
         right.explosiveName = explosiveName;
     }
     std::tie(right.ammo, right.leftAmmo) = AmmoCounters(capture);
+    if (ammoDrawn) mwb::Apply(frame);
     if (const int count = explosiveCount; count > 0) {
         right.explosives = std::min(99, count);
         right.explosiveIcon = explosiveMine ? "hud.explosive.mine" : "hud.explosive.grenade";
@@ -2962,6 +2966,7 @@ void Paint(RE::IMenu& menu, float delta = 0)
     rollover = {};
     overlay::Publish(std::move(frame), std::move(extras), enemyWorld);
     const bool drawing = shown && overlay::Drawing(), extrasDrawing = extrasShown && overlay::ExtrasDrawing();
+    mwb::Drawing(drawing && healthEnabled);
     hudReady = drawing;
     if (drawing) frameDrawn = true;
     tutorial::owned = tutorial::found && extrasDrawing;
@@ -3036,6 +3041,7 @@ void HUDPreDisplay(RE::IMenu* menu)
 
 void StandDown(RE::IMenu& menu)
 {
+    mwb::Drawing(false);
     Value root, armorRoot;
     const auto armor = menurefs::Get("PowerArmorHUDMenu");
     Restore(armorLeases, Generation(armor ? armor->uiMovie.get() : nullptr, armorRoot, false));
@@ -3093,6 +3099,7 @@ public:
     RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
     {
         if (event.opening || event.menuName != RE::HUDMenu::MENU_NAME) return RE::BSEventNotifyControl::kContinue;
+        mwb::Drawing(false);
         hudReady = false;
         rewardsShown = false;
         stockQuestNotices = false;
@@ -3164,6 +3171,7 @@ void Install()
     static HudCloseWatch closeWatch;
     if (auto* ui = RE::UI::GetSingleton()) ui->RegisterSink<RE::MenuOpenCloseEvent>(&closeWatch);
     overlay::Register();
+    mwb::Install();
     if (auto* settings = RE::GameSettingCollection::GetSingleton()) {
         const auto text = [&](const char* name) {
             const auto* setting = settings->GetSetting(name);
@@ -3180,6 +3188,7 @@ void Install()
 
 void BeforeLoad()
 {
+    mwb::Drawing(false);
     nameplates::Clear();
     loaded = false;
     damage::SetEnabled(false);

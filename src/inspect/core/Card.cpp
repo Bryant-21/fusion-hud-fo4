@@ -200,6 +200,10 @@ namespace fusionhud::inspect {
         }
     }
 
+    std::string FireModeKey(const WeaponStats& weapon) {
+        return ShowsCharge(weapon) ? "Charging" : weapon.automatic ? "$Automatic" : "Semi-Automatic";
+    }
+
     bool ShowsCharge(const WeaponStats& weapon) { return weapon.holdToCharge && weapon.fullPowerSeconds > 0.0; }
 
     void CompareDamage(std::vector<SourceRow>& rows, std::span<const std::pair<int, double>> original) {
@@ -317,7 +321,7 @@ namespace fusionhud::inspect {
                 if (at(Place::kFireMode).empty())
                     at(Place::kFireMode).push_back({.kind = RowKind::kFireMode,
                                                     .label = "$ATTACKMODE",
-                                                    .value = ShowsCharge(weapon) ? "Charging" : weapon.automatic ? "$Automatic" : "Semi-Automatic"});
+                                                    .value = FireModeKey(weapon)});
             }
             if (ShowsCharge(weapon)) {
                 at(Place::kChargeTime).push_back(ChargeRow(kChargeTime, weapon.fullPowerSeconds, input.compareWeapon, &WeaponStats::fullPowerSeconds));

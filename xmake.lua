@@ -12,7 +12,7 @@ function fusionhud_use()
 end
 
 if os.scriptdir() == os.projectdir() then
-    includes("lib/commonlibf4")
+    includes(os.getenv("COMMONLIBF4_DIR") or "lib/commonlibf4")
     fusionframework_dir = os.getenv("FUSIONFRAMEWORK_DIR") or "extern/fusion-framework-fo4"
     includes(path.join(fusionframework_dir, "xmake.lua"))
     local minhook = fusionframework_minhook_dir()
@@ -39,6 +39,9 @@ if os.scriptdir() == os.projectdir() then
             description = "Native HUD for Fallout 4 in the fusion-ui styles"
         })
         set_basename("FusionHUD")
+        if os.getenv("FO4_BUILD_NO_PROJECT_STAGE") == "1" then
+            set_values("commonlib.plugin.install", false)
+        end
         set_installdir("$(projectdir)")
         add_files("src/*.cpp", "src/hud/*.cpp", "src/pipboy/*.cpp", "src/inspect/*.cpp", "src/inspect/core/*.cpp",
             "src/sleepwait/*.cpp", "src/looks/*.cpp", "src/special/*.cpp", "src/menus/*.cpp", "src/messagebox/*.cpp", "src/transfer/*.cpp", "src/death/*.cpp",
@@ -67,6 +70,7 @@ if os.scriptdir() == os.projectdir() then
         set_pcxxheader("src/pch.h")
 
         after_build(function (target)
+            if os.getenv("FO4_BUILD_NO_PROJECT_STAGE") == "1" then return end
             local plugin_dir = path.join(os.projectdir(), "F4SE/Plugins")
             os.mkdir(plugin_dir)
             os.cp(target:targetfile(), plugin_dir)
