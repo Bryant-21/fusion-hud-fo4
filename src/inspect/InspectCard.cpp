@@ -4,6 +4,7 @@
 #include "lists/Typing.h"
 #include "fusionui/screens/ConditionCards.h"
 #include "inspect/Inspect.h"
+#include "inspect/RequirementStats.h"
 #include "inspect/GameCursor.h"
 #include "inspect/Rename.h"
 #include "inspect/Workbenches.h"
@@ -851,6 +852,10 @@ namespace fusionhud::inspect {
                                              extra.condition.value_or(-1.0F), extra.setItem, extra.setActive, extra.chargeScale,
                                              extra.effects.size(), extra.unique, deltas);
                 for (const auto& effect : extra.effects) signature += std::format("\n{}\t{}\t{}", effect.stars, effect.name, effect.text);
+                auto requirements = RequirementStats(extra.requirements);
+                for (const auto& row : requirements)
+                    signature += std::format("\n{}:{}{}:{}{}:{}", row.label.size(), row.label, row.value.size(), row.value,
+                                             row.valueIcon.size(), row.valueIcon);
                 if (signature != g_signature || g_threshold != extra.conditionThreshold) {
                     g_signature = std::move(signature);
                     if (!menu.inspectMode && workbenches::IsRecipeBench(menu)) ClearComparison(rows);
@@ -873,6 +878,7 @@ namespace fusionhud::inspect {
                     item.name = label.text;
                     item.unique = label.unique || extra.unique;
                     ApplyCard(item, card, Translate, deltas);
+                    PrependRequirements(item, std::move(requirements));
                     if (item.mods.empty())
                         if (auto [header, text] = Grant(*object); !text.empty()) {
                             item.typeLine = std::move(header);
@@ -1081,6 +1087,7 @@ namespace fusionhud::inspect {
         item.name = label.text;
         item.unique = label.unique || extra.unique;
         ApplyCard(item, card, [](std::string_view key) { return fusionframework::translations::Translate(key); });
+        PrependRequirements(item, RequirementStats(extra.requirements));
         return item;
     }
 
