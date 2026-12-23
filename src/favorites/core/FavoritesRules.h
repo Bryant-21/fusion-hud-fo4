@@ -253,21 +253,21 @@ namespace fusionhud::favorites {
     // A pair's silhouette: the right hand's item above the left's, each grown to the larger one's size so both read as
     // they would alone; the wheel fits the whole to its icon box. Empty when either has none.
     using IconRun = fusionui::screens::hud::IconRun;
+    struct PairRunBounds {
+        int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+        int Size() const { return std::max(x1 - x0, y1 - y0); }
+    };
     inline std::vector<IconRun> PairRuns(std::span<const IconRun> right, std::span<const IconRun> left) {
         if (right.empty() || left.empty()) return {};
-        struct Box {
-            int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
-            int Size() const { return std::max(x1 - x0, y1 - y0); }
-        };
         const auto bounds = [](std::span<const IconRun> runs) {
-            Box box;
+            PairRunBounds box;
             for (const auto& run : runs) {
                 box.x0 = std::min(box.x0, run.x), box.y0 = std::min(box.y0, run.y);
                 box.x1 = std::max(box.x1, run.x + run.length), box.y1 = std::max(box.y1, run.y + 1);
             }
             return box;
         };
-        const std::array<std::pair<std::span<const IconRun>, Box>, 2> parts{{{right, bounds(right)}, {left, bounds(left)}}};
+        const std::array<std::pair<std::span<const IconRun>, PairRunBounds>, 2> parts{{{right, bounds(right)}, {left, bounds(left)}}};
         const int size = std::max(parts[0].second.Size(), parts[1].second.Size());
         std::vector<IconRun> out;
         int top = 0;
