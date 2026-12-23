@@ -21,6 +21,8 @@ namespace fusionhud::pipboy {
         void ClearLayout();
         // -1 with no layout registered.
         int DisplayTab();
+        // The ITEM page's current tab is one a provider added.
+        bool ProviderTabShown();
         bool RegisterDataLayout(const std::vector<std::uint32_t>& engineTabs);
         void ClearDataLayout();
         int DataDisplayTab();
@@ -65,6 +67,12 @@ namespace fusionhud::pipboy {
         void Install(bool tabsOn, bool questTabsOn);
     }
     namespace mapareas {
+        void Install();
+    }
+    namespace paperdoll {
+        void Install();
+    }
+    namespace magickareadout {
         void Install();
     }
     namespace providertabs {

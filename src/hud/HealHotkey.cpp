@@ -1,15 +1,14 @@
 #include "pch.h"
 #include "hud/HealHotkey.h"
 #include "core/HealRules.h"
-#include "fusionui/fo4/MenuRefs.h"
+#include "hud/Gameplay.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
-#include "pipboy/core/Keys.h"
+#include "hud/Keybinds.h"
 #include "hud/InputHandlers.h"
 #include "lists/ItemSorter.h"
 
 #include <RE/A/ActorEquipManager.h>
-#include <RE/C/ControlMap.h>
 #include <RE/E/EffectArchetypes.h>
 #include <algorithm>
 #include <atomic>
@@ -70,75 +69,16 @@ namespace fusionhud::heal {
     }
 
     namespace {
-        namespace menurefs = fusionui::fo4::menurefs;
-
         std::atomic_bool g_loaded{};
         std::mutex g_useMutex;
         std::optional<Use> g_lastUse;
         std::atomic_uint64_t g_generation{};
-        // D-pad Right uses the healing item, and its release then opens no Favorites (QuickkeyRelease).
-        constexpr int kGamepadKey = std::to_underlying(RE::BS_BUTTON_CODE::kDPAD_Right);
+        constexpr const char* kKeyID = "healKey";
 
-        struct Binding {
-            bool enabled{};
-            int key{};
-        };
-
-        Binding Read() {
-            const auto ini = settings::Effective();
-            return {ini->GetBool("Heal", "bEnabled", true), pipboy::keys::ParseKey(ini->GetString("Heal", "sKey", "72,0"))};
-        }
-
-        bool Gameplay() {
-            const auto* main = RE::Main::GetSingleton();
-            const auto* ui = RE::UI::GetSingleton();
-            const auto* map = RE::ControlMap::GetSingleton();
-            const auto* controls = RE::PlayerControls::GetSingleton();
-            auto* input = RE::BSInputEnableManager::GetSingleton();
-            if (!main || !main->gameActive || main->freezeTime || !ui || !map || !controls || !input || ui->menuMode > 0 ||
-                ui->itemMenuMode.load_unchecked() > 0 || menurefs::IsOpen("WorkshopMenu") || map->byTextEntryCount ||
-                controls->blockPlayerInput)
-                return false;
-            {
-                const RE::BSAutoReadLock lock{RE::UI::GetMenuMapRWLock()};
-                for (const auto& [name, entry] : ui->menuMap) {
-                    const auto& menu = entry.menu;
-                    if (!menu || !menu->OnStack() || name == "HUDMenu" || name == "CursorMenu" || name == "ButtonBarMenu") continue;
-                    if (menu->menuFlags.any(RE::UI_MENU_FLAGS::kPausesGame, RE::UI_MENU_FLAGS::kModal, RE::UI_MENU_FLAGS::kUsesMenuContext,
-                                            RE::UI_MENU_FLAGS::kInventoryItemMenu, RE::UI_MENU_FLAGS::kUsesCursor))
-                        return false;
-                }
-            }
-            if (std::ranges::any_of(map->contextPriorityStack, [](const auto& active) {
-                    using ID = RE::UserEvents::INPUT_CONTEXT_ID;
-                    switch (active.get()) {
-                    case ID::kBasicMenuNav:
-                    case ID::kThumbNav:
-                    case ID::kWorkshop:
-                    case ID::kWorkshopAddendum:
-                    case ID::kQuickContainerMenu:
-                    case ID::kQuickContainerMenuPerk:
-                    case ID::kMultiActivate:
-                    case ID::kLockpick:
-                    case ID::kVATS:
-                    case ID::kVATSPlayback:
-                    case ID::kSitWait:
-                    case ID::kLooksMenu: return true;
-                    default: return false;
-                    }
-                }))
-                return false;
-            using Flag = RE::UserEvents::USER_EVENT_FLAG;
-            const std::uint32_t required = std::to_underlying(Flag::kMenu) | std::to_underlying(Flag::kMovement) |
-                                           std::to_underlying(Flag::kLooking) | std::to_underlying(Flag::kActivate) |
-                                           std::to_underlying(Flag::kFighting);
-            const RE::BSAutoLock lock{input->cacheLock};
-            return ((input->cachedInputUserEventsFlags.underlying() | input->forceEnableInputUserEventsFlags.underlying()) & required) ==
-                   required;
-        }
+        bool Enabled() { return settings::Effective()->GetBool("Heal", "bEnabled", true); }
 
         bool Available(int key) {
-            return g_loaded && key && !pull::HealBlocked(key) && Gameplay();
+            return g_loaded && key && !pull::HealBlocked(key) && gameplay::InControl();
         }
 
         // True when it used an item.
@@ -208,19 +148,22 @@ namespace fusionhud::heal {
 
             void OnButtonEvent(const RE::ButtonEvent* event) override {
                 if (!event) return;
-                const bool gamepad = event->device == RE::INPUT_DEVICE::kGamepad;
-                const auto code = std::to_underlying(event->GetBSButtonCode());
-                if (gamepad && code == kGamepadKey && event->QReleased()) {
+                // The pad button's release then opens no Favorites (QuickkeyRelease, D-pad Right by default).
+                const bool pad = event->device == RE::INPUT_DEVICE::kGamepad && keybinds::Is(*event, kKeyID);
+                const int key = std::to_underlying(event->GetBSButtonCode());
+                if (pad && event->QReleased()) {
                     if (g_release.Stops()) const_cast<RE::ButtonEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
                     return;
                 }
-                if (gamepad && code == kGamepadKey && event->QJustPressed()) g_release.Pressed(false);
+                if (pad && !event->QJustPressed() && g_release.Spent()) {
+                    const_cast<RE::ButtonEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
+                    return;
+                }
+                if (pad && event->QJustPressed()) g_release.Pressed(false);
                 if (event->disabled || !event->QJustPressed() || event->handled == RE::InputEvent::HANDLED_RESULT::kStop) return;
-                const auto binding = Read();
-                const auto key = gamepad ? kGamepadKey : binding.key;
-                if (code != key) return;
-                const bool heals = binding.enabled && Available(key);
-                if (gamepad) g_release.Pressed(heals);
+                if (!pad && !keybinds::Is(*event, kKeyID)) return;
+                const bool heals = Enabled() && Available(key);
+                if (pad) g_release.Pressed(heals);
                 if (!heals) return;
                 const auto epoch = g_generation.load();
                 if (auto* tasks = F4SE::GetTaskInterface())
@@ -241,7 +184,7 @@ namespace fusionhud::heal {
         if (RE::MenuControls::GetSingleton()) {
             inputhandlers::Register(&watch);
             installed = true;
-            spdlog::info("heal hotkey: installed; key={}", Read().key);
+            spdlog::info("heal hotkey: installed; key={}", keybinds::KeyName(kKeyID));
         }
     }
 

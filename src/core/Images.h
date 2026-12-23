@@ -14,4 +14,5 @@ namespace fusionhud::images {
 
     std::optional<Rgba> Decode(std::span<const std::uint8_t> file);
     std::optional<Rgba> DecodeDds(std::span<const std::uint8_t> file);
+    std::optional<Rgba> DecodeDdsRegion(std::span<const std::uint8_t> file, unsigned x, unsigned y, unsigned w, unsigned h);
 }

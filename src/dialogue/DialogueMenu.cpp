@@ -1,21 +1,26 @@
 #include "pch.h"
 #include "dialogue/DialogueMenu.h"
+#include "dialogue/Journal.h"
 #include "styles/common/Dialogue.h"
 #include "GameIDs.h"
 #include "fusionframework/Hooks.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
-#include "fusionui/Keybindings.h"
 #include "fusionui/fo4/Hud.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/Client.h"
+#include "hud/Keybinds.h"
 #include "hud/Settings.h"
 #include "hud/Style.h"
 #include "inspect/GameCursor.h"
+#include "pipboy/core/HotkeyPads.h"
 #include "pipboy/core/Keys.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <format>
 #include <mutex>
 #include <optional>
 
@@ -55,7 +60,6 @@ namespace fusionhud::dialogue {
         std::mutex g_mutex;
         Shared g_shared;
         // Under g_mutex, across conversations (Reset keeps them).
-        history::Log g_log;
         bool g_historyShown{};
         int g_historySteps{};  // scrolled since the overlay last drew
         bool g_historyNewest = true;  // start again at the newest line
@@ -93,7 +97,17 @@ namespace fusionhud::dialogue {
         bool Enabled() { return settings::Effective()->GetBool("Dialogue", "bEnabled", true); }
         LayoutSetting LayoutChoice() { return ParseLayout(settings::Effective()->GetString("Dialogue", "sLayout", "auto")); }
         bool HistoryEnabled() { return settings::Effective()->GetBool("Dialogue", "bHistory", true); }
-        pipboy::keys::Chord HistoryChord() { return pipboy::keys::ParseChord(settings::Effective()->GetString("Dialogue", "sHistoryKey", "72,0")); }
+        constexpr const char* kHistoryKeyID = "dialogueHistoryKey";
+
+        pipboy::keys::Chord HistoryChord() {
+            const auto [vk, modifiers] = keybinds::Key(kHistoryKeyID);
+            return {vk, modifiers};
+        }
+
+        // The XInput button of a hotkey's controller binding (ButtonEvent::idCode), 0 for none.
+        std::uint32_t PadCode(const char* id) { return pipboy::hotkeypads::FromGlyph(keybinds::Pad(id)) & 0xFFFF; }
+
+        std::string PickID(std::size_t row) { return std::format("dialoguePick{}", row + 1); }
 
         // A topic's barter or inventory result opens its menu over the conversation, which stays open underneath and returns
         // to the options when the trade closes.
@@ -133,18 +147,6 @@ namespace fusionhud::dialogue {
         }
 
         // TESTopicInfo::GetResponseList walks to the info holding the lines; the player's whole line is every response.
-        std::string FullText(RE::TESTopicInfo* info) {
-            while (info && info->dataInfo) info = info->dataInfo;
-            std::string text;
-            for (auto* response = info ? info->responses.head : nullptr; response; response = response->pNext)
-                if (const char* line = response->GetResponseText(); line && *line) {
-                    if (!text.empty()) text += ' ';
-                    text += line;
-                }
-            // shortcut: quest alias tags (<Alias=...>) in a full line stay raw; parse them with BGSQuestInstanceText if a mod's lines show them.
-            return text;
-        }
-
         bool EndsScene(RE::TESTopicInfo* info) { return info && info->IsEndRunningScene(); }
 
         std::string Speaker() {
@@ -236,9 +238,11 @@ namespace fusionhud::dialogue {
                     shared.historyOn = g_shared.historyOn;
                     history.shown = g_historyShown;
                     history.toggleKey = g_shared.historyKey;
+                    history.togglePad = keybinds::Pad(kHistoryKeyID);
                     if (shared.historyOn && history.shown) {
-                        history.entries.assign(g_log.Entries().begin(), g_log.Entries().end());
-                        history.added = g_log.Added();
+                        auto recent = journal::RecentLines();
+                        history.entries = std::move(recent.entries);
+                        history.added = recent.added;
                         history.steps = std::exchange(g_historySteps, 0);
                         if (std::exchange(g_historyNewest, false)) scroll_ = {.seen = history.added};
                     }
@@ -487,9 +491,7 @@ namespace fusionhud::dialogue {
                 g_shared.historyOn = historyOn;
                 if (historyOn && historyChord != g_shared.historyChord) {
                     g_shared.historyChord = historyChord;
-                    g_shared.historyKey = historyChord.vk ? pipboy::keys::ChordText(historyChord, fusionui::keys::KeyName(fusionui::keys::FromVirtualKey(
-                                                                                                       static_cast<unsigned>(historyChord.vk))))
-                                                          : std::string{};
+                    g_shared.historyKey = keybinds::KeyName(kHistoryKeyID);
                 }
             }
 
@@ -560,12 +562,13 @@ namespace fusionhud::dialogue {
         void ApplyHistory(const RE::InputEvent* head) {
             const auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
             const int held = (down(VK_SHIFT) ? 1 : 0) | (down(VK_CONTROL) ? 2 : 0) | (down(VK_MENU) ? 4 : 0);
+            const auto padToggle = PadCode(kHistoryKeyID);
             for (auto* event = head; event; event = event->next) {
                 const auto* button = event->handled != RE::InputEvent::HANDLED_RESULT::kStop ? event->As<RE::ButtonEvent>() : nullptr;
                 if (!button) continue;
                 const auto key = history::ReadKey(DeviceOf(*event), static_cast<std::uint32_t>(button->idCode), g_shared.historyChord.vk,
                                                   g_shared.historyChord.modifiers, held, g_historyShown, g_shared.overHistory,
-                                                  g_shared.view.layout == Layout::Wheel);
+                                                  g_shared.view.layout == Layout::Wheel, padToggle);
                 if (key == history::Key::None) continue;
                 const_cast<RE::InputEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
                 if (!button->QJustPressed()) continue;
@@ -585,15 +588,25 @@ namespace fusionhud::dialogue {
             {
                 std::lock_guard lock(g_mutex);
                 if (g_shared.historyOn) ApplyHistory(head);
+                std::array<int, 9> picks{};
+                std::array<std::uint32_t, 9> padPicks{};
+                for (std::size_t i = 0; g_shared.active && i < picks.size(); ++i) {
+                    picks[i] = keybinds::Key(PickID(i).c_str()).first;
+                    padPicks[i] = PadCode(PickID(i).c_str());
+                }
                 if (g_shared.active)
                     for (auto* event = head; event; event = event->next) {
                         const auto* button = event->handled != RE::InputEvent::HANDLED_RESULT::kStop ? event->As<RE::ButtonEvent>() : nullptr;
                         if (!button) continue;
                         const auto device = DeviceOf(*event);
                         const auto code = static_cast<std::uint32_t>(button->idCode);
-                        const auto read = g_shared.view.layout == Layout::List
-                                              ? ReadListButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.hotkeys)
-                                              : ReadWheelButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.ownWheelKeys);
+                        auto read = g_shared.view.layout == Layout::List
+                                        ? ReadListButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.hotkeys, picks)
+                                        : ReadWheelButton(device, code, button->QJustPressed(), button->QReleased(), g_shared.ownWheelKeys);
+                        // A row's controller button, when the player gave it one, acts on release as its key does.
+                        if (const auto pad = std::ranges::find(padPicks, code); device == Device::Gamepad && code && pad != padPicks.end() &&
+                                                                               g_shared.view.layout == Layout::List && g_shared.hotkeys)
+                            read = {button->QReleased() ? Action::Pick : Action::None, static_cast<int>(pad - padPicks.begin()), true};
                         const auto routed = g_shared.press.Filter(read, device, code, button->QJustPressed());
                         const bool scroll = device == Device::Mouse && (routed.action == Action::Previous || routed.action == Action::Next);
                         const int times = scroll ? std::abs(g_wheel.Take(button->value)) : 1;
@@ -616,7 +629,7 @@ namespace fusionhud::dialogue {
         void* SetButtonText(std::uint8_t button, const RE::BSStringT<char>& text, std::uint8_t difficulty, bool said) {
             if (button < kSlots) {
                 Slot slot{.prompt = text.c_str() ? text.c_str() : "",
-                          .text = FullText(g_infos[button]),
+                          .text = journal::FullText(g_infos[button]),
                           .difficulty = difficulty,
                           .said = said,
                           .endsScene = EndsScene(g_infos[button]) || EndsScene(g_responses[button])};
@@ -633,7 +646,7 @@ namespace fusionhud::dialogue {
 
         // Every spoken line sends its info's begin (TESTopicInfo::RunResult, from the speaking actor's voice update; the player's
         // lines too), and a shared response a second begin for the info holding its lines. While a conversation runs, the
-        // player's and the speaker's lines go to the history.
+        // player's and the speaker's lines go to the journal, which the history panel shows the end of.
         // shortcut: other actors in a multi-actor scene are left out unless the engine makes them MenuTopicManager's speaker;
         // take the scene's actors if players miss their lines.
         class LineWatch : public RE::BSTEventSink<RE::TESTopicInfoEvent> {
@@ -643,12 +656,9 @@ namespace fusionhud::dialogue {
                 auto* speaker = event.speakerRef.get();
                 if (*event.eventType != RE::TESTopicInfoEvent::EventType::kBegin || !topics || !topics->menuOpen || !speaker) return RE::BSEventNotifyControl::kContinue;
                 const bool player = speaker == RE::PlayerCharacter::GetSingleton();
-                if (!player && speaker != topics->speaker.get().get()) return RE::BSEventNotifyControl::kContinue;
-                if (!HistoryEnabled()) return RE::BSEventNotifyControl::kContinue;
-                const char* name = speaker->GetDisplayFullName();
-                const auto text = FullText(RE::TESForm::GetFormByID<RE::TESTopicInfo>(event.topicInfoFormID));
-                std::lock_guard lock(g_mutex);
-                g_log.Add(name ? name : "", text, player);
+                const auto partner = topics->speaker.get();
+                if (!player && speaker != partner.get()) return RE::BSEventNotifyControl::kContinue;
+                journal::Add(*speaker, RE::TESForm::GetFormByID<RE::TESTopicInfo>(event.topicInfoFormID), player, partner.get());
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -658,8 +668,8 @@ namespace fusionhud::dialogue {
             RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
                 if (!event.opening && event.menuName == kMenu) Reset();
                 if (event.opening && event.menuName == kMenu) {
+                    journal::Begin();
                     std::lock_guard lock(g_mutex);
-                    g_log.Begin();
                     g_historyNewest = true;
                     g_historySteps = 0;
                 }

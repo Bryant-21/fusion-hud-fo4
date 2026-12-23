@@ -135,6 +135,7 @@ namespace fusionui::styles::pipboy3000 {
         void Hardcore(std::string_view label, float value, float x, float y, ImU32 ink) {
             if (value < 0) return;
             Text(x, y, 15, label, ink);
+            const bars::Mirror mirror;
             Segments(x + 45, y + 3, 77, value, ink, 12);
         }
     }
@@ -159,7 +160,7 @@ namespace fusionui::styles::pipboy3000 {
             }
             Text(kLeft, 604, 22, fusionhud::i18n::Text("$FusionHUD_HP", "HP"), ink);
             const float rads = std::clamp(health.rads, 0.0F, 1.0F);
-            Segments(kLeft, 631, kWidth, std::clamp(health.hp, 0.0F, 1 - rads), Fade(ink, health.flashOpacity.value_or(1)), 16, health.Healed());
+            Segments(kLeft, 631, kWidth, std::clamp(health.hp, 0.0F, 1 - rads), Fade(HealthFillInk(colors, health), alpha * health.flashOpacity.value_or(1)), 16, health.Healed());
             Art("fnv.hud.bracket.hp", 42, 599, 400, 53.33F, ink);
             if (rads > 0) {
                 kit::Canvas()->PushClipRect(At(kRight - rads * kWidth, 631), At(kRight, 647), true);
@@ -203,11 +204,14 @@ namespace fusionui::styles::pipboy3000 {
                 // On the separator rule, right of its notch (~1000). A tick's art carries its gap on the right, so the run sits
                 // 3.2 further from the bracket's ramp and 3.5 nearer its end cap to leave HP's gaps, mirrored.
                 constexpr float kApLeft = 1004.2F, kApRight = 1235.5F, kApWidth = kApRight - kApLeft;
-                Segments(kApLeft, 631, kApWidth, ApAfterQueue(right), Fade(ink, right.flashOpacity.value_or(1)), 16, right.apCosts.empty() ? -1.0F : right.ap);
-                if (const float fatigue = std::clamp(right.fatigue, 0.0F, 1.0F); fatigue > 0) {
-                    kit::Canvas()->PushClipRect(At(kApRight - fatigue * kApWidth, 631), At(kApRight, 647), true);
-                    Segments(kApLeft, 631, kApWidth, 1, Fade(RadsInk(palette), alpha * fades.ap));
-                    kit::Canvas()->PopClipRect();
+                {
+                    const bars::Mirror mirror;
+                    Segments(kApLeft, 631, kApWidth, ApAfterQueue(right), Fade(ink, right.flashOpacity.value_or(1)), 16, right.apCosts.empty() ? -1.0F : right.ap);
+                    if (const float fatigue = std::clamp(right.fatigue, 0.0F, 1.0F); fatigue > 0) {
+                        kit::Canvas()->PushClipRect(At(kApRight - fatigue * kApWidth, 631), At(kApRight, 647), true);
+                        Segments(kApLeft, 631, kApWidth, 1, Fade(RadsInk(palette), alpha * fades.ap));
+                        kit::Canvas()->PopClipRect();
+                    }
                 }
                 Art("fnv.hud.bracket.ap", 951, 599, 400, 53.33F, ink);
             }
@@ -232,6 +236,8 @@ namespace fusionui::styles::pipboy3000 {
                     ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, 1116, 664, x1, 690), 664, x1, 690,
                                  Fade(palette.hud, alpha * fades.ammo));
                 }
+                // Under the counts, in the ammo bay: the picture fills the bay beside them.
+                Text(1232, 691, 13, right.ammoName, Fade(palette.hud, alpha * fades.ammo), Align::Right, true, 116);
             }
             if (right.condition >= 0) {
                 fusionhud::weaponlayout::Part layer(fusionhud::weaponlayout::Slot::Condition);
@@ -254,6 +260,7 @@ namespace fusionui::styles::pipboy3000 {
                     } else Text(956, 670, 15, label, ink);
                 }
                 for (const auto& span : screens::hud::ConditionSpans(right, meterLeft, 1103, 6)) {
+                    const bars::Mirror mirror(bars::WeaponReversed(false) && !span.art, At((span.x0 + span.x1) / 2, center).x);
                     if (nv) {
                         NewVegasCondition(span, center, ink);
                         continue;
@@ -276,23 +283,36 @@ namespace fusionui::styles::pipboy3000 {
                 ink = Fade(palette.hud, alpha * fades.explosives);
                 // In AP's bracket left of its label, clear of the FOD/H2O meters (555-577).
                 ExplosiveIcon(right, 1013, 619, 20, ink);
-                Text(1027, 608, 19, std::to_string(right.explosives), ink);
+                const auto count = std::to_string(right.explosives);
+                Text(1027, 608, 19, count, ink);
+                // After the count, up to AP's label.
+                const float nameX = 1027 + TextWidth(19, count) + 8;
+                Text(nameX, 612, 14, right.explosiveName, ink, Align::Left, true, 1224 - TextWidth(19, fusionhud::i18n::Text("$FusionHUD_AP", "AP")) - nameX);
             }
+            // The readouts take the row over FOD/H2O (under them sit the grenades), so HEAT and FERAL go up one.
+            const float lift = right.readouts.empty() ? 0.0F : 16.0F;
             ink = Fade(palette.hud, alpha * fades.overheat);
             if (right.overheat >= 0) {
-                Text(956, 539, 15, fusionhud::i18n::Text("$FusionHUD_Heat", "HEAT"), ink);
-                Segments(1001, 542, 231, right.overheat, ink, 10);
+                Text(956, 539 - lift, 15, fusionhud::i18n::Text("$FusionHUD_Heat", "HEAT"), ink);
+                Segments(1001, 542 - lift, 231, right.overheat, ink, 10);
             }
             fusionui::fo4::hud::Part needsPart(fusionui::fo4::hud::LayoutId::Needs);
             Anchor(Edge::Right);
             ink = Fade(palette.hud, alpha * fades.needs);
-            Hardcore(fusionhud::i18n::Text("$FOOD", "FOOD"), right.hunger, 956, 570, ink);
-            Hardcore("H2O", right.thirst, 1110, 570, ink);
+            const auto strained = [&](float value) { return Fade(StrainInk(NeedStrain(value), palette), alpha * fades.needs); };
+            Hardcore(fusionhud::i18n::Text("$FOOD", "FOOD"), right.hunger, 956, 570, strained(right.hunger));
+            Hardcore("H2O", right.thirst, 1110, 570, strained(right.thirst));
             Hardcore(fusionhud::i18n::Text("$FusionHUD_SleepShort", "SLP"), SleepFill(right.sleep), 956, 585,
                      Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs));
+            Hardcore(fusionhud::i18n::Text("$FusionHUD_HygieneShort", "HYG"), right.hygiene, 1110, 585, ink);
+            {
+                fusionui::fo4::hud::Part readoutsPart(fusionui::fo4::hud::LayoutId::Readouts);
+                Readouts(right.readouts, 956, 564, 15, ink, false, true, 92);
+            }
             if (right.feral >= 0) {
-                Text(956, 556, 15, fusionhud::i18n::Text("$FusionHUD_Feral", "FERAL"), ink);  // between HEAT and FOD/H2O, which share 570
-                Segments(1001, 559, 231, right.feral, ink, 12);
+                Text(956, 556 - lift, 15, fusionhud::i18n::Text("$FusionHUD_Feral", "FERAL"), ink);  // between HEAT and FOD/H2O, which share 570
+                const bars::Mirror mirror;
+                Segments(1001, 559 - lift, 231, right.feral, ink, 12);
             }
             fusionui::fo4::hud::Part effectsPart(fusionui::fo4::hud::LayoutId::Effects);
             Anchor(Edge::Left);
@@ -360,18 +380,20 @@ namespace fusionui::styles::pipboy3000 {
                 auto* list = kit::Canvas();
                 namespace rules = fusionhud::hudrules;
                 // Power armor and a provider's map-art point (a vehicle) always show their own icon; locations only
-                // with [Status] bLocationIcons.
+                // with [Status] bCompassLocationIcons.
                 if (const auto mark = CompassMarkKey(marker); !mark.empty()) {
                     constexpr float enemyY = (st::kClassicCompassEnemyTop + st::kClassicCompassCapLine) / 2;
                     const bool downward = compass.dial && marker.icon.starts_with("compass.quest") && marker.icon != "compass.quest.door";
                     const float size = marker.pet ? 11.0F : 17.0F, y = middle(marker.pet ? enemyY : 688 + below, size);
                     icons::Draw(list, mark, At(x, y), Px(size * grow), color, 1, false, downward ? std::numbers::pi_v<float> : 0.0F);
                     HeightArrow(list, At, x + 9 * grow, y - 5, y + 5, marker.height, 2, color);
-                } else if (rules::IsPowerArmorIconKey(marker.icon) || (rules::IsMapIconKey(marker.icon) && (!marker.isLocation || compass.locationIcons)))
+                } else if (marker.frame == "Provider" || rules::IsPowerArmorIconKey(marker.icon) ||
+                           (rules::IsMapIconKey(marker.icon) && (!marker.isLocation || compass.locationIcons)))
                     MarkerIcon(marker.icon, x, middle(688 + below, 15), 15 * grow, Fade(color, marker.alpha * UndiscoveredAlpha(marker)));
                 else if (marker.isLocation) {
                     const float y = 681 + below;
-                    list->AddTriangleFilled(place(0, 0, y), place(4.5F, 8, y), place(-4.5F, 8, y), color);
+                    if (marker.undiscovered) list->AddTriangle(place(0, 1, y), place(4, 7.5F, y), place(-4, 7.5F, y), color, Px(1.25F * grow));
+                    else list->AddTriangleFilled(place(0, 0, y), place(4.5F, 8, y), place(-4.5F, 8, y), color);
                 }
                 else if (marker.hostile || marker.icon == "compass.enemy") {
                     const float half = st::kClassicCompassEnemyWidth / 2 * grow;
@@ -541,7 +563,7 @@ namespace fusionui::styles::pipboy3000 {
 
     void HoldPrompt(const Hold& hold, const Palette& palette, float alpha) {
 
-        fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Hold);
+        fusionhud::weaponlayout::PromptPart part(hold.progress >= 0);
         Shadowed([&] {
             Anchor(Edge::Center);
             const auto ink = Fade(palette.hud, alpha);

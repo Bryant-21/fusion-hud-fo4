@@ -1,6 +1,8 @@
 #include "styles/common/Overlays.h"
+#include "fusionhud/TeamLayout.h"
 #include "styles/Frames.h"
 #include "styles/HudWidgets.h"
+#include "styles/BarDirection.h"
 #include "styles/CurrencyColors.h"
 #include "fusionui/modern/GameArt.h"
 #include "core/HintBarMirror.h"
@@ -13,6 +15,7 @@
 #include "styles/starfield/Palette.h"
 #include "styles/RecordBox.h"
 
+#include <imgui_internal.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -125,9 +128,26 @@ namespace fusionui::styles::overlays {
             if (!list.objectives.empty()) ReserveNotice(y + 6);
         }
 
-        void Image(ImTextureID texture, float x, float y, float width, float height, float alpha, float rounding = 0) {
+        void Image(ImTextureID texture, float x, float y, float width, float height, float alpha, float rounding = 0, ImU32 color = IM_COL32_WHITE) {
             if (texture) kit::Canvas()->AddImageRounded(texture, At(x, y), At(x + width, y + height), {0, 0}, {1, 1},
-                                                       Fade(IM_COL32_WHITE, alpha), Px(rounding));
+                                                       Fade(color, alpha), Px(rounding));
+        }
+
+        // Height of the capitals at `size` in the current style's font, in stage units (TextTop's measure).
+        float CapHeight(float size, bool bold) {
+            const float pixels = Px(size * core::styles::FontEm(modern::theme::CurrentAppearance().family, bold));
+            const ImFontGlyph* h = Font(bold)->GetFontBaked(pixels)->FindGlyph('H');
+            return (h ? h->Y1 - h->Y0 : pixels * 0.7F) / Px(1);
+        }
+
+        // The first glyph's left side bearing in stage units: text drawn at x - Bearing starts its ink on x.
+        float Bearing(float size, std::string_view text, bool bold) {
+            if (text.empty()) return 0;
+            unsigned int c = 0;
+            ImTextCharFromUtf8(&c, text.data(), text.data() + text.size());
+            const float pixels = Px(size * core::styles::FontEm(modern::theme::CurrentAppearance().family, bold));
+            const ImFontGlyph* glyph = Font(bold)->GetFontBaked(pixels)->FindGlyph(static_cast<ImWchar>(c));
+            return glyph ? glyph->X0 / Px(1) : 0;
         }
 
         core::hud::styles::Lane Lane(core::hud::styles::Lane lane) {
@@ -246,10 +266,11 @@ namespace fusionui::styles::overlays {
         Shadowed([&] {
             Anchor(Edge::Left);
             for (const auto& number : numbers) {
-                const float a = Alpha(number.age, number.crit ? 1.6F : 1.25F, alpha);
-                const float size = (number.crit ? 27.0F : number.resisted ? 17.0F : 21.0F);
+                const bool bounce = number.fade >= 0;
+                const float a = bounce ? alpha * number.fade : Alpha(number.age, number.crit ? 1.6F : 1.25F, alpha);
+                const float size = (number.crit ? 27.0F : number.resisted ? 17.0F : 21.0F) * number.scale;
                 const auto color = core::hud::styles::DamageNumberInk(number.base ? number.base : common::HudColor(), number.crit, number.resisted);
-                Text(number.at.x / Scale(), number.at.y / Scale() - number.age * 18 - size / 2, size,
+                Text(number.at.x / Scale(), number.at.y / Scale() - (bounce ? 0.0F : number.age * 18) - size / 2, size,
                      std::to_string(number.value), Fade(color, a), Align::Center, number.crit);
             }
         });
@@ -422,16 +443,22 @@ namespace fusionui::styles::overlays {
             Panel(lane.x, lane.y, lane.width, 91, ink);
             Text(lane.x + 12, lane.y + 5, 15, done.header, ink, Align::Left, true, lane.width - 24);
             const float y = Wrapped(lane.x + 12, lane.y + 27, 14, lane.width - 80, done.text, ink, false, Align::Left);
-            Text(lane.x + 12, y + 4, 15, done.rewardLabel + " " + done.rewardValue, ink, Align::Left, true, lane.width - 85);
+            if (done.rewardIcon.empty())
+                Text(lane.x + 12, y + 4, 15, done.rewardLabel + " " + done.rewardValue, ink, Align::Left, true, lane.width - 85);
+            else {
+                Icon(done.rewardIcon, lane.x + 21, y + 13, 18, ink);
+                Text(lane.x + 34, y + 4, 15, done.rewardValue, ink, Align::Left, true, lane.width - 107);
+            }
             Image(done.rewardImage, lane.x + lane.width - 67, lane.y + 27, 53, 53, static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255);
             ReserveLeft(lane, lane.y + 91);
         });
     }
 
     void TeamRows(std::span<const TeamMember> team, const Palette& palette, float alpha, const TeamLook& look) {
+        // One gap from the portrait to the text and from the bar's end to the icons after it.
+        constexpr float kTeamGap = 6;
         Shadowed([&] {
             Anchor(Edge::Left);
-            const float side = std::max(1.0F, look.portrait / Scale()), row = std::max(43.0F, side + 8);
             // Rows stand on each style's bottom-left vitals (FO4 HP label, FO3 / FNV bracket upright, Starfield watch disc,
             // Skyrim magicka meter). FO4's and Skyrim's magicka rows sit under the team, so the rows rise over them.
             const bool magicka = core::hud::styles::MagickaDrawn();
@@ -441,10 +468,26 @@ namespace fusionui::styles::overlays {
                                                                            : std::pair{61.0F, magicka ? 594.0F : 624.0F};
             // The compact health ring (3 out, 3 wide) is the outer edge then, so it is what lines up.
             const bool ring = look.compact && look.shape == TeamLook::Shape::Circle;
-            const float x = edge + (ring ? 4.5F : 0.0F);
+            const float top = FamilyNow() == Family::Skyrim ? 106.0F : 60.0F;  // Skyrim's compass spans the second column.
+            // Name, bar(s) and the line under them; a row as tall as its tallest block keeps the next row clear of it.
+            const float nameCaps = CapHeight(15, true), subCaps = CapHeight(11, false);
+            const auto bars = [&](const TeamMember& m) { return 4.0F + (m.ap >= 0 && !ring ? 4.0F : 0.0F); };
+            const auto block = [&](const TeamMember& m) {
+                const bool line = !m.subtitle.empty() || m.stimpaks >= 0 || m.grenades >= 0;
+                return nameCaps + 7 + bars(m) + (line ? 5 + subCaps : 0);
+            };
+            float tallest = 0;
+            if (!look.compact)
+                for (const auto& m : team) tallest = std::max(tallest, block(m));
+            const auto grid = fusionhud::teamlayout::Fit(team.size(), bottom - top, std::max(1.0F, look.portrait / Scale()), 8, std::max(43.0F, tallest + 8));
+            const float side = grid.side, left = edge + (ring ? 4.5F : 0.0F);
+            const float rowHeight = grid.columns > 1 ? std::max(side, 43.0F) : side;
+            const float weapon = grid.columns > 1 ? 44.0F : 64.0F;
+            const float fixed = side + kTeamGap + 26 + (look.weapon ? weapon : 0) + 12;
+            const float width = look.compact ? 45.0F : std::clamp((610 - left) / static_cast<float>(grid.columns) - fixed, 96.0F, 175.0F);
             for (std::size_t i = 0; i < team.size(); ++i) {
                 const auto& member = team[i];
-                const float y = bottom - side - row * static_cast<float>(team.size() - i - 1);
+                const float x = left + grid.Column(i) * (fixed + width), y = bottom - rowHeight - grid.AboveBottom(i);
                 const auto ink = Fade(member.downed ? WarningInk(palette) : uicolors::Color(uicolors::Role::Friendly, palette.hud), alpha);
                 const float rounding = look.shape == TeamLook::Shape::Circle ? side / 2 : look.shape == TeamLook::Shape::Rounded ? 5.0F : 0;
                 // Without a tile the shadow is the portrait's own cut-out, so "none" leaves no square behind it.
@@ -454,15 +497,37 @@ namespace fusionui::styles::overlays {
                     kit::Canvas()->AddImageRounded(member.portrait, At(x + 2, y + 2), At(x + side + 2, y + side + 2), {0, 0}, {1, 1},
                                                    Fade(IM_COL32_BLACK, alpha * 0.7F), Px(rounding));
                 if (look.background) kit::Canvas()->AddRectFilled(At(x, y), At(x + side, y + side), Fade(look.background, alpha * look.backgroundOpacity), Px(rounding));
-                Image(member.portrait, x, y, side, side, alpha, rounding);
+                Image(member.portrait, x, y, side, side, alpha, rounding, look.tint ? ink | IM_COL32_A_MASK : IM_COL32_WHITE);
                 if (!member.portrait) Icon(member.downed ? "hud.revive" : "compass.teammate", x + side / 2, y + side / 2, side * 0.7F, ink);
-                if (look.border) kit::Canvas()->AddRect(At(x, y), At(x + side, y + side), ink, Px(rounding), 0, Px(1));
-                const float tx = x + side + 9, width = look.compact ? 45.0F : 175.0F;
+                // Soft: outlines stepping outward, each fainter, instead of one hard line.
+                if (look.border)
+                    for (int k = 0, layers = look.softBorder ? 4 : 1; k < layers; ++k)
+                        kit::Canvas()->AddRect(At(x - k, y - k), At(x + side + k, y + side + k), Fade(ink, look.softBorder ? 0.75F * (1 - k / 4.0F) : 1),
+                                               Px(rounding + k), 0, Px(1));
+                const float tx = x + side + kTeamGap;
+                // Name, bar and subtitle stand centred on the portrait's height, spaced by each style's own capitals (the
+                // families draw one size at different heights) with room for descenders under the name.
+                const bool ap = member.ap >= 0 && !ring;
+                const float under = bars(member);
+                const float ty = y + std::max(0.0F, (side - block(member)) / 2), barY = look.compact ? y + side / 2 : ty + nameCaps + 7;
                 if (!look.compact) {
                     const auto title = member.downed ? ink : Fade(fusionui::fo76::theme::HudTint(fusionui::fo76::theme::Gold, palette.hud), alpha);
-                    Text(tx, y - 2, 15, member.name, title, Align::Left, true, 140);
-                    if (member.level >= 0) Text(tx + 172, y - 2, 12, std::to_string(member.level), ink, Align::Right);
-                    Text(tx, y + 17, 11, member.subtitle, ink, Align::Left, false, 160);
+                    Text(tx - Bearing(15, member.name, true), TextTop(ty, nameCaps, 15, true), 15, member.name, title, Align::Left, true, width - 35);
+                    if (member.level >= 0) Text(tx + width - 3, TextTop(ty, nameCaps, 12, true), 12, std::to_string(member.level), ink, Align::Right);
+                    // Under the bar, as fo76 has it: most rows have no subtitle, and above the bar it left a blank line.
+                    const float lineTop = TextTop(barY + under + 5, subCaps, 11, false);
+                    float right = tx + width;
+                    const auto count = [&](std::string_view icon, int n) {
+                        if (n < 0) return;
+                        const auto text = std::to_string(n);
+                        Text(right, lineTop, 11, text, ink, Align::Right);
+                        right -= TextWidth(11, text, false) + 2;
+                        Icon(icon, right - subCaps / 2 - 1, barY + under + 5 + subCaps / 2, subCaps + 4, ink);
+                        right -= subCaps + 4 + 6;
+                    };
+                    count("hud.explosive.grenade", member.grenades);
+                    count("item.type.stimpak", member.stimpaks);
+                    Text(tx - Bearing(11, member.subtitle, false), lineTop, 11, member.subtitle, ink, Align::Left, false, right - tx - 4);
                 }
                 const float rads = std::clamp(member.rads, 0.0F, 1.0F), health = std::clamp(member.health, 0.0F, 1 - rads);
                 if (ring) {
@@ -476,8 +541,9 @@ namespace fusionui::styles::overlays {
                     arc(0, health, ink);
                     arc(1 - rads, 1, Fade(RadsInk(palette), alpha));
                 } else {
-                    Bar(tx, y + (look.compact ? side / 2 : 34), width, 4, health, ink);
-                    if (rads > 0) Box(tx + width * (1 - rads), y + (look.compact ? side / 2 : 34), width * rads, 4, Fade(RadsInk(palette), alpha));
+                    Bar(tx, barY, width, 4, health, ink);
+                    if (rads > 0) Box(tx + width * (1 - rads), barY, width * rads, 4, Fade(RadsInk(palette), alpha));
+                    if (ap) Bar(tx, barY + 6, width, 2, member.ap, ink);
                 }
                 if (member.leader) Icon("hud.team.leader", x + 5, y - 4, 15, ink);
                 if (member.status != TeamMember::Status::None) {
@@ -486,12 +552,12 @@ namespace fusionui::styles::overlays {
                     fusionui::screens::hud::TeamStatusIcon(kit::Canvas(), [](float px, float py) { return At(px, py); }, x + 7, y + side - 7, 12,
                                                            ink, static_cast<int>(member.status));
                 }
-                if (member.levelUp) Icon("hud.levelup", tx + width + 15, y + 5, 18, ink);
+                if (member.levelUp) Icon("hud.levelup", tx + width + kTeamGap + 9, ty + nameCaps / 2, 18, ink);
                 constexpr std::string_view voice[] = {"", "hud.voice.mic", "hud.voice.speaking", "hud.voice.muted", "hud.voice.channel"};
-                if (member.voice != TeamMember::Voice::None) Icon(voice[static_cast<int>(member.voice)], tx + width + 15, y + 28, 14, ink);
+                if (member.voice != TeamMember::Voice::None) Icon(voice[static_cast<int>(member.voice)], tx + width + kTeamGap + 7, barY + 2, 14, ink);
                 if (look.weapon && !member.weapon.empty()) {
-                    const float wx = tx + width + 26, wy = look.compact ? y + side / 2 - 12 : y + 8;
-                    fusionhud::conditionart::Draw(kit::Canvas(), member.weapon, wx, wy, wx + 64, wy + 24, 1, ink, ink,
+                    const float wx = tx + width + 26, wy = y + side / 2 - 12;
+                    fusionhud::conditionart::Draw(kit::Canvas(), member.weapon, wx, wy, wx + weapon, wy + 24, 1, ink, ink,
                                                   [](float px, float py) { return At(px, py); });
                 }
             }
@@ -737,7 +803,7 @@ namespace fusionui::styles::overlays {
     float SubtitleBottom(float bottom, float height, float halfWidth) {
         using Id = kit::hud::LayoutId;
         constexpr std::array kBottomHud{Id::Health, Id::Radiation, Id::Ap, Id::Magicka, Id::Weapon, Id::Grenades, Id::Needs, Id::Effects,
-                                        Id::FusionCore, Id::Compass, Id::Experience, Id::Crit, Id::Encounter, Id::Fatigue, Id::Flashlight,
+                                        Id::FusionCore, Id::Compass, Id::Experience, Id::Currency, Id::Crit, Id::Encounter, Id::Fatigue, Id::Flashlight,
                                         Id::PowerArmorWarning};
         constexpr float kGap = 8;
         // Raising the lines past one part can take them into another above it.
@@ -849,3 +915,6 @@ namespace fusionui::styles::overlays {
 
 void fusionui::screens::hud::SetSubtitleBackground(bool on) { styles::overlays::g_subtitleBackground = on; }
 void fusionui::screens::hud::SetCurrencyColors(bool on) { styles::currency::g_ownColors = on; }
+void fusionui::screens::hud::SetReverseBars(bool on) { styles::bars::g_reverse = on; }
+void fusionui::screens::hud::SetNecWeaponBarFlipped(bool on) { styles::bars::g_necWeaponFlipped = on; }
+void fusionui::screens::hud::SetConditionDirection(std::string_view direction) { styles::bars::g_weaponEnd = fusionhud::conditionfill::Parse(direction); }

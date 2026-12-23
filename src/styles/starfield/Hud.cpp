@@ -147,8 +147,9 @@ namespace fusionui::styles::starfield {
         const auto ink = Fade(palette.hud, alpha);
         const float rads = std::clamp(health.rads, 0.0F, 1.0F);
         const float hp = std::clamp(health.hp, 0.0F, 1 - rads);
-        GlowMeter(x, y, 200, 8, hp, Fade(ink, health.flashOpacity.value_or(1)));
-        if (const float healed = health.Healed(); healed > hp) Box(x + 200 * hp, y, 200 * (healed - hp), 8, Fade(ink, 0.45F));
+        const auto fill = Fade(HealthFillInk(colors, health), alpha);
+        GlowMeter(x, y, 200, 8, hp, Fade(fill, health.flashOpacity.value_or(1)));
+        if (const float healed = health.Healed(); healed > hp) Box(x + 200 * hp, y, 200 * (healed - hp), 8, Fade(fill, 0.45F));
         Box(x + 200 - rads * 200, y, rads * 200, 8, Fade(RadsInk(palette), alpha * health.radsFlashOpacity.value_or(1)));
         SoftLabel(x, 923.0F / 1.5F, fusionhud::i18n::Text("$FusionHUD_HealthCaps", "HEALTH"), ink, Align::Left);
         SoftLabel(x + 200, 923.0F / 1.5F, health.value, ink, Align::Right);
@@ -185,12 +186,18 @@ namespace fusionui::styles::starfield {
             Text(1751.0F / 1.5F, 967.4F / 1.5F, 20, clip, ink, Align::Right, true, 0, 0.4F);
             Box(1759.3F / 1.5F, 973.6F / 1.5F, 1 / 1.5F, 15.1F / 1.5F, ink);
             Text(1768.9F / 1.5F, 967.4F / 1.5F, 20, reserve, ink, Align::Left, true, 0, 0.2F);
+            float nameEnd = 1751.0F / 1.5F - TextWidth(20, clip, true, 0.4F) - 8;
             // Grown left from EquippedWeaponIconHolder_mc's slot, which a side render is too long for.
             if (!right.equippedArt.empty()) {
                 fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
-                const float x1 = 1751.0F / 1.5F - TextWidth(20, clip, true, 0.4F) - 8, y0 = 973.0F / 1.5F, y1 = 1018.0F / 1.5F;
-                ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 120, y0, x1, y1), y0, x1, y1, ink);
+                const float x1 = nameEnd, y0 = 973.0F / 1.5F, y1 = 1018.0F / 1.5F;
+                nameEnd = screens::hud::ArtEndingAt(right.equippedArt, x1 - 120, y0, x1, y1);
+                ConditionArt(right.equippedArt, 1, nameEnd, y0, x1, y1, ink);
+                nameEnd -= 8;
             }
+            // Without the picture the condition row's weapon icon takes the holder on the left.
+            const float nameStart = display.icon && iconHolderFree && right.condition >= 0 ? 1081.0F : nameEnd - 180;
+            Text(nameEnd, 970.0F / 1.5F, 11, right.ammoName, ink, Align::Right, true, nameEnd - nameStart, 0.2F);
         }
         if (right.condition >= 0) {
             fusionhud::weaponlayout::Part layer(fusionhud::weaponlayout::Slot::Condition);
@@ -203,6 +210,7 @@ namespace fusionui::styles::starfield {
             if (!display.percent.empty()) Text(display.swap ? 1036.0F : 1241.0F, 696, 9, display.percent, ink, Align::Left, false, display.swap ? 68.0F : 34.0F);
             for (const auto& span : screens::hud::ConditionSpans(right, 1108, 1236, 6)) {
                 const auto condition = screens::hud::ConditionMeter(span.condition);
+                const bars::Mirror mirror(bars::WeaponReversed(false) && !span.art, At((span.x0 + span.x1) / 2, 701).x);
                 if (span.art) {
                     ConditionArt(*span.art, span.condition, span.x0, 690, span.x1, 714, ink);
                 } else if (span.threshold > 0 && span.condition <= 1) {
@@ -215,10 +223,10 @@ namespace fusionui::styles::starfield {
             }
         }
         const float lift = core::hud::styles::MagickaDrawn() ? kMagickaRow : 0.0F;
-        const bool needs = right.hunger >= 0 || right.thirst >= 0 || right.sleep >= 0;
+        const bool needs = right.hunger >= 0 || right.thirst >= 0 || right.sleep >= 0 || right.hygiene >= 0 || !right.readouts.empty();
         ink = Fade(palette.hud, alpha * fades.overheat);
         if (right.overheat >= 0) {
-            const float up = lift + (needs ? 37.0F : 0.0F);
+            const float up = lift + (needs ? 37.0F : 0.0F) + (right.readouts.empty() ? 0.0F : 20.0F);
             GlowMeter(1553.0F / 1.5F, 888.7F / 1.5F - up, 200, 13.33F, right.overheat, ink);
             Text(1553.2F / 1.5F, 870.2F / 1.5F - up, 8, fusionhud::i18n::Text("$FusionHUD_Heat", "HEAT"), Fade(ink, 0.8F), Align::Left, true, 0, 0.2F);
         }
@@ -231,7 +239,11 @@ namespace fusionui::styles::starfield {
             // EquippedGrenadeIcon_mc left of VerticalDivider2_mc, EquippedGrenadeCount_tf after it.
             ExplosiveIcon(right, 1740.4F / 1.5F, 1014.2F / 1.5F, 20 / 1.5F, ink);
             Box(1759.3F / 1.5F, 1006.6F / 1.5F, 1 / 1.5F, 15.1F / 1.5F, ink);
-            Text(1768.9F / 1.5F, 1002.2F / 1.5F, 17.33F, std::to_string(right.explosives), ink, Align::Left, true, 0, 0.4F);
+            const auto count = std::to_string(right.explosives);
+            Text(1768.9F / 1.5F, 1002.2F / 1.5F, 17.33F, count, ink, Align::Left, true, 0, 0.4F);
+            // After the count: left of the icon is the equipped weapon's picture.
+            const float nameX = 1768.9F / 1.5F + TextWidth(17.33F, count, true, 0.4F) + 6;
+            Text(nameX, 1007.0F / 1.5F, 10, right.explosiveName, ink, Align::Left, true, 1276 - nameX, 0.2F);
         }
         if (needs) {
             // Its own slant about its own pivot, so a moved row tilts as it did in place; the slant ends before the
@@ -239,16 +251,30 @@ namespace fusionui::styles::starfield {
             fusionui::fo4::hud::Part needsPart(fusionui::fo4::hud::LayoutId::Needs);
             Anchor(Edge::Right);
             Slant needsSlant;
-            // One row, halves of Health_mc's 200-unit width, or thirds with sleep.
-            const float step = right.sleep >= 0 ? 208.0F / 3 : 104;
+            // One row, halves of Health_mc's 200-unit width, or thirds and quarters with sleep and hygiene.
+            const int sleepSlots = right.sleep >= 0 ? 1 : 0, hygieneSlots = right.hygiene >= 0 ? 1 : 0;
+            const int slots = 2 + sleepSlots + hygieneSlots;
+            const float step = 208.0F / static_cast<float>(slots), left = 1553.6F / 1.5F;
             const auto plain = Fade(palette.hud, alpha * fades.needs), sleepy = Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs);
-            for (const auto [key, value, x, color] : {std::tuple{"hud.hunger", right.hunger, 1553.6F / 1.5F, plain},
-                                                      {"hud.thirst", right.thirst, 1553.6F / 1.5F + step, plain},
-                                                      {"effect.sleep", SleepFill(right.sleep), 1553.6F / 1.5F + 2 * step, sleepy}}) {
+            const auto strained = [&](float value) { return Fade(StrainInk(NeedStrain(value), palette), alpha * fades.needs); };
+            for (const auto [key, value, x, color] : {std::tuple{"hud.hunger", right.hunger, left, strained(right.hunger)},
+                                                      {"hud.thirst", right.thirst, left + step, strained(right.thirst)},
+                                                      {"effect.sleep", SleepFill(right.sleep), left + 2 * step, sleepy},
+                                                      {"hud.hygiene", right.hygiene, left + static_cast<float>(slots - 1) * step, plain}}) {
                 if (value < 0) continue;
                 Icon(key, x + 9, 597 - lift, 18, color);
+                const bars::Mirror mirror;
                 GlowMeter(x + 22, 595 - lift, step - 30, 4, value, color);
             }
+        }
+        if (!right.readouts.empty()) {
+            // A row of their own over the needs, ending where that row ends, slanted as it is.
+            fusionui::fo4::hud::Part readoutsPart(fusionui::fo4::hud::LayoutId::Readouts);
+            Anchor(Edge::Right);
+            Slant readoutsSlant;
+            const auto plain = Fade(palette.hud, alpha * fades.needs);
+            const float end = 1553.6F / 1.5F + 208.0F;
+            Readouts(right.readouts, end - Readouts(right.readouts, 0, 0, 10, plain, true, false), 578 - lift, 10, plain, true);
         }
         Anchor(Edge::Left);
         ink = Fade(ApInk(palette), alpha * fades.ap);
@@ -256,6 +282,8 @@ namespace fusionui::styles::starfield {
             fusionui::fo4::hud::Part ap(fusionui::fo4::hud::LayoutId::Ap);
             // O2Anim_mc: a 68..90-unit band over the dial's lower half.
             const float end = pi - pi * ApAfterQueue(right);
+            // About the dial: the band has no track of its own to measure.
+            std::optional<bars::Mirror> mirror(std::in_place, bars::g_reverse, At(watchX, watchY).x);
             if (end < pi) {
                 Arc(53.2F, pi, end, Fade(ink, 0.1F), 19.8F);
                 Arc(53.2F, pi, end, Fade(ink, 0.16F), 16.8F);
@@ -266,6 +294,7 @@ namespace fusionui::styles::starfield {
             // The far end of the band that fatigue took, as rads on HP.
             if (const float fatigue = std::clamp(right.fatigue, 0.0F, 1.0F); fatigue > 0)
                 Arc(53.2F, pi * fatigue, 0.0F, Fade(RadsInk(palette), alpha * fades.ap), 14.8F);
+            mirror.reset();
             Text(watchX - 53.3F, 617.1F, 8, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Center, true, 0, 0.2F);
             Text(watchX + 52.7F, 617.1F, 8, "CO2", ink, Align::Center, true, 0, 0.2F);
         }
@@ -274,6 +303,7 @@ namespace fusionui::styles::starfield {
         ink = Fade(palette.hud, alpha * fades.needs);
         if (right.feral >= 0) {
             Text(46, 507, 11, fusionhud::i18n::Text("$FusionHUD_Feral", "FERAL"), ink);
+            const bars::Mirror mirror;
             Meter(95, 520, 122, 3, right.feral, ink);
         }
         for (std::size_t i = 0; i < right.effects.size(); ++i) {
@@ -615,7 +645,7 @@ namespace fusionui::styles::starfield {
 
     void HoldPrompt(const Hold& hold, const Palette& palette, float alpha) {
 
-        fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Hold);
+        fusionhud::weaponlayout::PromptPart part(hold.progress >= 0);
         Anchor(Edge::Center);
         // hudrolloveractivationwidget: Header_mc at (209.25, -281.95) from the screen centre, a white 423 x 30 title box
         // with the name in black at (17, 5.5); ButtonBars_mc right-aligned at (634.45, -221), buttons 205 apart.

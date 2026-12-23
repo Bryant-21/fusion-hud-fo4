@@ -57,9 +57,9 @@ namespace fusionhud::rewards {
         if (const auto art = settings::Effective()->GetString("Notifications", "sRewardItemArt", "model"); shown.model && art != "model") {
             if (art == "icon") {
                 auto* item = static_cast<RE::TESBoundObject*>(const_cast<void*>(shown.banner->form));
-                auto icon = itemicons::Find(itemicons::Key(*item, static_cast<const RE::ExtraDataList*>(shown.banner->extra)),
-                                            fusionframework::icons::kArmorIconSize);
-                if (icon.pending || !icon.runs.empty()) shown.banner->icon = std::move(icon.runs);
+                constexpr int kGrid = fusionframework::icons::kArmorIconSize;
+                auto icon = itemicons::Find(itemicons::Key(*item, static_cast<const RE::ExtraDataList*>(shown.banner->extra)), kGrid);
+                shown.banner->icon = itemicons::OrStandIn(std::move(icon.runs), item->formID, kGrid);
             }
             shown.banner->form = shown.banner->extra = nullptr;
             shown.model = false;

@@ -52,6 +52,7 @@ namespace fusionhud::looks::body {
             RE::TESObjectARMO* own{};
             std::array<std::array<RE::BGSTextureSet*, 2>, kAreas> textures{};
             std::array<RE::BGSTextureSet*, 2> face{};
+            std::vector<const RE::BGSHeadPart*> heads;  // the face parts of whole heads
         };
         Skins g_skins;
         bool g_canSkin{};
@@ -276,8 +277,10 @@ namespace fusionhud::looks::body {
             const auto* skin = g_canSkin ? g_skins.Find(record.skin) : nullptr;
             const auto* look = g_canSkin ? LookOf(record.origin.key, npc.IsFemale()) : nullptr;
             auto* own = look ? FormOf<RE::TESObjectARMO>(look->skin) : nullptr;
-            if (!skin && !own) return false;
+            if (!skin && !own && !(look && look->fixed())) return false;
             Worn worn{.put = skin && skin->armor ? FormOf<RE::TESObjectARMO>(*skin->armor) : own, .was = npc.formSkin, .own = OwnSkin(npc)};
+            for (const auto& head : look ? look->heads : std::vector<origins::Look::Head>{})
+                worn.heads.push_back(FormOf<RE::BGSHeadPart>(origins::OwnOfType(head.parts, origins::kFacePart)));
             // Off LooksMenu's meshes, so that LooksMenu putting them back is noticed.
             if (const auto* race = npc.GetFormRace(); !worn.put && WearsLooksMenuSkin(npc)) worn.put = worn.own ? worn.own : race ? race->formSkin : nullptr;
             for (std::size_t sex = 0; skin && sex < 2; ++sex) {
@@ -662,8 +665,9 @@ namespace fusionhud::looks::body {
         if (!skin.empty()) SetSkin(npc, "");
         if (!worn.key.empty() && worn.key != key) {
             if (const auto* old = LookOf(worn.key, npc.IsFemale())) {
-                Replace(npc, origins::TakeOff(*old, worn.own, PartsOf(npc)));
-                if (old->fixed() || (!old->face.empty() && FaceTextureOf(npc) == old->face)) SetFaceTexture(npc, FormOf<RE::BGSTextureSet>(worn.texture));
+                const auto parts = PartsOf(npc);
+                Replace(npc, origins::TakeOff(*old, worn.own, parts));
+                if (old->changesFace()) SetFaceTexture(npc, FormOf<RE::BGSTextureSet>(origins::OwnTexture(*old, worn, parts, FaceTextureOf(npc))));
             } else Recover(npc, worn);
             if (worn.tone) {
                 WriteTint(npc, worn.tone->id, worn.tone->color, {}, true);
@@ -673,13 +677,14 @@ namespace fusionhud::looks::body {
         }
         if (look) {
             const auto parts = PartsOf(npc);
+            const bool untouched = worn.key.empty() || (look->fixed() && !worn.tone && origins::OwnFaceOn(worn.own, parts));
             worn.own = origins::OwnParts(*look, worn.own, parts);
             Replace(npc, origins::PutOn(*look, parts));
             if (look->changesFace()) {
-                worn.texture = origins::OwnTexture(*look, worn, FaceTextureOf(npc));
+                worn.texture = origins::OwnTexture(*look, worn, parts, FaceTextureOf(npc));
                 SetFaceTexture(npc, FormOf<RE::BGSTextureSet>(look->face));
             }
-            if (tone && worn.key.empty() && !look->tones.empty()) {
+            if (tone && untouched && !look->tones.empty()) {
                 worn.tone = tone;
                 if (const auto color = origins::ToneFor(*look, tone->color)) WriteTint(npc, tone->id, *color, {}, true);
             }
@@ -985,6 +990,12 @@ namespace fusionhud::looks::body {
         const auto worn = WornBy(&npc);
         const auto* texture = worn ? worn->face[npc.IsFemale()] : nullptr;
         return texture && npc.headRelatedData && npc.headRelatedData->faceDetails == texture;
+    }
+
+    bool WearsWholeHead(const RE::TESNPC& npc) {
+        const auto worn = WornBy(&npc);
+        const auto* face = worn && !worn->heads.empty() ? HeadPart(npc, kFace) : nullptr;
+        return face && std::ranges::find(worn->heads, face) != worn->heads.end();
     }
 
     bool LooksMenuRuns() { return GetModuleHandleW(L"f4ee.dll") != nullptr; }

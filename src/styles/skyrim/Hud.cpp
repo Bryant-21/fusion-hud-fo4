@@ -134,6 +134,14 @@ namespace fusionui::styles::skyrim {
             Bar(x, y, width, fill, {dark, solid, dark}, static_cast<float>(ink >> IM_COL32_A_SHIFT) / 255, right, 0, height);
         }
 
+        // A need's icon and its bar, engraved as the feral meter is, centred on y.
+        void NeedBar(std::string_view key, float value, float x, float y, ImU32 ink) {
+            if (value < 0) return;
+            Icon(key, x, y, 20, ink);
+            const bars::Mirror mirror;
+            Engraved(x + 13, y - 5, 62, value, ink, 10);
+        }
+
         // The fo4_ / fo76_ map symbols (fo4_<Stem>, see MapSymbol) use Skyrim's map art; other keys go through the skyrim
         // icon column.
         std::string_view SkyrimMarkerArt(std::string_view key) {
@@ -230,6 +238,7 @@ namespace fusionui::styles::skyrim {
             const float fatigue = std::clamp(right.fatigue, 0.0F, 1.0F);
             const auto ap = Motion(1, ApAfterQueue(right), fatigue, right.flashOpacity.has_value());
             const auto stamina = Picked(uicolors::Role::Ap, kStamina);
+            const bars::Mirror mirror(bars::g_reverse, At(873.75F + 285.77F / 2, 617.34F).x);
             Bar(873.75F, 617.34F, 285.77F, ap.fill, stamina, meter(fades.ap, ap.alpha), true, ap.flash);
             if (fatigue > 0) {
                 const auto box = MeterFrame(873.75F, 617.34F, 285.77F, 19.75F).Fill();
@@ -244,16 +253,21 @@ namespace fusionui::styles::skyrim {
         if (right.ammo) {
             const auto line = screens::hud::AmmoLine(right, 1, " / ", " | ");
             Text(1209, 657, 16, line, ink(fades.ammo), Align::Right, true, 0, 1);
+            float nameEnd = 1209 - TextWidth(16, line, true, 1) - 8;
             if (!right.equippedArt.empty()) {
                 fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
-                const float x1 = 1209 - TextWidth(16, line, true, 1) - 8;
-                ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 110, 652, x1, 678), 652, x1, 678, ink(fades.ammo));
+                const float x1 = nameEnd;
+                nameEnd = screens::hud::ArtEndingAt(right.equippedArt, x1 - 110, 652, x1, 678);
+                ConditionArt(right.equippedArt, 1, nameEnd, 652, x1, 678, ink(fades.ammo));
+                nameEnd -= 8;
             }
+            Text(nameEnd, 659, 13, right.ammoName, ink(fades.ammo), Align::Right, false, 200);
         }
         if (right.explosives >= 0) {
             fusionui::fo4::hud::Part grenades(fusionui::fo4::hud::LayoutId::Grenades);
             ExplosiveIcon(right, 1181, 600, 21, ink(fades.explosives));
             Text(1209, 590, 17, std::to_string(right.explosives), ink(fades.explosives), Align::Right);
+            Text(1164, 593, 13, right.explosiveName, ink(fades.explosives), Align::Right, false, 200);
         }
         if (right.overheat >= 0) {
             Icon("hud.overheat", 1181, 567, 20, ink(fades.overheat));
@@ -264,10 +278,11 @@ namespace fusionui::styles::skyrim {
         Anchor(Edge::Left);
         const float lift = core::hud::styles::MagickaDrawn() ? 48.0F : 0.0F;
         if (right.condition >= 0) {
-            fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition, true);
+            fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition, fusionui::fo4::hud::Edge::Left);
             const auto spans = screens::hud::ConditionSpans(right, 121.3F, 407.07F, 10);
             for (const auto& span : spans) {
                 const auto condition = screens::hud::ConditionMeter(span.condition);
+                const bars::Mirror mirror(bars::WeaponReversed(false) && !span.art, At((span.x0 + span.x1) / 2, 617.49F - lift).x);
                 const auto charge = Motion(&span == &spans.back() ? 2 : 4, span.condition);
                 // The art stops above the CND caption; Skyrim's long bar is wider than a weapon of this height.
                 if (span.art) {
@@ -302,12 +317,21 @@ namespace fusionui::styles::skyrim {
         }
         fusionui::fo4::hud::Part needsPart(fusionui::fo4::hud::LayoutId::Needs);
         Anchor(Edge::Left);
-        Needs("hud.hunger", right.hunger, 137, 677, ink(fades.needs));
-        Needs("hud.thirst", right.thirst, 229, 677, ink(fades.needs));
-        Needs("effect.sleep", SleepFill(right.sleep), right.feral >= 0 ? 413 : 321, 677,
-              Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs));
+        const auto strained = [&](float value) { return Fade(StrainInk(NeedStrain(value), palette), alpha * fades.needs); };
+        NeedBar("hud.hunger", right.hunger, 137, 677, strained(right.hunger));
+        NeedBar("hud.thirst", right.thirst, 229, 677, strained(right.thirst));
+        NeedBar("effect.sleep", SleepFill(right.sleep), right.feral >= 0 ? 413.0F : 321.0F, 677,
+                Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs));
+        NeedBar("hud.hygiene", right.hygiene, right.feral >= 0 ? 505.0F : 413.0F, 677, ink(fades.needs));
+        // A row of their own under the needs: further along this one they run under the health bar's rads popup.
+        {
+            fusionui::fo4::hud::Part readoutsPart(fusionui::fo4::hud::LayoutId::Readouts);
+            // In the needs bars' columns.
+            Readouts(right.readouts, 137 - 8.4F, 699, 14, ink(fades.needs), false, true, 92);
+        }
         if (right.feral >= 0) {
             Text(133, 663, 14, fusionhud::i18n::Text("$FusionHUD_Feral", "FERAL"), ink(fades.needs));
+            const bars::Mirror mirror;
             Engraved(193, 671, 202, right.feral, ink(fades.needs), 10);
         }
     }
@@ -363,7 +387,7 @@ namespace fusionui::styles::skyrim {
                 const auto edge = Fade(kit::Black, alpha * marker.alpha);
                 icons::Draw(kit::Canvas(), back, At(x, y), Px(size), marker.undiscovered ? color : edge);
                 icons::Draw(kit::Canvas(), art, At(x, y), Px(size), marker.undiscovered ? edge : color);
-            } else if (art.starts_with("skyrim.")) {
+            } else if (art.starts_with("skyrim.") || marker.frame == "Provider") {
                 icons::Draw(kit::Canvas(), art, At(x, y), Px(size), color);
             } else {
                 Icon(art, x, y, size, color);
@@ -567,7 +591,7 @@ namespace fusionui::styles::skyrim {
 
     void HoldPrompt(const Hold& hold, const Palette& palette, float alpha) {
 
-        fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Hold);
+        fusionhud::weaponlayout::PromptPart part(hold.progress >= 0);
         Anchor(Edge::Center);
         const auto ink = Fade(palette.hud, alpha);
         Text(640, 409, 20, hold.title, ink, Align::Center, true, 390);

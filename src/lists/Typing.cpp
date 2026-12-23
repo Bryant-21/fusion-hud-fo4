@@ -2,6 +2,7 @@
 #include "lists/Typing.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/fo4/Style.h"
+#include "hud/Keybinds.h"
 #include "hud/Client.h"
 #include "hud/InputHandlers.h"
 
@@ -157,7 +158,7 @@ namespace fusionhud::lists::typing {
                     const_cast<RE::ButtonEvent*>(event)->disabled = true;
                     return;
                 }
-                if (event->disabled || !event->QJustPressed() || key != Key::kF || !(GetAsyncKeyState(VK_CONTROL) & 0x8000)) return;
+                if (event->disabled || event->device == RE::INPUT_DEVICE::kGamepad || !keybinds::Pressed(*event, "listSearchKey")) return;
                 std::vector<std::function<bool()>> shortcuts;
                 {
                     std::lock_guard lock(g_mutex);

@@ -52,6 +52,10 @@ namespace fusionhud::magickarules {
     inline float Fill(Reading reading) { return std::clamp(reading.current / reading.maximum, 0.0F, 1.0F); }
     inline std::string ValueText(Reading reading) { return std::to_string(std::lround(std::max(reading.current, 0.0F))); }
 
+    inline std::string ReadoutText(const char* label, Reading reading) {
+        return std::string(label && *label ? label : "MP") + "  " + ValueText(reading) + "/" + std::to_string(std::lround(reading.maximum));
+    }
+
     inline constexpr float kFullHold = 2.0F, kFadeOut = 0.5F, kFadeIn = 0.2F, kFlashSeconds = 1.0F, kFlashBlinks = 4, kPulseHz = 1.5F;
 
     class Presenter {

@@ -22,11 +22,11 @@ namespace fusionui::fo76::hud {
     void DamageNumbers(std::span<const DamageNumber> numbers, float alpha) {
         Anchor(Edge::Left);
         for (const auto& number : numbers) {
-            const auto pose = core::hud::DamageNumberPose(number.age, number.crit);
+            const auto pose = number.fade >= 0 ? core::hud::NumberPose{1.0F, number.fade} : core::hud::DamageNumberPose(number.age, number.crit);
             if (pose.alpha <= 0) continue;
             // Sizes 32, crit 40 and resisted 27 at 1.092; their cream, gold and blue give way to the HUD colour, as in every style.
             const float size = number.crit ? 40.0F : number.resisted ? 27.0F * 1.092F : 32.0F;
-            const float cap = size * kCapEm * pose.scale;
+            const float cap = size * kCapEm * pose.scale * number.scale;
             const auto color = core::hud::styles::DamageNumberInk(number.base ? number.base : theme::Hud(theme::kFo76DefaultHud), number.crit, number.resisted);
             Caps(number.at.x, number.at.y + 2 - cap / 2, cap, std::to_string(number.value), Fade(color, alpha * pose.alpha), false, Align::Center,
                  0.0F, kDrop);

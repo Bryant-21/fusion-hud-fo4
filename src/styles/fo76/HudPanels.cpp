@@ -4,6 +4,7 @@
 #include "core/InventoryRows.h"
 #include "core/HoverCardRules.h"
 #include "fusionhud/QuickLootPlace.h"
+#include "fusionhud/TeamLayout.h"
 #include "styles/fo76/ChallengeTimeline.h"
 #include "styles/fo76/HudWidgets.h"
 #include "styles/fo76/RewardTimelines.h"
@@ -17,6 +18,7 @@
 #include "hud/UiText.h"
 #include "styles/RecordBox.h"
 
+#include <imgui_internal.h>
 #include <algorithm>
 #include <cstdlib>
 #include <format>
@@ -127,13 +129,13 @@ namespace fusionui::fo76::hud {
                 slot.frame = ImGui::GetFrameCount();
                 slot.box = {min.x, min.y, max.x, max.y};
             }
-            if (const auto unit1 = reward.icon ? core::iconruns::FitRuns(*reward.icon, 0, 0, 1) : std::nullopt) {
-                const float wide = -2 * unit1->left, tall = -2 * unit1->top, box = std::min(kIconWidth / wide, kIconHeight / tall);
+            const float iconHeight = core::hud::styles::FoundItemIconHeight(free, place.textTop, kIconHeight, kIconGap);
+            if (const auto unit1 = reward.icon && iconHeight > 0 ? core::iconruns::FitRuns(*reward.icon, 0, 0, 1) : std::nullopt) {
+                const float wide = -2 * unit1->left, tall = -2 * unit1->top, box = std::min(kIconWidth / wide, iconHeight / tall);
                 const float bottom = place.textTop - kIconGap;
-                if (bottom - box * tall >= free)
-                    fusionui::styles::hudDraw::Shadowed([&] {
-                        core::iconruns::DrawRuns(fo4::Canvas(), *reward.icon, 42 + box * wide / 2, bottom - box * tall / 2, box, ink, fo4::Stage);
-                    });
+                fusionui::styles::hudDraw::Shadowed([&] {
+                    core::iconruns::DrawRuns(fo4::Canvas(), *reward.icon, 42 + box * wide / 2, bottom - box * tall / 2, box, ink, fo4::Stage);
+                });
             }
             return place.textTop;
         }
@@ -343,6 +345,14 @@ namespace fusionui::fo76::hud {
             const float hw = 33.5F * iconScale, hh = 43.5F * iconScale;
             fo4::Canvas()->AddImage(done.rewardImage, fo4::Stage(595.5F - hw, 685.5F - hh), fo4::Stage(595.5F + hw, 685.5F + hh), {0, 0},
                                     {1, 1}, Fade(IM_COL32_WHITE, iconA));
+        } else if (!done.rewardIcon.empty()) {
+            // Centred where the reward picture sits, so it clears the count at 668.
+            const auto own = styles::currency::g_ownColors ? styles::currency::ColorsOf(done.rewardIcon) : std::nullopt;
+            const auto layers = own ? styles::currency::LayersOf(*own, styles::currency::SolidDisc(done.rewardIcon)) : styles::currency::Layers{0, Tint(kGold), 0};
+            const float size = 64 * iconScale;
+            if (layers.radius > 0) fo4::Canvas()->AddCircleFilled(fo4::Stage(595.5F, 685.5F), fo4::Px(size * layers.radius), Fade(layers.disc, iconA));
+            icons::Draw(fo4::Canvas(), done.rewardIcon, fo4::Stage(595.5F, 685.5F), fo4::Px(size), layers.mask, iconA, true);
+            if (countA > 0) pop(668, 671, 30, done.rewardValue, Fade(Tint(kCream), countA), countScale, kDrop);
         } else {
             pop(545, 659, 55, done.rewardLabel, Fade(Tint(kCream), iconA), iconScale, {});  // the big "XP" carries no shadow
             if (countA > 0) pop(668, 671, 30, done.rewardValue, Fade(Tint(kCream), countA), countScale, kDrop);
@@ -352,18 +362,32 @@ namespace fusionui::fo76::hud {
     void TeamRows(std::span<const TeamMember> team, const Palette& palette, float alpha, const TeamLook& look) {
         Anchor(Edge::Left);
         auto* list = fo4::Canvas();
-        const float side = look.portrait;
-        const bool pictures = side > 0;
-        const float pitch = std::max(look.compact ? side + 12 : 76.0F, pictures ? side + 20 : 0.0F);
-        float top = 862 - pitch * static_cast<float>(team.size());
+        // The first glyph's left side bearing in stage units (fo4::Text's font and em), so names and subtitles start
+        // their ink on the bar's fill edge.
+        const auto bearing = [](float capHeight, std::string_view text) {
+            if (text.empty()) return 0.0F;
+            unsigned int c = 0;
+            ImTextCharFromUtf8(&c, text.data(), text.data() + text.size());
+            const auto& fonts = common::CurrentFonts();
+            ImFont* font = fonts.regular ? fonts.regular : ImGui::GetFont();
+            const ImFontGlyph* glyph = font->GetFontBaked(fo4::Px(capHeight / kCapEm * 2400.0F / 2048.0F))->FindGlyph(static_cast<ImWchar>(c));
+            return glyph ? glyph->X0 / fo4::Px(1) : 0.0F;
+        };
+        const bool pictures = look.portrait > 0, compact = look.compact && pictures;
+        const auto grid = fusionhud::teamlayout::Fit(team.size(), 862 - 90, look.portrait, 20, compact ? 32.0F : 76.0F);
+        const float side = grid.side;
+        const float barWidth = grid.columns > 1 ? 202.0F : 165.0F;
+        const float stride = compact ? side + (look.weapon ? 104 : 32) : (pictures ? side + 29 : 98) + barWidth + (look.weapon ? 74 : 0) + 26;
         const float rounding = look.shape == TeamLook::Shape::Circle ? side / 2 : look.shape == TeamLook::Shape::Rounded ? side * 0.15F : 0.0F;
         // Leader icon (r 11.1 at 0.713) and meter: #181C1D at 66 %.
         const bool dark = theme::DarkBackers(theme::Scheme());
         constexpr ImU32 kPartyBacker = IM_COL32(0x18, 0x1C, 0x1D, 168);
-        for (const auto& member : team) {
+        for (std::size_t i = 0; i < team.size(); ++i) {
+            const auto& member = team[i];
+            const float offset = grid.Column(i) * stride, top = 862 - grid.pitch - grid.AboveBottom(i);
             const auto color = member.downed ? WarningInk(palette) : uicolors::Color(uicolors::Role::Friendly, palette.hud);
             const float health = std::clamp(member.health, 0.0F, 1.0F), rads = std::clamp(member.rads, 0.0F, 1.0F - health);
-            const float px0 = look.compact && look.shape == TeamLook::Shape::Circle ? 79.0F : 73.0F, py0 = top, px1 = px0 + side, py1 = top + side;
+            const float px0 = offset + (compact && look.shape == TeamLook::Shape::Circle ? 79.0F : 73.0F), py0 = top, px1 = px0 + side, py1 = top + side;
             const auto status = [&](float cx, float cy, float size) {
                 if (member.status == TeamMember::Status::None) return;
                 Filtered(kDrop, Fade(color, alpha), [&](float dx, float dy, ImU32 c) {
@@ -382,12 +406,18 @@ namespace fusionui::fo76::hud {
                     });
                 if (look.background) list->AddRectFilled(fo4::Stage(px0, py0), fo4::Stage(px1, py1), Fade(look.background, alpha * look.backgroundOpacity), fo4::Px(rounding));
                 if (member.portrait)
-                    list->AddImageRounded(member.portrait, fo4::Stage(px0, py0), fo4::Stage(px1, py1), {0, 0}, {1, 1}, Fade(IM_COL32_WHITE, alpha),
-                                          fo4::Px(rounding));
+                    list->AddImageRounded(member.portrait, fo4::Stage(px0, py0), fo4::Stage(px1, py1), {0, 0}, {1, 1},
+                                          Fade(look.tint ? color | IM_COL32_A_MASK : IM_COL32_WHITE, alpha), fo4::Px(rounding));
                 else Icon(member.downed ? "hud.revive" : "compass.teammate", (px0 + px1) / 2, (py0 + py1) / 2, side * 0.7F, color, alpha, kDrop);
-                if (look.border) list->AddRect(fo4::Stage(px0, py0), fo4::Stage(px1, py1), Fade(color, alpha), fo4::Px(rounding), 0, fo4::Px(2));
+                // Soft: outlines stepping outward, each fainter, instead of one hard line.
+                if (look.border)
+                    for (int k = 0, layers = look.softBorder ? 4 : 1; k < layers; ++k) {
+                        const float out = 1.5F * static_cast<float>(k);
+                        list->AddRect(fo4::Stage(px0 - out, py0 - out), fo4::Stage(px1 + out, py1 + out),
+                                      Fade(color, alpha * (look.softBorder ? 0.75F * (1 - k / 4.0F) : 1)), fo4::Px(rounding + out), 0, fo4::Px(2));
+                    }
             }
-            if (look.compact && pictures) {
+            if (compact) {
                 if (look.shape == TeamLook::Shape::Circle) {
                     constexpr float kTau = 6.2831853F;
                     const auto center = fo4::Stage((px0 + px1) / 2, (py0 + py1) / 2);
@@ -410,40 +440,65 @@ namespace fusionui::fo76::hud {
                 if (look.weapon && !member.weapon.empty())
                     ConditionArt(member.weapon, 1, px1 + 20, (py0 + py1) / 2 - 12, px1 + 84, (py0 + py1) / 2 + 12, color, alpha, kDrop);
                 status(px0 + 8, py1 - 8, 12);
-                top += pitch;
                 continue;
             }
-            const float textX = pictures ? px1 + 29 : 171, iconX = pictures ? px1 + 11 : 153;
+            // Name, bar and subtitle stand centred on the portrait's height (the block spans ty + 4 to + 31, + 46 with a
+            // subtitle or counts, each + 5 with the AP bar).
+            const bool ap = member.ap >= 0, counts = member.stimpaks >= 0 || member.grenades >= 0;
+            const float apShift = ap ? 5.0F : 0.0F;
+            const float block = (member.subtitle.empty() && !counts ? 27.0F : 42.0F) + apShift;
+            const float ty = top + (pictures ? std::max(0.0F, (side - block) / 2) - 4 : 0.0F);
+            const float textX = pictures ? px1 + 25 : offset + 171, iconX = textX - 14;  // the link icon, 6 before the text
             if (member.leader) {
-                list->AddCircleFilled(fo4::Stage(iconX, top + 10.5F), fo4::Px(dark ? 7.9F : 9.0F), Fade(dark ? kPartyBacker : IM_COL32(10, 12, 12, 255), alpha));
-                Icon("legendary.star", iconX, top + 10.5F, 12, color, alpha, kDrop);
+                list->AddCircleFilled(fo4::Stage(iconX, ty + 10.5F), fo4::Px(dark ? 7.9F : 9.0F), Fade(dark ? kPartyBacker : IM_COL32(10, 12, 12, 255), alpha));
+                Icon("legendary.star", iconX, ty + 10.5F, 12, color, alpha, kDrop);
             } else {
-                Icon("hud.team.link", iconX, top + 10.5F, 16, color, alpha, kDrop);
+                Icon("hud.team.link", iconX, ty + 10.5F, 16, color, alpha, kDrop);
             }
-            status(iconX, top + 33, 14);
+            status(iconX, ty + 33, 14);
             const auto title = member.downed ? color : Tint(kGold, palette);
-            Caps(textX, top + 4, 15, member.name, Fade(title, alpha), false, Align::Left, 0.0F, kDrop);
-            float x = textX + CapsWidth(15, member.name) + 8;
+            const auto level = member.level >= 0 ? std::format("[{}]", member.level) : std::string{};
+            const float levelWidth = level.empty() ? 0 : CapsWidth(15, level) + 6;
+            const float badges = 8 + levelWidth + (member.levelUp ? 21 : 0) + (member.voice != TeamMember::Voice::None ? 16 : 0);
+            const auto name = grid.columns > 1 ? Ellipsize(member.name, 15, barWidth - badges) : member.name;
+            Caps(textX - bearing(15, name), ty + 4, 15, name, Fade(title, alpha), false, Align::Left, 0.0F, kDrop);
+            float x = textX + CapsWidth(15, name) + 8;
             if (member.level >= 0) {
-                const auto level = std::format("[{}]", member.level);
-                Caps(x, top + 4, 15, level, Fade(title, alpha), false, Align::Left, 0.0F, kDrop);
-                x += CapsWidth(15, level) + 6;
+                Caps(x, ty + 4, 15, level, Fade(title, alpha), false, Align::Left, 0.0F, kDrop);
+                x += levelWidth;
                 if (member.levelUp) {
-                    Box(x, top + 3, x + 15, top + 18, Fade(color, alpha));
-                    Caps(x + 7.5F, top + 6, 10, "+", Fade(kInk, alpha), true, Align::Center);
+                    Box(x, ty + 3, x + 15, ty + 18, Fade(color, alpha));
+                    Caps(x + 7.5F, ty + 6, 10, "+", Fade(kInk, alpha), true, Align::Center);
                     x += 21;
                 }
             }
             static constexpr const char* kVoice[] = {"", "hud.voice.mic", "hud.voice.speaking", "hud.voice.muted", "hud.voice.channel"};
-            if (member.voice != TeamMember::Voice::None) Icon(kVoice[static_cast<int>(member.voice)], x + 8, top + 10.5F, 16, color, alpha, kDrop);
+            if (member.voice != TeamMember::Voice::None) Icon(kVoice[static_cast<int>(member.voice)], x + 8, ty + 10.5F, 16, color, alpha, kDrop);
             // Built like the HP meter: a track with a black outline and a rimmed fill inside, no blurred shadow.
-            const float barX0 = textX - 2, barX1 = barX0 + 165, inner0 = barX0 + 2, inner = barX1 - 2 - inner0;
-            Panel(barX0, top + 23, barX1, top + 31, Fade(kTrack, alpha), Fade(kBlack, alpha));
-            if (health > 0) Fill(inner0, top + 25, inner0 + inner * health, top + 29, color, alpha);
-            if (rads > 0) Fill(inner0 + inner * (1 - rads), top + 25, inner0 + inner, top + 29, RadsInk(palette), alpha);
-            Caps(textX, top + 35, 10.5F, member.subtitle, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
-            if (look.weapon && !member.weapon.empty()) ConditionArt(member.weapon, 1, barX1 + 10, top + 6, barX1 + 74, top + 30, color, alpha, kDrop);
-            top += pitch;
+            const float barX0 = textX - 2, barX1 = barX0 + barWidth, inner0 = barX0 + 2, inner = barX1 - 2 - inner0;
+            Panel(barX0, ty + 23, barX1, ty + 31, Fade(kTrack, alpha), Fade(kBlack, alpha));
+            if (health > 0) Fill(inner0, ty + 25, inner0 + inner * health, ty + 29, color, alpha);
+            if (rads > 0) Fill(inner0 + inner * (1 - rads), ty + 25, inner0 + inner, ty + 29, RadsInk(palette), alpha);
+            if (ap) {
+                Panel(barX0, ty + 32, barX1, ty + 37, Fade(kTrack, alpha), Fade(kBlack, alpha));
+                if (member.ap > 0) Fill(inner0, ty + 33.5F, inner0 + inner * member.ap, ty + 35.5F, color, alpha);
+            }
+            const float subY = ty + 35 + apShift;
+            float right = barX1;
+            const auto count = [&](std::string_view icon, int n) {
+                if (n < 0) return;
+                const auto text = std::to_string(n);
+                Caps(right, subY, 10.5F, text, Fade(color, alpha), false, Align::Right, 0.0F, kDrop);
+                right -= CapsWidth(10.5F, text) + 9;
+                Icon(icon, right, subY + 5.25F, 14, color, alpha, kDrop);
+                right -= 7 + 8;
+            };
+            count("hud.explosive.grenade", member.grenades);
+            count("item.type.stimpak", member.stimpaks);
+            const float subWidth = (counts ? right - textX : stride - (textX - px0)) - 16;
+            const auto subtitle = grid.columns > 1 || counts ? Ellipsize(member.subtitle, 10.5F, subWidth) : member.subtitle;
+            Caps(textX - bearing(10.5F, subtitle), subY, 10.5F, subtitle, Fade(color, alpha), false, Align::Left, 0.0F, kDrop);
+            if (look.weapon && !member.weapon.empty()) ConditionArt(member.weapon, 1, barX1 + 10, ty + 6, barX1 + 74, ty + 30, color, alpha, kDrop);
         }
     }
 

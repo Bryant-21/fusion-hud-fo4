@@ -2,6 +2,7 @@
 #include "styles/common/PerkParts.h"
 #include "hud/UiText.h"
 #include "core/LineBreak.h"
+#include "fusionui/FusionUI.h"
 
 namespace fusionhud::perks::parts {
     namespace {
@@ -257,6 +258,7 @@ namespace fusionhud::perks::parts {
             Text(box.x + box.width / 2, TextTop(box.y + 2, 38, 30), 30, Initial(letter), color, Align::Center, true);
             Text(box.x + box.width / 2, TextTop(box.y + 40, 18, 14, false), 14, std::to_string(stat->displayRank), color, Align::Center, false);
         }
+        f.TabKeys(kTabsX - 22, kTabsX + kTabW * kSpecials + 14, 115, 18);
 
         std::vector<int> cards;
         for (int row = 0; row < static_cast<int>(chart.rows.size()); ++row)
@@ -265,8 +267,11 @@ namespace fusionhud::perks::parts {
         const float index = at == cards.end() ? 0 : static_cast<float>(at - cards.begin());
         const float span = static_cast<float>(cards.size()) * kPitch - (kPitch - kCardW) + 80;
         const float maxScroll = std::max(0.0F, span - 1280);
-        const float target = std::clamp(index * kPitch - (640 - kCardW / 2 - 40), 0.0F, maxScroll);
-        f.state.scroll += (target - f.state.scroll) * std::min(1.0F, ImGui::GetIO().DeltaTime * 12);
+        const auto& io = ImGui::GetIO();
+        std::optional<float> pointerX;
+        if (ImGui::IsMousePosValid() && fusionui::ActiveDevice() != fusionui::Device::Gamepad && Hover({-10000, kCardsY, 20000, card::kHeight * kK}))
+            pointerX = (io.MousePos.x - At(0, 0).x) / Px(1);
+        f.state.scroll = strip::Scroll(f.state.scroll, index * kPitch - (640 - kCardW / 2 - 40), maxScroll, f.state.pointerPicked, pointerX, io.DeltaTime);
 
         for (std::size_t i = 0; i < cards.size(); ++i) {
             const Cell cell{cards[i], tab};

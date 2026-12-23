@@ -12,8 +12,8 @@ namespace fusionhud::inspect::cursor {
     // Game thread, every frame the owner's overlay is up (the CursorMenu re-shows its arrow, and a cover not renewed lapses
     // within a few frames), and once when it goes.
     void Cover(Owner owner, bool covering);
-    // Render thread, last in the owner's Draw.
-    void Draw(const fusionui::FrameContext& frame);
+    // Render thread, last in the owner's Draw. `ink`: an IM_COL32, or 0 for the menu color.
+    void Draw(const fusionui::FrameContext& frame, std::uint32_t ink = 0);
     // After every other FusionHUD client registers, so the shared overlay draws above theirs.
     void Install();
 }

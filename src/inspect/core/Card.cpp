@@ -29,6 +29,7 @@ namespace fusionhud::inspect {
                     stars = std::ranges::find(effects, name, &Effect::name)->stars;
                 lines.push_back({name, stars});
             }
+            lines.append_range(UnlistedEffects(names, effects));
             return lines;
         }
 
@@ -244,6 +245,14 @@ namespace fusionhud::inspect {
         return out;
     }
 
+    std::vector<StarredLine> UnlistedEffects(const std::vector<std::string>& names, const std::vector<Effect>& effects) {
+        std::vector<StarredLine> lines;
+        for (const auto& effect : effects)
+            if (effect.stars > 0 && !effect.name.empty() && !std::ranges::contains(names, effect.name)) lines.push_back({effect.name, effect.stars});
+        std::ranges::stable_sort(lines, {}, &StarredLine::stars);
+        return lines;
+    }
+
     Card BuildCard(const CardInput& input) {
         Card card{.title = input.title,
                   .stars = input.stars,
@@ -416,6 +425,7 @@ namespace fusionhud::inspect {
         item.description.clear();
         for (const auto& line : card.effects) {
             // The card shows an item's description inside it, its lines joined by spaces.
+            if (line.text.find_first_not_of(" \t\r\n") == std::string::npos) continue;
             if (line.description) item.description += (item.description.empty() ? "" : " ") + line.text;
             else item.effects.push_back({line.text, line.stars});
         }
@@ -485,6 +495,11 @@ namespace fusionhud::inspect {
                     break;
             }
         }
+        std::erase_if(item.stats, [](const auto& stat) {
+            return stat.label.find_first_not_of(" \t\r\n") == std::string::npos &&
+                   stat.value.find_first_not_of(" \t\r\n") == std::string::npos &&
+                   stat.labelIcon.empty() && stat.valueIcon.empty() && !stat.compare && stat.delta.text.empty();
+        });
     }
 
     std::uint32_t PadButton(std::string_view xenon) {

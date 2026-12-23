@@ -13,8 +13,10 @@ namespace fusionhud::sleepwait {
         float now = 12.0F;
         float anchor = 12.0F;  // the day strip's left edge: now, or where the wait began
         int waitHours = 0;
-        int remaining = 0;
+        float elapsed = 0.0F;  // hours of the wait shown as passed
         std::string date;
+        Date day;          // the anchor's
+        int maxDays = 0;   // 0: hours only
         DayLight light;
         Dial dial = Dial::Auto;
     };

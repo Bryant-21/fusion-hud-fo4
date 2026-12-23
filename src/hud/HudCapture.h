@@ -47,6 +47,7 @@ struct Capture {
         float hp{1}, rads{1}, ap{1}, ammo{1}, explosives{1}, effects{1}, enemy{1}, stealth{1}, crit{1}, rollover{1};
     } fades;
     std::vector<int> effectFrames;
+    std::uint64_t redEffects{};  // a bit per effect frame FO4 draws red
     std::vector<Marker> markers;
     double compassRadius{};  // (CompassBar_mc.width - 2) / 2 without other mods' clips in it, the x the engine pins quest markers at; 0 if unread
     bool enemyShown{}, enemySkull{}, enemyLegendary{};

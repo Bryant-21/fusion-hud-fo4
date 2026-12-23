@@ -22,6 +22,7 @@ namespace fusionhud::perks {
     struct ProviderHint {
         std::string provider, id, key, label;
         std::uint32_t pad = FUSIONUI_PAD_COUNT;  // FUSIONUI_PAD_*; COUNT: keyboard only
+        std::uint32_t keyboard{};  // the provider's bound virtual key; 0: its keycap's letter
         float hold{};
         bool enabled{};
     };
@@ -80,6 +81,7 @@ namespace fusionhud::perks {
         bool confirming{};
         double errorUntil{};
         float scroll{};
+        bool pointerPicked{};  // the mouse, not a step or a tab, chose the cursor
         GridView grid;
         bool gridPlaced{};
         double zoomSoundAt{};

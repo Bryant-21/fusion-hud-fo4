@@ -34,6 +34,8 @@ namespace fusionhud::codec {
     template <>
     inline constexpr std::size_t kBaseSize<FUSIONHUD_InspectHint> = offsetof(FUSIONHUD_InspectHint, workbench);
     template <>
+    inline constexpr std::size_t kBaseSize<FUSIONHUD_ChallengeDone> = offsetof(FUSIONHUD_ChallengeDone, rewardIcon);
+    template <>
     inline constexpr std::size_t kBaseSize<FUSIONHUD_TeamLook> = offsetof(FUSIONHUD_TeamLook, weapon);
 
     template <class T>
@@ -68,7 +70,7 @@ namespace fusionhud::codec {
     }
     inline const FUSIONHUD_ChallengeDone* ToC(const hud::ChallengeDone& done, FUSIONHUD_ChallengeDone& c) {
         c = {sizeof(FUSIONHUD_ChallengeDone), done.header.c_str(), done.text.c_str(), done.rewardLabel.c_str(), done.rewardValue.c_str(),
-             done.age};
+             done.age, done.rewardIcon.c_str()};
         return &c;
     }
     inline const FUSIONHUD_Revive* ToC(const hud::Revive& revive, FUSIONHUD_Revive& c) {
@@ -158,6 +160,7 @@ namespace fusionhud::codec {
         hud::ChallengeDone done{.text = Text(c->text), .rewardLabel = Text(c->rewardLabel), .rewardValue = Text(c->rewardValue),
                                 .age = c->age};
         if (c->header && *c->header) done.header = c->header;
+        if (FUSIONHUD_HAS(FUSIONHUD_ChallengeDone, c, rewardIcon)) done.rewardIcon = Text(c->rewardIcon);
         return done;
     }
     inline std::optional<hud::Revive> From(const FUSIONHUD_Revive* c) {

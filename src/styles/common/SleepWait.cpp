@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <span>
 
 namespace fusionhud::sleepwait {
     namespace {
@@ -43,10 +44,10 @@ namespace fusionhud::sleepwait {
                 const float from = 24.0F * i / kSlices, to = 24.0F * (i + 1) / kSlices;
                 arc(from, to + 0.05F, ring, Fade(ink, 0.08F + 0.42F * Daylight(view.anchor + (from + to) / 2, view.light)), band);
             }
-            const float now = view.waiting ? (view.waitHours - static_cast<float>(view.remaining)) + std::fmod(WrapHour(view.now - view.anchor), 1.0F) : 0.0F;
-            const float passed = std::min(now, target);
+            // The dial is the day the wait has reached; the target is a full turn away until its own day.
+            const float day = DialDay(view.elapsed), passed = view.elapsed - day, end = target - day, aim = target - DialDay(target);
             if (passed > 0.05F) arc(0, passed, ring, Fade(ink, 0.55F), band);
-            if (target > passed) arc(passed, target, radius + 2, ink, 3);
+            if (end > passed) arc(passed, std::min(end, 24.0F), radius + 2, ink, 3);
             for (int hour = static_cast<int>(std::ceil(view.anchor)); hour <= view.anchor + (full ? 23.99F : 24.0F); ++hour) {
                 const float at = static_cast<float>(hour) - view.anchor;
                 const bool major = hour % 6 == 0;
@@ -63,9 +64,10 @@ namespace fusionhud::sleepwait {
             Icon("hud.time.moon", moon.x, moon.y, 13, ink);
             const auto mark = point(passed, radius + 2), markIn = point(passed, radius - 14);
             Line(markIn.x, markIn.y, mark.x, mark.y, ink, 2);
-            const auto tip = point(target, ring + band / 2), base = point(target, 6);
+            const float hand = view.waiting ? passed : aim;
+            const auto tip = point(hand, ring + band / 2), base = point(hand, 6);
             Line(base.x, base.y, tip.x, tip.y, ink, 2);
-            const auto head = point(target, radius + 12), left = point(target - 0.35F, radius + 20), right = point(target + 0.35F, radius + 20);
+            const auto head = point(aim, radius + 12), left = point(aim - 0.35F, radius + 20), right = point(aim + 0.35F, radius + 20);
             canvas->AddTriangleFilled(At(head.x, head.y), At(left.x, left.y), At(right.x, right.y), ink);
             canvas->AddCircleFilled(At(cx, cy), Px(5), ink);
         }
@@ -79,7 +81,14 @@ namespace fusionhud::sleepwait {
     Outcome Menu(const View& view, Picker& picker) {
         const auto ink = fusionui::fo76::theme::MenuInk();
         const bool skyrim = FamilyNow() == Family::Skyrim;
-        const float width = skyrim ? 560.0F : 520.0F, cx = Width() / 2, x = cx - width / 2;
+        const bool dayColumn = view.waiting ? view.waitHours > kMaxHours : view.maxDays > 0;
+        const std::string prompt = Caption(view.sleeping ? fusionhud::i18n::Text("$SleepPrompt", "Sleep for") : fusionhud::i18n::Text("$WaitPrompt", "Wait for"));
+        const std::string hour = Caption(fusionhud::i18n::Text("$FusionHUD_Hour", "hour")), hours = Caption(fusionhud::i18n::Text("$FusionHUD_Hours", "hours"));
+        const std::string day = Caption(fusionhud::i18n::Text("$FusionHUD_Day", "day")), days = Caption(fusionhud::i18n::Text("$FusionHUD_Days", "days"));
+        const float dayWidth = dayColumn ? 64 + std::max(TextWidth(20, day), TextWidth(20, days)) : 0.0F;
+        // The row's texts and the clock box, 40 from either edge.
+        const float content = 40 + TextWidth(20, prompt) + 34 + dayWidth + 30 + std::max(TextWidth(20, hour), TextWidth(20, hours)) + 184;
+        const float width = std::max(skyrim ? 560.0F : 520.0F, content), cx = Width() / 2, x = cx - width / 2;
         const auto dial = view.dial == Dial::Auto ? (FamilyNow() == Family::Starfield ? Dial::Full : Dial::Half) : view.dial;
         const float titleSpace = Classic() ? 26.0F : 52.0F;
         // The dial sits in the box under the date: a half dial's arrow tip reaches 124 above its centre, a full dial's 86 all round.
@@ -90,29 +99,44 @@ namespace fusionhud::sleepwait {
         const auto nav = kit::ReadNav();
         auto outcome = Outcome::None;
 
-        const int target = view.waiting ? view.waitHours : picker.hours;
+        const int target = view.waiting ? view.waitHours : picker.Total();
         const float span = static_cast<float>(target) + (view.waiting ? 0.0F : picker.extra);
         const auto accept = view.sleeping ? fusionhud::i18n::Text("$FusionHUD_Sleep", "Sleep") : fusionhud::i18n::Text("$FusionHUD_Wait", "Wait");
         frames::TitledPanel(x, top, width, height, view.date, ink, true);  // SleepWaitMenu BGRect_mc
         if (dial == Dial::Full) DayDial(view, span, cx, row - 98, 66, true, ink);
         else if (dial == Dial::Half) DayDial(view, span, cx, row - 24, 104, false, ink);
 
-        const std::string prompt = Caption(view.sleeping ? fusionhud::i18n::Text("$SleepPrompt", "Sleep for") : fusionhud::i18n::Text("$WaitPrompt", "Wait for"));
-        const std::string unit = Caption(target == 1 ? fusionhud::i18n::Text("$FusionHUD_Hour", "hour") : fusionhud::i18n::Text("$FusionHUD_Hours", "hours"));
-        const std::string count = std::to_string(view.waiting ? view.remaining : target);
+        const int remaining = static_cast<int>(std::ceil(static_cast<float>(view.waitHours) - view.elapsed));
+        const int dayCount = !view.waiting ? picker.days : dayColumn ? remaining / 24 : 0;
+        const int hourCount = view.waiting ? remaining - dayCount * 24 : picker.hours;
         const float clockX = x + width - 92;
-        const float numberX = x + 40 + TextWidth(20, prompt) + 34;
-        Text(numberX - 34, row + 10, 20, prompt, ink, Align::Right);
-        Text(numberX, row, 34, count, ink, Align::Center);
-        Text(numberX + 30, row + 10, 20, unit, ink);
+        const float dayX = x + 40 + TextWidth(20, prompt) + 34, numberX = dayX + dayWidth;
+        Text(dayX - 34, row + 10, 20, prompt, ink, Align::Right);
+        if (dayColumn) {
+            const auto dayInk = Fade(ink, dayCount > 0 ? 1.0F : 0.45F);
+            Text(dayX, row, 34, std::to_string(dayCount), dayInk, Align::Center);
+            Text(dayX + 30, row + 10, 20, dayCount == 1 ? day : days, dayInk);
+        }
+        Text(numberX, row, 34, std::to_string(hourCount), ink, Align::Center);
+        Text(numberX + 30, row + 10, 20, hourCount == 1 ? hour : hours, ink);
         Text(clockX - 74, row + 6, 26, "\xC2\xBB", ink, Align::Center);
-        const float arrival = view.waiting ? view.anchor + static_cast<float>(view.waitHours) : view.now + span;
+        const float arrival = Arrival(view.anchor, span);
         const Rect clock{clockX - 58, row - 4, 116, 46};
         frames::Panel(clock.x, clock.y, clock.width, clock.height, ink);
-        Text(clockX, TextTop(clock.y, clock.height, 26), 26, Clock(arrival, TwelveHour(view.date)), ink, Align::Center, true, clock.width - 10);
+        const auto time = Clock(arrival, TwelveHour(view.date));
+        if (view.waiting ? dayColumn : picker.days > 0) {
+            Text(clockX, TextTop(clock.y + 4, 16, 14), 14, ArrivalDate(view.day, view.anchor, span), ink, Align::Center, true, clock.width - 10);
+            Text(clockX, TextTop(clock.y + 20, 22, 20), 20, time, ink, Align::Center, true, clock.width - 10);
+        } else Text(clockX, TextTop(clock.y, clock.height, 26), 26, time, ink, Align::Center, true, clock.width - 10);
 
+        const auto stepper = [&](float at, bool more, bool less) {
+            Arrow(at, row - 4, true, Fade(ink, more ? 1.0F : 0.3F));
+            Arrow(at, row + 44, false, Fade(ink, less ? 1.0F : 0.3F));
+            return static_cast<int>(Click(Rect{at - 14, row - 18, 28, 16})) - static_cast<int>(Click(Rect{at - 14, row + 40, 28, 16}));
+        };
         float y = row + 64;
         if (!view.waiting) {
+            if (dayColumn) picker.StepDays(stepper(dayX, picker.days < view.maxDays, picker.days > 0), view.maxDays);
             if (Slider()) {
                 const Rect track{x + 40, y, width - 80, 12};
                 frames::Bar(track.x, track.y, track.width, 6, static_cast<float>(picker.hours) / kMaxHours, ink);
@@ -123,11 +147,7 @@ namespace fusionhud::sleepwait {
                 }
                 y += 34;
             } else {
-                const Rect up{numberX - 14, row - 18, 28, 16}, down{numberX - 14, row + 40, 28, 16};
-                Arrow(numberX, row - 4, true, Fade(ink, picker.hours < kMaxHours ? 1.0F : 0.3F));
-                Arrow(numberX, row + 44, false, Fade(ink, picker.hours > kMinHours ? 1.0F : 0.3F));
-                if (Click(up)) picker.Step(1);
-                if (Click(down)) picker.Step(-1);
+                if (const int step = stepper(numberX, picker.hours < picker.MaxHours(), picker.hours > picker.MinHours())) picker.Step(step);
             }
             const float pitch = (width - 40) / static_cast<float>(kPresets.size());
             for (std::size_t i = 0; i < kPresets.size(); ++i) {
@@ -142,23 +162,35 @@ namespace fusionhud::sleepwait {
                 if (Click(chip)) picker.Pick(static_cast<int>(i), view.now, view.light);
             }
         } else {
-            const float done = view.waitHours > 0 ? 1.0F - static_cast<float>(view.remaining) / view.waitHours : 1.0F;
+            const float done = view.waitHours > 0 ? view.elapsed / static_cast<float>(view.waitHours) : 1.0F;
             Text(cx, y + 2, 16, Caption(view.sleeping ? fusionhud::i18n::Text("$FusionHUD_Sleeping", "Sleeping...") : fusionhud::i18n::Text("$FusionHUD_Waiting", "Waiting...")), ink, Align::Center, false);
             frames::Bar(x + 40, y + 30, width - 80, 6, done, ink);
         }
 
         const auto cancel = view.waiting ? fusionhud::i18n::Text("$FusionHUD_Stop", "Stop") : fusionhud::i18n::Text("$Cancel", "Cancel");
-        const std::array<fusionui::fo4::Hint, 2> hints{{
+        const auto fewer = fusionhud::i18n::Text("$FusionHUD_FewerDays", "Fewer Days"), more = fusionhud::i18n::Text("$FusionHUD_MoreDays", "More Days");
+        const std::array<fusionui::fo4::Hint, 4> hints{{
             {FUSIONUI_PAD_A, "Enter", accept.c_str(), !view.waiting},
             {FUSIONUI_PAD_B, "Tab", cancel.c_str()},
+            {FUSIONUI_PAD_LB, "Z", fewer.c_str(), picker.days > 0},
+            {FUSIONUI_PAD_RB, "C", more.c_str(), picker.days < view.maxDays},
         }};
-        const int clicked = ScreenHints(hints, ink);
+        const bool dayKeys = dayColumn && !view.waiting;
+        const int clicked = ScreenHints(std::span(hints).first(dayKeys ? 4 : 2), ink);
         frames::MenuPlate(Caption(accept));
 
         if (clicked == 1 || nav.cancel) return Outcome::Cancel;
         if (view.waiting) return outcome;
         if (nav.dy != 0) picker.Step(-nav.dy);
-        if (const float wheel = ImGui::GetIO().MouseWheel; wheel != 0) picker.Step(wheel > 0 ? 1 : -1);
+        if (const float wheel = ImGui::GetIO().MouseWheel; wheel != 0) {
+            const int step = wheel > 0 ? 1 : -1;
+            if (dayKeys && Hover(Rect{dayX - 30, row - 18, dayWidth, 74})) picker.StepDays(step, view.maxDays);
+            else picker.Step(step);
+        }
+        if (dayKeys) {
+            if (clicked == 2 || ImGui::IsKeyPressed(ImGuiKey_GamepadL1) || ImGui::IsKeyPressed(ImGuiKey_Z)) picker.StepDays(-1, view.maxDays);
+            if (clicked == 3 || ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || ImGui::IsKeyPressed(ImGuiKey_C)) picker.StepDays(1, view.maxDays);
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR2) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) picker.Step(kTriggerStep);
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadL2) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) picker.Step(-kTriggerStep);
         if (nav.dx != 0) picker.Cycle(nav.dx, view.now, view.light);

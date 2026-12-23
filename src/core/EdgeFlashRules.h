@@ -24,7 +24,8 @@ inline std::uint8_t Edges(float bearing)
     return edges;
 }
 
-// `heading` is FO4's angle.z: radians clockwise from +Y.
+// `heading` is the view's yaw (fusionhud::ViewYaw), so the flash is on the attacker's side of the screen: radians
+// clockwise from +Y.
 inline float Bearing(float fromX, float fromY, float heading, float toX, float toY)
 {
     const float world = std::atan2(toX - fromX, toY - fromY);

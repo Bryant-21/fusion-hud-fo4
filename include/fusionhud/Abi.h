@@ -40,7 +40,8 @@ typedef struct FUSIONHUD_Actor {
 /* Player status the stock HUD has no meter for. Fills are 0..1; < 0 hides that meter. */
 enum {
     FUSIONHUD_STATUS_HUNGER = 1u, FUSIONHUD_STATUS_THIRST = 2u, FUSIONHUD_STATUS_FERAL = 4u, FUSIONHUD_STATUS_GLOW = 8u,
-    FUSIONHUD_STATUS_NO_NEEDS = 16u, FUSIONHUD_STATUS_INSIDE_AREA = 32u
+    FUSIONHUD_STATUS_NO_NEEDS = 16u, FUSIONHUD_STATUS_INSIDE_AREA = 32u, FUSIONHUD_STATUS_HYGIENE = 64u,
+    FUSIONHUD_STATUS_TEMPERATURE = 128u, FUSIONHUD_STATUS_AMBIENT_TEMPERATURE = 256u, FUSIONHUD_STATUS_WIND_SPEED = 512u
 };
 typedef struct FUSIONHUD_Status {
     uint32_t size, set;
@@ -49,6 +50,12 @@ typedef struct FUSIONHUD_Status {
     float glow;           /* radiation glow on the health bar */
     int32_t noNeeds;      /* hide hunger and thirst, even the host's survival fallback */
     int32_t insideArea;   /* the player stands in a quest area: the compass rolls its area art on */
+    float hygiene;        /* 0 filthy .. 1 clean, in every difficulty; written only when `size` covers it */
+    /* Readouts beside the needs meters, in every difficulty and written only when `size` covers them. Temperatures are
+       in degrees Fahrenheit, below -459.67 hides; wind is in mph, below 0 hides. The HUD shows the player's units. */
+    float temperature;          /* body temperature */
+    float ambientTemperature;   /* the air around the player */
+    float windSpeed;
 } FUSIONHUD_Status;
 
 /* A boss health bar under the compass (up to three; the first shows). */
@@ -240,6 +247,7 @@ typedef struct FUSIONHUD_ChallengeDone {
     const char* rewardLabel;
     const char* rewardValue;
     float age;
+    const char* rewardIcon;  // appended: icon key drawn instead of rewardLabel
 } FUSIONHUD_ChallengeDone;
 
 typedef struct FUSIONHUD_Revive {
@@ -399,9 +407,18 @@ typedef struct FUSIONHUD_TeamRow {
        drive (faded wheel), 5 riding, 6 holding position, 7 busy. Set, it replaces `vehicle`; a row whose `size` ends
        before it shows `vehicle` as 3 or 4. */
     int32_t status;
+    /* Was the struct's tail padding before `ap`, so a row of that size may hold anything here: never read. */
+    int32_t reserved3;
+    /* Action points, 0-1 of max: a thin bar under health. Negative hides it; a row whose `size` ends before it reads
+       as -1. */
+    float ap;
+    /* Stimpaks and grenades (mines included) carried, drawn under the bar. Negative hides each; a row whose `size`
+       ends before them reads as -1. */
+    int32_t stimpaks, grenades;
 } FUSIONHUD_TeamRow;
 /* Portrait look. shape: 0 square, 1 rounded, 2 circle. background: 0 none, 1 grey, 2 HUD colour, 3 solid grey,
-   4 solid HUD colour. `portrait` is the side in stage units. */
+   4 solid HUD colour. border: 0 none, 1 outline, 2 soft (an outline fading outward; older hosts draw it as 1).
+   `portrait` is the side in stage units. */
 typedef struct FUSIONHUD_TeamLook {
     uint32_t size;
     float portrait;
@@ -413,6 +430,9 @@ typedef struct FUSIONHUD_TeamLook {
     /* 0-1, multiplies the alpha of the tile behind each portrait and of its drop shadow. A look whose `size` ends
        before it reads as 1. */
     float backgroundOpacity;
+    /* Nonzero: the host multiplies each portrait by its row colour, so greyscale pictures come out in the HUD colour.
+       A look whose `size` ends before it reads as 0. */
+    int32_t tint;
 } FUSIONHUD_TeamLook;
 typedef struct FUSIONHUD_TeamSink {
     void* host;
@@ -1349,6 +1369,10 @@ typedef struct FUSIONHUD_Provider {
        Validate revision, inventory and price before charging. Publish a fresh frame or hide.
        Without this callback the legacy repairAction receives "pay,0,2,..." instead. */
     void (*repairCheckout)(void* user, uint64_t revision, const uint32_t* rows, uint32_t count);
+    /* Main thread, once each time the transfer window opens on `container` (a borrowed RE::TESObjectREFR*; not for
+       barter): a line the window shows after the container's name, such as how fast food spoils in it. The first
+       provider in priority order returning a nonempty string wins; the host copies it. */
+    const char* (*transferNotice)(void* user, const void* container);
 } FUSIONHUD_Provider;
 
 /* ---- The host ---- */

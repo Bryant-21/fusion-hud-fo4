@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,7 @@ namespace fusionhud::terminal {
         float charWidth{}, lineHeight{};  // DisplayText_tf's character cell
         std::vector<Row> rows;
         float rowX{}, rowWidth{}, rowHeight{}, rowTextX{};
+        float rowSpacing{};  // added after each character of a row, unlike the other fields
         std::array<Spot, 2> scroll;           // the list's ScrollUp / ScrollDown arrows: centre x, top y
         std::array<bool, 2> scrollShown{};
         std::array<Spot, 5> guesses;
@@ -59,10 +61,11 @@ namespace fusionhud::terminal {
         std::array<Highlight, 2> highlights;
         bool animating = false;
         std::string backKey = "Tab", backLabel = fusionhud::i18n::Text("$FusionHUD_Exit", "Exit");
-        std::string holotapeKey = "R", holotapeLabel;
+        std::string holotapeLabel;
         bool holotape = false, holotapeEnabled = false;
         Geometry geometry;
         bool screenEffect = true;
+        std::optional<std::uint32_t> color;  // the player's own, 0xRRGGBB
     };
 
     // Run by the game thread against the stock menu.

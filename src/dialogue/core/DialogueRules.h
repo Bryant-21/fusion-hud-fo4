@@ -238,7 +238,11 @@ namespace fusionhud::dialogue {
 
     // List: every key that would reach the hidden movie (the arrows and 1-4 pick a wheel button, XDI picks its own row) is
     // taken. Rows act on release, as XDI's do, so the release cannot reach the next menu.
-    inline Routed ReadListButton(Device device, std::uint32_t code, bool pressed, bool released, bool hotkeys = true) {
+    inline constexpr std::array<int, 9> kDigitPicks{0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39};
+
+    // `picks`: the keyboard keys that pick rows 1-9 (the Keybindings page's, the digits by default); the keypad's digits always do.
+    inline Routed ReadListButton(Device device, std::uint32_t code, bool pressed, bool released, bool hotkeys = true,
+                                 const std::array<int, 9>& picks = kDigitPicks) {
         const auto edge = [&](Action action, bool onPress, int index = -1) {
             return Routed{(onPress ? pressed : released) ? action : Action::None, index, true};
         };
@@ -248,7 +252,9 @@ namespace fusionhud::dialogue {
             if (code == 0x28) return edge(Action::Next, true);
             if (code == 0x25 || code == 0x27) return {Action::None, -1, true};
             if (code == 0x0D || code == 0x45) return edge(Action::Accept, false);
-            if (code >= 0x31 && code <= 0x39) return hotkeys ? edge(Action::Pick, false, static_cast<int>(code - 0x31)) : Routed{Action::None, -1, true};
+            for (std::size_t i = 0; i < picks.size(); ++i)
+                if (picks[i] && static_cast<int>(code) == picks[i])
+                    return hotkeys ? edge(Action::Pick, false, static_cast<int>(i)) : Routed{Action::None, -1, true};
             if (code >= 0x61 && code <= 0x69) return hotkeys ? edge(Action::Pick, false, static_cast<int>(code - 0x61)) : Routed{};
             return {};
         case Device::Gamepad:

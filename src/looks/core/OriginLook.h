@@ -205,20 +205,26 @@ namespace fusionhud::looks::origins {
         return out;
     }
 
+    // The race's head is not on: the player's save is from before it could be, or something put the character's back.
+    inline bool OwnFaceOn(const Parts& own, const Parts& worn) {
+        const auto face = OwnOfType(worn, kFacePart);
+        return !face.empty() && OwnOfType(own, kFacePart) == face;
+    }
+
     inline Replacements TakeOff(const Look& look, const Parts& own, const Parts& worn) {
-        if (look.fixed()) return Changes(worn, own);
+        if (look.fixed() && !OwnFaceOn(own, worn)) return Changes(worn, own);
         Replacements out;
         for (const auto& part : worn)
             if (auto to = Unfitted(look, own, part)) out.emplace_back(part.form, std::move(*to));
         return out;
     }
 
-    inline std::string OwnTexture(const Look& look, const Worn& worn, const std::string& now) {
-        return now == look.face || (look.fixed() && !worn.key.empty()) ? worn.texture : now;
+    inline std::string OwnTexture(const Look& look, const Worn& worn, const Parts& parts, const std::string& now) {
+        return now == look.face || (look.fixed() && !worn.key.empty() && !OwnFaceOn(worn.own, parts)) ? worn.texture : now;
     }
 
     inline Parts OwnParts(const Look& look, const Parts& before, const Parts& worn) {
-        if (look.fixed() && !before.empty()) return before;  // the parts a whole head leaves no room for are only there
+        if (look.fixed() && !before.empty() && !OwnFaceOn(before, worn)) return before;  // the parts a whole head leaves no room for are only there
         Parts out;
         for (const auto& part : worn) {
             const auto own = Unfitted(look, before, part).value_or(part.form);

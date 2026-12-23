@@ -1,27 +1,32 @@
 #pragma once
 #include "core/HudLayout.h"
 
+// Layout pieces FusionFramework has no id for: another id would resize the Layout its DLL hands to installed mods. They
+// are saved beside other mods' elements.
 namespace fusionhud::weaponlayout {
     namespace hl = fusionui::core::hudlayout;
-    enum class Slot { Condition, Picture };
+    enum class Slot { Condition, Picture, Activate, ItemCard };
     struct Entry {
         Slot slot;
         const char* key;
         const char* id;
         const char* label;
+        hl::Id parent;  // the piece it was part of
     };
     inline constexpr std::array entries{
-        Entry{Slot::Condition, "FusionHUD.weapon_condition", "weapon_condition", "Weapon condition"},
-        Entry{Slot::Picture, "FusionHUD.equipped_weapon", "equipped_weapon", "Equipped weapon"}};
+        Entry{Slot::Condition, "FusionHUD.weapon_condition", "weapon_condition", "Weapon condition", hl::Id::Weapon},
+        Entry{Slot::Picture, "FusionHUD.equipped_weapon", "equipped_weapon", "Equipped weapon", hl::Id::Weapon},
+        Entry{Slot::Activate, "FusionHUD.activate_prompt", "activate_prompt", "Activate prompt", hl::Id::Hold},
+        Entry{Slot::ItemCard, "FusionHUD.item_card", "item_card", "Item info card", hl::Id::Loot}};
 
-    // Layouts saved before these parts existed: both start where the weapon group is.
-    inline void Inherit(hl::ExtLayout& elements, hl::Transform weapon) {
-        for (const auto& entry : entries) elements.try_emplace(entry.key, weapon);
+    // Layouts saved before a piece existed: it starts where the one it was part of is.
+    inline void Inherit(hl::ExtLayout& elements, const hl::Layout& own) {
+        for (const auto& entry : entries) elements.try_emplace(entry.key, own[entry.parent]);
     }
 
     inline hl::ExtLayout Preset(const hl::cfg::Document& doc, hl::Family family, std::string_view name, const hl::Layout& own) {
         auto elements = hl::ReadExt(doc, family, name);
-        Inherit(elements, own[hl::Id::Weapon]);
+        Inherit(elements, own);
         return elements;
     }
 }

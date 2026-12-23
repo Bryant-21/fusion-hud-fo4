@@ -35,7 +35,7 @@ namespace fusionhud::config {
         Words label;
     };
 
-    // Action rows run `key` as a command instead of editing the config.
+    // Action rows run `key` as a command instead of editing the config; Key rows edit the Keybindings hotkey `key`.
     struct Setting {
         std::string_view section;
         std::string_view key;
@@ -50,9 +50,6 @@ namespace fusionhud::config {
         Applies applies{Applies::Live};
         // "key=value" in the same section, written whenever this row changes (a picker choosing its own mode).
         std::string_view selects{};
-        // Key rows: the binding takes Shift / Ctrl / Alt ("<virtual key>,<modifiers>", pipboy/core/Keys.h) and is edited on
-        // the page; other key rows show their "<virtual key>,0" read-only.
-        bool modifiers{};
     };
 
     struct Group {

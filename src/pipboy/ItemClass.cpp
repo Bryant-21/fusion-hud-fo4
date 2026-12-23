@@ -22,6 +22,8 @@ constexpr const char* kFilterMember = "filterFlag";
 struct Keywords {
     RE::BGSKeyword* food{};
     RE::BGSKeyword* drink{};
+    RE::BGSKeyword* water{};
+    RE::BGSKeyword* alcohol{};
     RE::BGSKeyword* nukaCola{};
     RE::BGSKeyword* chem{};
 };
@@ -47,7 +49,8 @@ core::ItemFacts Facts(const RE::TESBoundObject* object)
         facts.isAlchemy = true;
         facts.isFood = alchemy->IsFood();
         facts.hasFoodKeyword = HasKeyword(alchemy, g_keywords.food);
-        facts.hasDrinkKeyword = HasKeyword(alchemy, g_keywords.drink);
+        facts.hasDrinkKeyword = HasKeyword(alchemy, g_keywords.drink) || HasKeyword(alchemy, g_keywords.water) ||
+                                HasKeyword(alchemy, g_keywords.alcohol);
         facts.hasNukaColaKeyword = HasKeyword(alchemy, g_keywords.nukaCola);
         facts.hasChemKeyword = HasKeyword(alchemy, g_keywords.chem);
     }
@@ -104,7 +107,7 @@ bool Install(bool classify)
         return false;
     }
     const auto keyword = [](RE::TESFormID id) { return fusionframework::forms::LookupForm<RE::BGSKeyword>(id, "Fallout4.esm"); };
-    g_keywords = {keyword(0x055ECC), keyword(0x0F4AEC), keyword(0x249F30), keyword(0x0F4AE7)};
+    g_keywords = {keyword(0x055ECC), keyword(0x0F4AEC), keyword(0x0F4AED), keyword(0x10C416), keyword(0x249F30), keyword(0x0F4AE7)};
     if (!g_keywords.food || !g_keywords.drink || !g_keywords.nukaCola)
         spdlog::warn("Pip-Boy tabs: ObjectTypeFood/Drink/NukaCola missing; FOOD/DRINK falls back to the ALCH food flag");
 

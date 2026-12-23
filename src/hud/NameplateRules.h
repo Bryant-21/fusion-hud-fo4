@@ -14,6 +14,8 @@ struct Options {
     bool customTeamColor{};
     std::uint32_t teamColor{0x5EDBFF};
     bool targetWeapon{true};
+    bool onlyAfterDamage{};
+    bool uppercaseNames{};
     bool Enabled() const { return enemies || allies || neutrals; }
     bool Shows(Standing standing) const
     {
@@ -37,6 +39,20 @@ inline bool IsPet(bool teammate, PetRace race)
 inline Standing Classify(bool hostile, bool ally)
 {
     return hostile ? Standing::Enemy : ally ? Standing::Ally : Standing::Neutral;
+}
+
+// Only After Damage: a hit wakes the victim's bar when the player's side is in it, striking (the player, the team,
+// settlers) or struck (an ally). Allies are hurt by enemies, so a striker-only rule would never wake theirs.
+inline bool CountsHit(bool byPlayerSide, bool victimAllied)
+{
+    return byPlayerSide || victimAllied;
+}
+
+// A woken bar stays while its actor is hurt or fighting the player. Below .999: the two health reads can differ by
+// float rounding at full health.
+inline bool KeepsBar(float health, bool fightingPlayer)
+{
+    return health < .999F || fightingPlayer;
 }
 
 inline float AnchorHeight(float upperBound)

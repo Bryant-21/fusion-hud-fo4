@@ -14,6 +14,8 @@ void PreviewEquipment(fusionui::screens::hud::Right& right);
 void Install();
 void BeforeLoad();
 void AfterLoad();
+// The FusionHUD:Needs Papyrus functions; call from F4SEPlugin_Load.
+void RegisterScript();
 bool IsReady();
 // Providers' rewards show (FUSIONHUD_Api::rewardsShown). Any thread.
 bool RewardsShown();
@@ -49,6 +51,10 @@ float HintBarAlpha();
 float ShadowOpacity();
 // [DamageNumbers] sColor = "red": damage numbers in the game's warning colour instead of the HUD colour. Any thread.
 bool RedDamageNumbers();
+// [DamageNumbers] sAnimation = "bounce": numbers are thrown off the hit and fall instead of rising. Any thread.
+bool BounceDamageNumbers();
+// [DamageNumbers] fScale, 0.5..3. Any thread.
+float DamageNumberScale();
 // [WorldMarkers] fQuestDistance in game units; 0 = the game's own. Any thread.
 float QuestMarkerDistance();
 // The team rows that draw a weapon; the next sample renders those actors' equipped weapons. Any thread.

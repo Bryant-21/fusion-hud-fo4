@@ -35,13 +35,14 @@ namespace fusionhud::quicklootrules {
     }
 
     struct Pins {
-        bool quest{true}, legendary{true}, caps{true};
+        bool quest{true}, legendary{true}, caps{true}, ammo{};
     };
-    inline constexpr int kUnpinned = 3;
-    inline int PinRank(Pins pins, bool quest, bool legendary, bool caps) {
+    inline constexpr int kUnpinned = 4;
+    inline int PinRank(Pins pins, bool quest, bool legendary, bool caps, bool ammo) {
         if (pins.quest && quest) return 0;
         if (pins.legendary && legendary) return 1;
         if (pins.caps && caps) return 2;
+        if (pins.ammo && ammo) return 3;
         return kUnpinned;
     }
 }

@@ -48,6 +48,11 @@ namespace fusionui::core::hud::styles {
         const float textTop = std::min(std::max({kTextTop, stood, free + side * kOver + icon}), floor - textHeight);
         return {textTop - side * kOver, side, textTop};
     }
+    // The height an icon `gap` over the text gets below the notices, up to `full`; 0: too little to read.
+    inline float FoundItemIconHeight(float free, float textTop, float full, float gap) {
+        const float height = std::min(full, textTop - gap - free);
+        return height < 24 ? 0 : height;
+    }
     struct Lane { float x, y, width; };
     struct OverlayLayout { Lane currency, challenge, reputation, reward, radio, casino; float nameplateWidth; };
 

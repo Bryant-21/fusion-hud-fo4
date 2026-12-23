@@ -4,6 +4,7 @@
 #include "hud/ConfigMigration.h"
 #include "core/HudLayoutEditorRules.h"
 #include "fusionframework/Paths.h"
+#include "fusionframework/PluginToml.h"
 #include "fusionui/fo4/Hud.h"
 #include "fusionui/GameStyle.h"
 
@@ -29,11 +30,17 @@ namespace fusionhud::settings {
             static std::once_flag migrated;
             std::call_once(migrated, [] {
                 auto doc = Store().Load();
-                const bool crosshair = MigrateCrosshairStates(doc), icons = MigrateItemIcons(doc), pipboyList = MigratePipboyList(doc);
-                if (crosshair || icons || pipboyList) Store().Update([](auto& file) {
+                const auto respawn = [] { return fusionframework::config::LoadPluginToml("B21_Respawn"); };
+                const bool crosshair = MigrateCrosshairStates(doc), icons = MigrateItemIcons(doc), pipboyList = MigratePipboyList(doc),
+                           favoritesPause = MigrateFavoritesPause(doc), locationIcons = MigrateLocationIcons(doc),
+                           deathTracker = MigrateRespawnDeathTracker(doc, respawn);
+                if (crosshair || icons || pipboyList || favoritesPause || locationIcons || deathTracker) Store().Update([&](auto& file) {
                     MigrateCrosshairStates(file);
                     MigrateItemIcons(file);
                     MigratePipboyList(file);
+                    MigrateFavoritesPause(file);
+                    MigrateLocationIcons(file);
+                    MigrateRespawnDeathTracker(file, respawn);
                 });
             });
         }

@@ -7,8 +7,8 @@ enum class Verb { kUse, kEat, kDrink };
 // Water and Nuka-Cola carry the ALCH food flag too, so the drink keywords win.
 inline Verb VerbOf(const pipboy::core::ItemFacts& facts)
 {
-    if (facts.hasDrinkKeyword || facts.hasNukaColaKeyword) return Verb::kDrink;
-    if (facts.isFood || facts.hasFoodKeyword) return Verb::kEat;
+    if (pipboy::core::IsDrink(facts)) return Verb::kDrink;
+    if (pipboy::core::IsFood(facts)) return Verb::kEat;
     return Verb::kUse;
 }
 

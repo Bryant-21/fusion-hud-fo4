@@ -57,6 +57,7 @@ namespace fusionhud::perks::parts {
             Text(box.x + box.width / 2, TextTop(box.y, box.height, 13), 13, Caption(std::string{chart.Special(col)}), on ? OnHighlight(ink) : ink, Align::Center, true,
                  box.width - 8);
         }
+        f.TabKeys(22, 874, 89, 16);
 
         if (const auto* stat = chart.At({0, tab})) {
             Patch(f, *stat, {0, tab}, {40, 124, 110, 110}, ink);

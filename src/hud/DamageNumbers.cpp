@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "hud/DamageNumbers.h"
 #include "hud/DamageNumbersState.h"
+#include "GameIDs.h"
 #include <RE/B/BGSBodyPart.h>
 #include <atomic>
 #include <chrono>
@@ -14,6 +15,14 @@ std::mutex mutex;
 State state;
 double Now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 std::atomic_int diagHits{};
+
+// Actor::DoDamage scales the player's hits by the difficulty after the hit event, so HitData does not have it yet.
+float DifficultyAdjusted(RE::Actor& target, float damage)
+{
+    using Adjust = float (*)(RE::Actor*, float);
+    static REL::Relocation<Adjust> adjust{ids::Damage::DifficultyLevelAdjustHealthModifier};
+    return adjust(&target, damage);
+}
 
 class HitWatch final : public RE::BSTEventSink<RE::TESHitEvent> {
 public:
@@ -49,7 +58,7 @@ public:
         const bool bonus = hit.flags.any(RE::HitData::Flag::kCritical, RE::HitData::Flag::kSneakAttack);
         const bool resisted = Resisted(hit.totalDamage, hit.healthDamage);
         if (const auto* tasks = F4SE::GetTaskInterface()) tasks->AddTask(
-            [generation, handle = actor->GetHandle(), impact, value = hit.healthDamage, bonus, resisted,
+            [generation, handle = actor->GetHandle(), impact, value = DifficultyAdjusted(*actor, hit.healthDamage), bonus, resisted,
              limb = hit.damageLimb.underlying(), started = Now()]() mutable {
                 const auto target = handle.get();
                 auto* targetActor = target ? target->As<RE::Actor>() : nullptr;
@@ -95,7 +104,7 @@ std::vector<Number> Numbers()
     state.Expire(now);
     std::vector<Number> numbers;
     for (const auto& hit : state.Entries())
-        numbers.push_back({hit.world, hit.value, hit.bonus, hit.resisted, static_cast<float>(std::max(0.0, now - hit.started))});
+        numbers.push_back({hit.world, hit.value, hit.bonus, hit.resisted, static_cast<float>(std::max(0.0, now - hit.started)), hit.id});
     return numbers;
 }
 }

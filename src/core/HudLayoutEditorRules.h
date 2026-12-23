@@ -9,6 +9,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fusionhud::layouteditor {
@@ -52,6 +53,21 @@ namespace fusionhud::layouteditor {
             hl::Write(document, static_cast<hl::Family>(family), hl::Layout{});
             hl::ClearExt(document, static_cast<hl::Family>(family));
         }
+    }
+
+    // Pieces the HUD never shows together, so styles give them one place. `first` is the one the editor draws while they
+    // still share it, until `second` is picked.
+    struct Twins {
+        std::string_view first, second;
+    };
+    template <class Picked>
+    std::string_view Covered(const Layout& layout, const Twins& twins, Picked picked) {
+        const auto first = layout.find(twins.first), second = layout.find(twins.second);
+        if (first == layout.end() || second == layout.end()) return {};
+        const auto &a = first->second, &b = second->second;
+        if (a.x != b.x || a.y != b.y || a.scale != b.scale) return {};
+        if (!picked(twins.second)) return twins.second;
+        return picked(twins.first) ? std::string_view{} : twins.first;
     }
 
     struct Piece {

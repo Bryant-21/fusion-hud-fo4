@@ -3,6 +3,7 @@
 #include "styles/starfield/Palette.h"
 #include "fusionui/fo4/Hud.h"
 #include "fusionui/fo76/Theme.h"
+#include "fusionui/Icons.h"
 #include "hud/UiText.h"
 #include "styles/RecordBox.h"
 
@@ -67,12 +68,7 @@ namespace fusionhud::dialogue {
             switch (icon) {
             case Icon::None: return;
             case Icon::Barter:
-                canvas->AddCircle(at(0, 0), Px(r * 0.9F), ink, 20, Px(w));
-                canvas->AddCircle(at(0, 0), Px(r * 0.5F), ink, 16, Px(w));
-                for (int i = 0; i < 8; ++i) {
-                    const float a = static_cast<float>(i) * std::numbers::pi_v<float> / 4;
-                    canvas->AddLine(at(std::cos(a) * 0.5F, std::sin(a) * 0.5F), at(std::cos(a) * 0.9F, std::sin(a) * 0.9F), ink, Px(w));
-                }
+                fusionui::icons::DrawGame(canvas, "currency.caps", at(0, 0), Px(size), ink, 1.0F, false);
                 return;
             case Icon::Exit:
                 canvas->AddRect(at(-0.85F, -0.9F), at(0.15F, 0.9F), ink, 0, 0, Px(w));
@@ -467,7 +463,7 @@ namespace fusionhud::dialogue {
             over = Inside(box, cursor);
         }
         const auto toggle = history.shown ? fusionhud::i18n::Text("$FusionHUD_HideHistory", "Hide History") : fusionhud::i18n::Text("$FusionHUD_ShowHistory", "Show History");
-        const std::array hints{fusionui::fo4::Hint{FUSIONUI_PAD_RS, history.toggleKey.c_str(), toggle.c_str()}};
+        const std::array hints{fusionui::fo4::Hint{history.togglePad, history.toggleKey.c_str(), toggle.c_str()}};
         // On screen wherever the player put the panel.
         constexpr float kHintHalf = 100;
         const auto least = hud::ScreenToStage({0, 0}), most = hud::ScreenToStage(ImGui::GetIO().DisplaySize);

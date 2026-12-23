@@ -108,6 +108,28 @@ inline float NeedFill(float value, float empty, float full)
                : -1.0F;
 }
 
+// A needs mod's sleep stages (0 rested .. worst) as the nearest Survival sleep level, so the sleep meter empties in
+// step with staged hunger and thirst and turns red at the worst stage; < 0 when it can't be read.
+inline int StagedSleepLevel(float stage, float worst)
+{
+    const float fill = NeedFill(stage, worst, 0);
+    if (fill < 0) return -1;
+    constexpr float kRested = static_cast<float>(hud::SleepLevel::Rested), kWorst = static_cast<float>(hud::SleepLevel::Incapacitated);
+    return static_cast<int>(std::lround(kWorst - fill * (kWorst - kRested)));
+}
+
+// Advanced Needs 76 keeps the game day each hygiene chore falls due: a bath 2 days after the last, teeth 1 day after
+// brushing. The meter shows the time left to the sooner of the chores switched on (nullopt: off); < 0 when neither is.
+inline float An76HygieneFill(float today, std::optional<float> bathDue, std::optional<float> teethDue)
+{
+    float fill = -1;
+    for (const auto& [due, days] : {std::pair{bathDue, 2.0F}, std::pair{teethDue, 1.0F}}) {
+        const float part = due ? NeedFill(*due - today, 0, days) : -1.0F;
+        if (part >= 0) fill = fill < 0 ? part : std::min(fill, part);
+    }
+    return fill;
+}
+
 inline std::string LocationTitle(std::string_view name, bool discovered, std::size_t chars);
 
 // The Advanced Compass title over a hostile: "Raider · Lvl 7", the name cut like a location's.
@@ -385,7 +407,8 @@ void PowerArmorMarker(hud::CompassMarker& marker, double distance, bool fo76, Ha
 }
 
 // A provider's compass point (FUSIONHUD_CompassPoint) `d` game units from the player: placed by its bearing against
-// `heading` (degrees clockwise from north, the player's angle.z), the band spanning kCompassHalfView each way; drawn as
+// `heading` (the camera's yaw, degrees clockwise from +Y, as FO4 places its own markers: the body may face elsewhere and
+// the cell's north rotation only turns the letters), the band spanning kCompassHalfView each way; drawn as
 // the power armor marker with its distance, in `icon`'s art when there is any (a map symbol: the style's map art), its
 // `label` before the distance. None past the band's ends (`rightEnd` as in CompassMarker).
 template <class HasArt>
@@ -397,6 +420,8 @@ std::optional<hud::CompassMarker> PointMarker(double dx, double dy, double dz, f
     if (off < -hud::kCompassHalfView || off > hud::kCompassHalfView * rightEnd) return std::nullopt;
     hud::CompassMarker marker;
     PowerArmorMarker(marker, std::sqrt(dx * dx + dy * dy + dz * dz), fo76, hasArt, units);
+    // An empty frame on a tracked target draws the FO4 quest pin over the provider's art.
+    marker.frame = "Provider";
     if (icon.starts_with("fo4_")) marker.icon = MapIconKey(icon, fo76, marker.icon, hasArt);
     else if (!icon.empty() && hasArt(icon)) marker.icon = std::string(icon);
     marker.title = std::string(label);
@@ -438,8 +463,10 @@ struct KeywordEffect {
 
 // Card order: stack cards (Bullet Storm, Onslaught), providers' keyword effects, then the stock FO4 categories no
 // keyword covers (`replaced` names categories a keyword effect already stands for). One card per frame, eight at most.
+// `stockRed` has the bit of each stock frame FO4 draws red.
 inline std::vector<hud::Effect> Effects(const std::vector<int>& stacked, const std::vector<KeywordEffect>& keyworded,
-                                        const std::vector<std::string>& replaced, const std::vector<int>& stockFrames)
+                                        const std::vector<std::string>& replaced, const std::vector<int>& stockFrames,
+                                        std::uint64_t stockRed = 0)
 {
     std::vector<hud::Effect> cards;
     std::vector<std::string> shown;
@@ -452,7 +479,7 @@ inline std::vector<hud::Effect> Effects(const std::vector<int>& stacked, const s
     };
     for (const auto& effect : keyworded) add(effect.frame, effect.negative, effect.remaining);
     shown.insert(shown.end(), replaced.begin(), replaced.end());
-    for (const auto frame : stockFrames) add(StockEffectName(frame), false, -1);
+    for (const auto frame : stockFrames) add(StockEffectName(frame), frame >= 0 && frame < 64 && (stockRed >> frame & 1), -1);
     return cards;
 }
 
@@ -495,6 +522,12 @@ inline void AddLeftGun(Counter& right, Counter& left, const LeftGun& gun)
     left = std::pair{gun.clip, gun.reserve};
     if (gun.shared) right->second = gun.reserve;
 }
+// The ammo name in the counter's order (hud::AmmoLine): the left hand's first, one name when both guns load the same rounds.
+inline std::string AmmoNames(std::string_view right, std::string_view left)
+{
+    if (left.empty() || left == right) return std::string(right);
+    return right.empty() ? std::string(left) : std::format("{} | {}", left, right);
+}
 
 // The immersion toggles ([Status] bHideAmmo, bHideGrenades, bHideNeeds): applied to the finished frame, so every style
 // draws without the element and closes up around it as it does when there is nothing to show.
@@ -512,7 +545,8 @@ inline void HideForImmersion(hud::Right& right, const Immersion& hide)
         right.explosiveRuns.clear();
     }
     if (hide.needs) {
-        right.hunger = right.thirst = -1;
+        right.hunger = right.thirst = right.hygiene = -1;
+        right.readouts.clear();
         right.sleep = -1;
         std::erase_if(right.effects, [](const hud::Effect& effect) {
             return effect.icon == "effect.hunger" || effect.icon == "effect.thirst" || effect.icon == "effect.sleep";
@@ -1029,10 +1063,11 @@ inline FloatingQuestLook FloatingQuest(hud::MarkerKind kind, bool actor, double 
     return {kind, true};
 }
 
-// An ExplosiveIndicator clip's rotation (degrees, clockwise from straight ahead) and which icon child shows.
-inline hud::ExplosiveWarning ExplosiveWarning(double rotation, bool mine, bool car, float alpha = 1.0F, float age = 0.0F)
+// An ExplosiveIndicator's Arrow_mc rotation and which icon child shows. FO4 turns only the arrow, to the explosive's screen
+// angle from the right (degrees, clockwise), and never the indicator clip itself.
+inline hud::ExplosiveWarning ExplosiveWarning(double arrowRotation, bool mine, bool car, float alpha = 1.0F, float age = 0.0F)
 {
-    const double radians = std::isfinite(rotation) ? rotation * 3.14159265358979 / 180.0 : 0.0;
+    const double radians = std::isfinite(arrowRotation) ? (arrowRotation + 90.0) * 3.14159265358979 / 180.0 : 0.0;
     return {static_cast<float>(radians), mine ? hud::Explosive::Mine : car ? hud::Explosive::Car : hud::Explosive::Grenade, alpha, age};
 }
 

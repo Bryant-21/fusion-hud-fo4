@@ -7,6 +7,7 @@
 #include "fusionui/fo4/HudGame.h"
 #include "fusionui/fo4/Style.h"
 #include "fusionui/screens/DeathScreen.h"
+#include "hud/Keybinds.h"
 #include "hud/Client.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
@@ -65,16 +66,17 @@ namespace fusionhud::death {
         };
         Overlay g_overlay;
 
-        bool RespawnKey(RE::BS_BUTTON_CODE code) {
-            return code == RE::BS_BUTTON_CODE::kSpace || code == RE::BS_BUTTON_CODE::kE || code == RE::BS_BUTTON_CODE::kEnter ||
-                   code == RE::BS_BUTTON_CODE::kAButton;
+        // E and Enter accept as in every menu; the rest is the Keybindings page's Respawn.
+        bool RespawnKey(const RE::ButtonEvent& button) {
+            const auto code = button.GetBSButtonCode();
+            return code == RE::BS_BUTTON_CODE::kE || code == RE::BS_BUTTON_CODE::kEnter || keybinds::Is(button, "respawnKey");
         }
 
         class Keys : public RE::BSInputEventUser {
         public:
             bool ShouldHandleEvent(const RE::InputEvent* event) override {
                 const auto* button = event ? event->As<RE::ButtonEvent>() : nullptr;
-                if (!button || !RespawnKey(button->GetBSButtonCode())) return false;
+                if (!button || !RespawnKey(*button)) return false;
                 std::scoped_lock lock(g_mutex);
                 return g_screen && Actionable(*g_screen);
             }
@@ -100,7 +102,8 @@ namespace fusionhud::death {
             const float step = Paused() ? 0.0F : std::min(std::chrono::duration<float>(now - g_lastTick).count(), 1.0F);
             g_lastTick = now;
             auto* player = RE::PlayerCharacter::GetSingleton();
-            const bool dead = player && player->IsDead(false);
+            // IsDead(false) is also true for a player who is down and waiting for a revive.
+            const bool dead = player && player->IsDead(true);
             g_deadFor = dead ? g_deadFor + step : 0.0F;
             const auto next = Enabled() ? Pick(pull::DeathFrame(), dead, g_deadFor, ReloadTime()) : std::nullopt;
 

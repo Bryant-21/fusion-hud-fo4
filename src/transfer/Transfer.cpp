@@ -6,6 +6,7 @@
 #include "transfer/core/TransferRules.h"
 #include "fnvui/FnvUi.h"
 #include "GameIDs.h"
+#include "client/InputMap.h"
 #include "core/ItemMark.h"
 #include "core/HoverCardRules.h"
 #include "fusionframework/Hooks.h"
@@ -19,6 +20,7 @@
 #include "hud/Client.h"
 #include "hud/ItemTint.h"
 #include "hud/ItemIcons.h"
+#include "hud/Keybinds.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
@@ -27,6 +29,8 @@
 #include "lists/Lists.h"
 #include "lists/Parts.h"
 #include "lockterm/Stock.h"
+#include "messagebox/QuickConfirm.h"
+#include "pipboy/Parts.h"
 #include "pipboy/Pipboy.h"
 
 #include <imgui.h>
@@ -54,6 +58,8 @@ namespace fusionhud::transfer {
         constexpr auto kRowsInterval = std::chrono::milliseconds(150);
         constexpr auto kCardInterval = std::chrono::milliseconds(400);
         constexpr int kMaxBulkSteps = 512;
+        constexpr auto kBulkStep = std::chrono::milliseconds(50);
+        constexpr auto kBulkWait = std::chrono::seconds(2);  // a list that never refreshes ends the run
 
         struct Request {
             Command command;
@@ -61,6 +67,7 @@ namespace fusionhud::transfer {
             std::uint32_t index{};
             int count{};
             int tab{};
+            std::string query;  // Bulk: the player panel's search
         };
 
         struct ListOptions {
@@ -98,9 +105,11 @@ namespace fusionhud::transfer {
             std::vector<std::string> playerTitles, otherTitles;
             std::vector<std::pair<std::string, std::string>> labels;
             std::string playerWeight, otherWeight, playerCaps, otherCaps, status;
+            std::string notice;  // a provider's line after the container's name (transferNotice)
             std::optional<ModButton> modButton;
             std::int64_t playerCapsValue{}, otherCapsValue{};
             bool offers{};  // [Transfer] sTrade = barter when the vendor opened
+            messagebox::quick::Options quick;  // [MessageBoxes] bQuickConfirm
             Offer offer;
             std::array<std::array<int, kTabs.size()>, 2> sorts{};
             bool playerHasJunk{}, equippable{}, equipped{}, lockable{}, bulkBusy{}, canInvest{};
@@ -146,12 +155,15 @@ namespace fusionhud::transfer {
             g_previewExtra.reset();
         }
 
-        // TRANSFER UNUSED / TRANSFER AID in progress: one row per row refresh until none is left.
+        // TRANSFER UNUSED / TRANSFER AID / Store All in progress: one row per list rewrite until none is left.
         struct Bulk {
             Action preset{};
+            std::size_t tab{kInventoryTab};
+            std::string query;
+            BulkRun run;
             int steps{};
-            std::string last;  // the row the previous step moved; still there unchanged means the engine refused
-            Clock::time_point next{};
+            bool rewrite{};  // the engine has not rewritten its list since the last step
+            Clock::time_point next{}, deadline{};
         };
 
         // Main-thread state of the menu the window is attached to.
@@ -328,23 +340,32 @@ namespace fusionhud::transfer {
             return MakeOffer(!menu.barteredItems.empty(), owed, Caps(RE::PlayerCharacter::GetSingleton()), Caps(menu.containerRef.get().get()));
         }
 
+        // DoItemTransfer ignores a transfer while the engine's list is invalid, and each transfer invalidates it: a run moves
+        // one row per list rewrite, once the rows were read again after it. Without the rows hook, two row polls stand in.
         void StepBulk(RE::ContainerMenuBase& menu, Value& code) {
             auto& bulk = *g_state.bulk;
             const auto now = Clock::now();
-            if (now < bulk.next || g_state.dirty || !g_state.snapshot.table) return;
-            const auto& player = g_state.snapshot.table->entries[0];
-            const auto at = BulkMode(g_state.snapshot.mode) ? NextBulk(player, bulk.preset) : std::nullopt;
-            const auto identity = at ? std::format("{}:{}", player[*at].name, player[*at].count) : std::string{};
-            if (!at || ++bulk.steps > kMaxBulkSteps || identity == bulk.last || menu.playerInv.entriesInvalid ||
-                !menu.partialPlayerUpdateList.empty()) {
-                spdlog::info("transfer: bulk transfer done after {} rows", bulk.steps - 1);
+            const bool waiting = bulk.rewrite || now < bulk.next || g_state.dirty || !g_state.snapshot.table ||
+                                 menu.playerInv.entriesInvalid || !menu.partialPlayerUpdateList.empty();
+            if (waiting && now < bulk.deadline) return;
+            std::optional<std::size_t> at;
+            if (!waiting && BulkMode(g_state.snapshot.mode)) {
+                const auto& player = g_state.snapshot.table->entries[0];
+                at = NextBulk(player, BulkRows(player, {bulk.preset, bulk.tab, bulk.query}), bulk.run);
+            }
+            if (!at || ++bulk.steps > kMaxBulkSteps) {
+                spdlog::info("transfer: bulk transfer done after {} steps, {} refused{}", bulk.steps - (at ? 1 : 0), bulk.run.skip,
+                             waiting ? "; the list did not refresh" : "");
                 g_state.bulk.reset();
                 g_state.dirty = true;
                 return;
             }
-            bulk.last = identity;
-            bulk.next = now + 2 * kRowsInterval;
-            Value args[]{Value(player[*at].index), Value(static_cast<std::uint32_t>(player[*at].count)), Value(false)};
+            const auto& row = g_state.snapshot.table->entries[0][*at];
+            bulk.rewrite = g_rowsHooked;
+            bulk.next = now + (g_rowsHooked ? kBulkStep : 2 * kRowsInterval);
+            bulk.deadline = now + kBulkWait;
+            g_state.listRewritten = false;  // only a rewrite after this transfer counts
+            Value args[]{Value(row.index), Value(static_cast<std::uint32_t>(row.count)), Value(false)};
             code.Invoke("transferItem", nullptr, args, 3);
             g_state.dirty = true;
         }
@@ -424,8 +445,10 @@ namespace fusionhud::transfer {
                 case Command::Inspect: Inspect(menu, inContainer, request.index); break;
                 case Command::Bulk:
                     if (!barter && !g_state.bulk) {
-                        g_state.bulk = Bulk{static_cast<Action>(request.count)};
-                        spdlog::info("transfer: bulk {}", request.count == static_cast<int>(Action::TransferUnused) ? "unused ammo" : "aid");
+                        const auto preset = static_cast<Action>(request.count);
+                        g_state.bulk = Bulk{preset, static_cast<std::size_t>(request.tab), request.query};
+                        g_state.bulk->deadline = Clock::now() + kBulkWait;
+                        spdlog::info("transfer: bulk {}", preset == Action::TransferUnused ? "unused ammo" : preset == Action::StoreAll ? "store all" : "aid");
                     }
                     break;
                 case Command::Repair: {
@@ -557,15 +580,6 @@ namespace fusionhud::transfer {
             return facts;
         }
 
-        bool FoodOrDrink(const RE::TESBoundObject* object) {
-            const auto* alch = object ? object->As<RE::AlchemyItem>() : nullptr;
-            if (!alch) return false;
-            if (alch->IsFood()) return true;
-            constexpr std::array<std::string_view, 5> keywords{"ObjectTypeFood", "ObjectTypeDrink", "ObjectTypeWater",
-                                                               "ObjectTypeNukaCola", "ObjectTypeAlcohol"};
-            return std::ranges::any_of(keywords, [&](std::string_view keyword) { return alch->HasKeywordString(keyword); });
-        }
-
         Entry ReadEntry(RE::ContainerMenuBase& menu, const Value& row, bool inContainer, std::uint32_t index, bool barter, const RowFacts& facts) {
             Entry entry;
             entry.index = index;
@@ -598,7 +612,7 @@ namespace fusionhud::transfer {
                 entry.quest = stack.item->IsQuestObject(stack.stackIndex);
                 entry.isNew = facts.recent.contains(object->formID);
                 entry.armor = itemtint::ArmorPiece(object);
-                entry.foodWater = FoodOrDrink(object);
+                entry.foodWater = pipboy::core::IsFoodOrDrink(pipboy::itemclass::FactsOf(object));
                 entry.key = object->Is(RE::ENUM_FORM_ID::kKEYM);
                 entry.unusedAmmo = object->Is(RE::ENUM_FORM_ID::kAMMO) && !facts.usedAmmo.contains(object);
                 if (const auto* aid = object->As<RE::AlchemyItem>()) entry.spareAid = !aid->HasKeywordString("ObjectTypeStimpak");
@@ -715,6 +729,16 @@ namespace fusionhud::transfer {
             return name ? name : "";
         }
 
+        std::string Notice(RE::ContainerMenuBase& menu) {
+            const auto container = menu.containerRef.get();
+            if (!container) return {};
+            for (const auto& entry : providers::Snapshot()) {
+                const auto line = providers::Call<&FUSIONHUD_Provider::transferNotice>(entry, "transferNotice", static_cast<const void*>(container.get()));
+                if (line && *line && **line) return *line;
+            }
+            return {};
+        }
+
         // A transfer invalidates both lists until the engine's queued update; meanwhile every row resolves to no item.
         bool ListsPending(const RE::ContainerMenuBase& menu) { return menu.playerInv.entriesInvalid || menu.containerInv.entriesInvalid; }
 
@@ -750,7 +774,9 @@ namespace fusionhud::transfer {
                     if (!snapshot.service.owner.empty()) snapshot.repairVendor = vendor->GetFormID();
                 }
                 snapshot.offers = barter && settings::Effective()->GetString("Transfer", "sTrade", "instant") == "barter";
+                snapshot.quick = messagebox::quick::Read();
                 const auto name = ContainerName(menu, barter);
+                if (!barter) snapshot.notice = Notice(menu);
                 for (std::size_t tab = 0; tab < kTabs.size(); ++tab) {
                     snapshot.tabs.push_back(TabLabel(tab, Translate));
                     snapshot.playerTitles.push_back(PlayerTitle(tab, Translate));
@@ -780,6 +806,7 @@ namespace fusionhud::transfer {
                 ReadPanels(menu, barter, wanted, snapshot);
                 s.sizes = sizes;
                 s.rowOptions = rowOptions;
+                if (s.bulk && s.listRewritten) s.bulk->rewrite = false;
                 s.listRewritten = false;
                 s.dirty = false;
                 s.nextRows = now + kRowsInterval;
@@ -838,21 +865,24 @@ namespace fusionhud::transfer {
             g_shared = std::move(published);
         }
 
-        ImGuiKey KeyboardKey(std::string_view key) {
-            if (key.size() != 1 || key[0] < 'A' || key[0] > 'Z') return ImGuiKey_None;
-            return static_cast<ImGuiKey>(ImGuiKey_A + (key[0] - 'A'));
-        }
-
-        // shortcut: letters, digits and F1-F12 only; a lock key bound elsewhere shows in the bar but only the pad button works here.
-        bool LockKeyPressed() {
-            const auto [vk, modifiers] = itemlocks::LockKey();
-            ImGuiKey key = ImGuiKey_None;
-            if (vk >= 'A' && vk <= 'Z') key = static_cast<ImGuiKey>(ImGuiKey_A + (vk - 'A'));
-            else if (vk >= '0' && vk <= '9') key = static_cast<ImGuiKey>(ImGuiKey_0 + (vk - '0'));
-            else if (vk >= VK_F1 && vk <= VK_F12) key = static_cast<ImGuiKey>(ImGuiKey_F1 + (vk - VK_F1));
-            const auto& io = ImGui::GetIO();
-            const int held = (io.KeyShift ? 1 : 0) | (io.KeyCtrl ? 2 : 0) | (io.KeyAlt ? 4 : 0);
-            return key != ImGuiKey_None && (!modifiers || modifiers == held) && ImGui::IsKeyPressed(key, false);
+        // The Keybindings id of an action's shortcut; the list's own navigation (Transfer, Exit, LT / RT) has none.
+        const char* ActionKey(Action action) {
+            switch (action) {
+                case Action::TakeAll: return "transferTakeAllKey";
+                case Action::StoreAll: return "transferStoreAllKey";
+                case Action::EquipOrStore:
+                case Action::TransferUnused:
+                case Action::TransferAid: return "transferEquipKey";
+                case Action::Inspect: return "transferInspectKey";
+                case Action::Sort: return "transferSortKey";
+                case Action::AcceptTrade: return "tradeAcceptKey";
+                case Action::ResetTrade: return "tradeResetKey";
+                case Action::Invest: return "tradeInvestKey";
+                case Action::ModButton: return "transferModKey";
+                case Action::Repair: return "transferRepairKey";
+                case Action::Lock: return "lockItemKey";
+                default: return nullptr;
+            }
         }
 
         ImGuiKey PadKey(std::uint32_t pad) {
@@ -941,6 +971,7 @@ namespace fusionhud::transfer {
                         sorts_[side] = Pool(stats, lists.shared.columns);
                         pools_[side] = barter ? BesidePrice(sorts_[side]) : sorts_[side];
                         shownWeight_[side] = TotalWeight(stats);
+                        if (side == 0) storeAll_ = BulkRows(entries, {Action::StoreAll, key.tab, key.query}).size();
                         page_[side] %= ColumnPages(pools_[side], lists.shared.pageSize);
                         const auto columns = PageColumns(pools_[side], page_[side], lists.shared.pageSize);
                         items[side].clear();
@@ -989,8 +1020,8 @@ namespace fusionhud::transfer {
                 if (table.revision != tabsFor_) {
                     tabsFor_ = table.revision;
                     tabsEnabled_ = TabsWithItems(table.entries[0], table.entries[1], barter);
-                    canTransferUnused_ = NextBulk(table.entries[0], Action::TransferUnused).has_value();
-                    canTransferAid_ = NextBulk(table.entries[0], Action::TransferAid).has_value();
+                    canTransferUnused_ = !BulkRows(table.entries[0], {Action::TransferUnused}).empty();
+                    canTransferAid_ = !BulkRows(table.entries[0], {Action::TransferAid}).empty();
                 }
                 // ContainerMenu.ValidateListHighlight: an emptied panel hands focus to the other one.
                 if (items[column_].empty() && !items[1 - column_].empty()) column_ = 1 - column_;
@@ -1009,6 +1040,7 @@ namespace fusionhud::transfer {
                     card.cells = cached.cells;
                     card.iconTint = cached.iconTint;
                     card.iconRuns = cached.iconRuns;
+                    heldCard_ = card;
                     swapped = Swapped{column_, row, std::exchange(cached, std::move(card))};
                 }
 
@@ -1055,6 +1087,7 @@ namespace fusionhud::transfer {
                                              .tab = static_cast<std::size_t>(tab_),
                                              .canTransferUnused = bulk && canTransferUnused_,
                                              .canTransferAid = bulk && canTransferAid_,
+                                             .canStoreAll = bulk && storeAll_ > 0,
                                              .gamepad = gamepad,
                                              .otherListEmpty = items[1 - column_].empty(),
                                              .containerEmpty = table.entries[1].empty(),
@@ -1065,13 +1098,22 @@ namespace fusionhud::transfer {
                 if (modPad)
                     specs.push_back({static_cast<std::uint32_t>(view_->offers ? FUSIONUI_PAD_START : FUSIONUI_PAD_X), "G", view_->modButton->label,
                                      view_->modButton->enabled, Action::ModButton});
-                const auto lockKey = itemlocks::LockKeyName();
+                const auto lockKey = keybinds::KeyName("lockItemKey"), repairKey = keybinds::KeyName("transferRepairKey");
                 // The pad button is the mod button's when no mod claims it.
-                if (barter && view_->repairVendor && (!modPad || (!gamepad && lockKey != "B")))
-                    specs.push_back({modPad ? 0u : static_cast<std::uint32_t>(view_->offers ? FUSIONUI_PAD_START : FUSIONUI_PAD_X),
-                                     lockKey != "B" ? "B" : "", "", true, Action::Repair});
-                for (auto& spec : specs)
-                    if (spec.action == Action::Lock) spec.key = lockKey;
+                if (barter && view_->repairVendor && (!modPad || (!gamepad && lockKey != repairKey)))
+                    specs.push_back({modPad ? keybinds::kNoPad : static_cast<std::uint32_t>(view_->offers ? FUSIONUI_PAD_START : FUSIONUI_PAD_X),
+                                     lockKey != repairKey ? "B" : "", "", true, Action::Repair});
+                // The player's keys; Lock, the mod button and Repair keep the menu's pad button unless the player set one.
+                std::vector<std::string> keyNames(specs.size());
+                for (std::size_t i = 0; i < specs.size(); ++i) {
+                    auto& spec = specs[i];
+                    const char* id = ActionKey(spec.action);
+                    if (!id) continue;
+                    if (!spec.key.empty()) spec.key = keyNames[i] = keybinds::KeyName(id);
+                    const auto pad = keybinds::Pad(id);
+                    const bool menuPad = spec.action == Action::Lock || spec.action == Action::ModButton || spec.action == Action::Repair;
+                    if (!menuPad || (pad != keybinds::kNoPad && spec.action != Action::Lock)) spec.pad = pad;
+                }
                 std::vector<std::string> labels;
                 labels.reserve(specs.size());
                 for (const auto& spec : specs) labels.push_back(spec.action == Action::Repair ? view_->service.label : Label(spec.label));
@@ -1103,9 +1145,12 @@ namespace fusionhud::transfer {
                                              .tab = tab_,
                                              // Off every stock hint: Z is the stock Sort. Barter's Invest is on View, so RB
                                              // is the next tab there too.
-                                             .tabKeys = {ImGuiKey_C, ImGuiKey_V, FUSIONUI_PAD_LB, FUSIONUI_PAD_RB},
+                                             .tabKeys = {keybinds::ImKey("transferPrevTabKey"), keybinds::ImKey("transferNextTabKey"),
+                                                         keybinds::Pad("transferPrevTabKey"), keybinds::Pad("transferNextTabKey")},
                                              .player = {view_->playerTitles[static_cast<std::size_t>(tab_)], view_->playerWeight, amount(view_->playerCaps), currencyIcon},
-                                             .other = {view_->otherTitles[static_cast<std::size_t>(tab_)], view_->otherWeight, amount(view_->otherCaps), currencyIcon},
+                                             .other = {view_->notice.empty() ? view_->otherTitles[static_cast<std::size_t>(tab_)]
+                                                                               : std::format("{} - {}", view_->otherTitles[static_cast<std::size_t>(tab_)], view_->notice),
+                                                       view_->otherWeight, amount(view_->otherCaps), currencyIcon},
                                              .playerItems = items[0],
                                              .otherItems = items[1],
                                              .playerList = &lists_[0],
@@ -1113,11 +1158,12 @@ namespace fusionhud::transfer {
                                              .column = column_,
                                              .corner = corner,
                                              .hints = hints,
-                                             .status = balance.label.empty() ? view_->status : std::string{},  // the balance takes its place
+                                             // A std::string{} arm would make the view point at a temporary copy, gone before the draw.
+                                             .status = balance.label.empty() ? std::string_view{view_->status} : std::string_view{},  // the balance takes its place
                                              .balance = balance,
                                              .interactive = !modal,
                                              .session = view_->session};
-                const bool searchKey = tools && lists.search && !modal && !typing && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F);
+                const bool searchKey = tools && lists.search && !modal && !typing && keybinds::KeyPressed("listSearchKey");
                 // Activate may be bound to F: the search chord must not also move the selected item.
                 if (searchKey) nav.accept = false;
                 const std::string shownFormat = fusionhud::i18n::Text("$FusionHUD_ShownWeight", "SHOWN WT {}");
@@ -1139,7 +1185,7 @@ namespace fusionhud::transfer {
                             const auto page = page_[side] + 1;
                             panel.pager = std::vformat(columnsFormat, std::make_format_args(page, pages));
                         }
-                        if (shownWeight_[side]) {
+                        if (lists.shared.shownWeight && shownWeight_[side]) {
                             const auto weight = Cell({.weight = *shownWeight_[side], .count = 1}, Sort::Weight);
                             panel.footnote = std::vformat(shownFormat, std::make_format_args(weight));
                         }
@@ -1151,7 +1197,8 @@ namespace fusionhud::transfer {
                     }
                 }
                 const std::array<std::string, 2> queries{query_[0], query_[1]};
-                const auto* activeCard = swapped ? &items[swapped->side][swapped->row] : nullptr;
+                // A new selection's stats arrive a frame or more later: the last card stays up meanwhile, or only its header shows.
+                const auto* activeCard = swapped ? &items[swapped->side][swapped->row] : view_->cardSide >= 0 && heldCard_ ? &*heldCard_ : nullptr;
                 const auto result = screens::TradeMenu(tradeView, modal ? fo4::Nav{} : nav, activeCard, view_->cardThreshold);
                 if (swapped) items[static_cast<std::size_t>(swapped->side)][swapped->row] = std::move(swapped->item);
                 for (std::size_t side = 0; side < 2; ++side) {
@@ -1194,11 +1241,14 @@ namespace fusionhud::transfer {
                             for (const auto& spec : specs) {
                                 // The mod says why when its greyed button is pressed.
                                 if (!spec.enabled && spec.action != Action::ModButton) continue;
-                                if (spec.action == Action::Repair && ImGui::GetIO().KeyMods) continue;
-                                const auto key = spec.action == Action::Lock ? ImGuiKey_None : KeyboardKey(spec.key), pad = PadKey(spec.pad);
+                                const char* id = ActionKey(spec.action);
+                                if (spec.action == Action::Repair && ImGui::GetIO().KeyMods && !keybinds::Key(id).second) continue;
+                                const bool keyed = id && !spec.key.empty();
+                                const auto key = keyed ? keybinds::ImKey(id) : ImGuiKey_None;
+                                const auto pad = id ? fusionui::client::KeyFromPad(spec.pad) : PadKey(spec.pad);
                                 const bool padFired = pad == ImGuiKey_GamepadBack ? viewTap_ && ImGui::IsKeyReleased(pad)
                                                                                   : pad != ImGuiKey_None && ImGui::IsKeyPressed(pad, false);
-                                const bool pressed = (key != ImGuiKey_None && ImGui::IsKeyPressed(key, false)) || padFired;
+                                const bool pressed = (keyed && keybinds::KeyPressed(id)) || padFired;
                                 if (spec.action == Action::TakeAll) {
                                     // Take All closes the menu. Quick Loot's Transfer is the same button and acts as it comes up,
                                     // so closing on the press would let that release open the container again.
@@ -1208,7 +1258,7 @@ namespace fusionhud::transfer {
                                     act(spec.action);
                                     break;
                                 }
-                                if ((spec.action == Action::Lock && LockKeyPressed()) || pressed) {
+                                if (pressed) {
                                     act(spec.action);
                                     break;
                                 }
@@ -1235,10 +1285,16 @@ namespace fusionhud::transfer {
                 keyringOpen_ = {};
                 page_ = {};
                 keep_ = {};
+                heldCard_.reset();
                 panelKeys_ = {};
                 drawnPending_ = {};
                 tabsFor_ = 0;
                 takeAllDown_ = false;
+            }
+
+            void StoreAll() const {
+                if (const auto& panel = panelKeys_[0])
+                    Send({Command::Bulk, 0, 0, static_cast<int>(Action::StoreAll), static_cast<int>(panel->tab), panel->query});
             }
 
             void Keep(int side, const std::array<std::vector<std::size_t>, 2>& shown) {
@@ -1284,6 +1340,10 @@ namespace fusionhud::transfer {
                 return !view_->offer.affordable ? Label("$SecureTrade_NotEnoughCaps") : view_->offer.vendorShort ? VendorShort() : std::string{};
             }
 
+            std::string DealWarning(const Deal& deal) const {
+                return !deal.affordable ? Label("$SecureTrade_NotEnoughCaps") : deal.vendorShort ? VendorShort() : std::string{};
+            }
+
             static void Send(const Request& request) {
                 std::lock_guard lock(g_mutex);
                 g_requests.push_back(request);
@@ -1302,19 +1362,30 @@ namespace fusionhud::transfer {
                         // Moving an item in or out of the offer renumbers the rows: wait for the new ones. A bulk run renumbers
                         // them too, under a pending quantity or confirm.
                         if (!entry || view_->bulkBusy || (view_->offers && sentRevision_ == view_->table->revision)) return;
-                        const auto press = OnPress(*entry, view_->barter, column_ == 0, view_->offers);
+                        const auto& io = ImGui::GetIO();
+                        const auto press = OnPress(*entry, view_->barter, column_ == 0, view_->offers, HeldAmount(io.KeyShift, io.KeyCtrl));
                         if (!press.quantity && !press.confirm && press.count <= 0) return;
                         pending_ = {column_, entry->index, view_->table->rows[column_][*at].name, entry->value, press.confirm};
                         quantity_ = Quantity::Open(DisplayCount(*entry));
+                        typed_ = {};
                         quantity_.value = press.quantity ? quantity_.value : std::max(press.count, 1);
                         if (press.quantity) modal_ = Modal::Quantity;
-                        else if (press.confirm) modal_ = Modal::Confirm;
+                        else if (press.confirm) AskPrice();
                         else Finish();
                         break;
                     }
                     case Action::TakeAll:
-                        if (ConfirmsTakeAll(shown[1].size())) modal_ = Modal::TakeAll;
+                        if (ConfirmsTakeAll(shown[1].size()) &&
+                            !messagebox::quick::Skips(messagebox::quick::Prompt::TakeAll, view_->quick,
+                                                      {.stealing = view_->mode == Mode::Steal || view_->mode == Mode::Pickpocket}))
+                            modal_ = Modal::TakeAll;
                         else Send({Command::TakeAll});
+                        break;
+                    case Action::StoreAll:
+                        // Unlike Take All, which follows FO4's item threshold, Store All always asks unless Quick Confirm is on.
+                        if (!messagebox::quick::Skips(messagebox::quick::Prompt::TakeAll, view_->quick))
+                            modal_ = Modal::StoreAll;
+                        else StoreAll();
                         break;
                     case Action::Lock:
                         if (entry && column_ == 0) Send({Command::Lock, 0, entry->index});
@@ -1339,7 +1410,11 @@ namespace fusionhud::transfer {
                         if (view_->offers && view_->offer.pending) modal_ = Modal::Leave;
                         else Send({switchOnLeave_ ? Command::Repair : Command::Exit});
                         break;
-                    case Action::AcceptTrade: modal_ = Modal::Accept; break;
+                    case Action::AcceptTrade:
+                        // A short vendor keeps its box: the warning says the player gives value away.
+                        if (QuickTrade() && view_->offer.Acceptable() && !view_->offer.vendorShort) Send({Command::AcceptTrade});
+                        else modal_ = Modal::Accept;
+                        break;
                     case Action::ResetTrade: modal_ = Modal::Reset; break;
                     case Action::TransferUnused:
                     case Action::TransferAid: Send({Command::Bulk, 0, 0, static_cast<int>(action)}); break;
@@ -1359,11 +1434,13 @@ namespace fusionhud::transfer {
             // the item (transferItem, then the offer is accepted at once).
             void DrawModal(const fo4::Nav& nav) {
                 const std::string accept = Label("$ACCEPT"), cancel = Label("$CANCEL");
-                if (modal_ == Modal::TakeAll) {
-                    const auto header = Label("$Container_ConfirmTakeAll"), ok = Label("$OK");
+                if (modal_ == Modal::TakeAll || modal_ == Modal::StoreAll) {
+                    const bool take = modal_ == Modal::TakeAll;
+                    const auto header = Label(take ? "$Container_ConfirmTakeAll" : "$ConfirmStoreAll"), ok = Label("$OK");
                     const std::array<const char*, 2> buttons{ok.c_str(), cancel.c_str()};
                     const int chosen = screens::Confirm({.header = header, .buttons = buttons}, confirmSelected_, nav);
-                    if (chosen == 0) Send({Command::TakeAll});
+                    if (chosen == 0 && take) Send({Command::TakeAll});
+                    else if (chosen == 0) StoreAll();
                     if (chosen >= 0) modal_ = Modal::None;
                     return;
                 }
@@ -1391,11 +1468,20 @@ namespace fusionhud::transfer {
                     const int maxValue = pending_.confirm ? MaxQuantity(pending_.unitPrice, quantity_.maximum, pending_.side == 1, view_->playerCapsValue,
                                                                         view_->otherCapsValue)
                                                           : 0;
+                    const int before = quantity_.value;
+                    for (int digit = 0; digit < 10; ++digit)
+                        if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + digit), false) ||
+                            ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_Keypad0 + digit), false))
+                            typed_.Key(quantity_, digit);
+                    if (ImGui::IsKeyPressed(ImGuiKey_Backspace)) typed_.Key(quantity_, -1);
+                    const auto deal = MakeDeal(pending_.unitPrice, quantity_.value, pending_.side == 1, view_->playerCapsValue, view_->otherCapsValue);
+                    const auto total = pending_.confirm ? std::to_string(deal.total) : std::string{};
+                    const auto warning = pending_.confirm ? DealWarning(deal) : std::string{};
                     const auto q = screens::Quantity({.header = header, .accept = accept.c_str(), .cancel = cancel.c_str(), .max = max.c_str(), .maxValue = maxValue},
-                                                     quantity_, nav);
-                    if (q.changed) Send({Command::Quantity, pending_.side, pending_.index, quantity_.value});
+                                                     quantity_, nav, {.value = total, .currency = currency, .warning = warning});
+                    if (quantity_.value != before) Send({Command::Quantity, pending_.side, pending_.index, quantity_.value});
                     if (q.choice == 0) {
-                        if (pending_.confirm) modal_ = Modal::Confirm;
+                        if (pending_.confirm) AskPrice();
                         else Finish();
                     } else if (q.choice == 1) {
                         Close();
@@ -1405,9 +1491,7 @@ namespace fusionhud::transfer {
                 const bool buying = pending_.side == 1;
                 const auto deal = MakeDeal(pending_.unitPrice, quantity_.value, buying, view_->playerCapsValue, view_->otherCapsValue);
                 const auto name = quantity_.value > 1 ? std::format("{} ({})", pending_.name, quantity_.value) : pending_.name;
-                std::string warning;
-                if (!deal.affordable) warning = Label("$SecureTrade_NotEnoughCaps");
-                else if (deal.vendorShort) warning = VendorShort();
+                const auto warning = DealWarning(deal);
                 const auto header = Label(buying ? "$CONFIRMPURCHASE" : "$CONFIRMSALE");
                 const auto ok = Label("$OK");
                 const std::array<const char*, 2> buttons{ok.c_str(), cancel.c_str()};
@@ -1421,6 +1505,15 @@ namespace fusionhud::transfer {
                                                     confirmSelected_, nav);
                 if (chosen == 0) Finish();
                 else if (chosen == 1) Close();
+            }
+
+            bool QuickTrade() const { return messagebox::quick::Skips(messagebox::quick::Prompt::Trade, view_->quick); }
+
+            // The price confirm after a pick; [MessageBoxes] bQuickConfirm skips it unless it would warn.
+            void AskPrice() {
+                const auto deal = MakeDeal(pending_.unitPrice, quantity_.value, pending_.side == 1, view_->playerCapsValue, view_->otherCapsValue);
+                if (QuickTrade() && deal.affordable && !deal.vendorShort) Finish();
+                else modal_ = Modal::Confirm;
             }
 
             void Finish() {
@@ -1468,6 +1561,7 @@ namespace fusionhud::transfer {
             std::array<bool, 2> keyringOpen_{};
             std::array<std::size_t, 2> page_{};
             std::array<std::optional<std::uint32_t>, 2> keep_;
+            std::optional<screens::Item> heldCard_;
             std::array<std::vector<Sort>, 2> pools_, sorts_;  // the columns shown, the sort cycle
             std::array<std::optional<PanelKey>, 2> panelKeys_;
             std::array<std::vector<std::size_t>, 2> shown_;
@@ -1478,6 +1572,7 @@ namespace fusionhud::transfer {
             std::uint64_t tabsFor_{};
             std::array<bool, kTabs.size()> tabsEnabled_{};
             bool canTransferUnused_{}, canTransferAid_{};
+            std::size_t storeAll_{};  // player rows Store All would move
             struct Pending {
                 int side{};
                 std::uint32_t index{};
@@ -1486,8 +1581,9 @@ namespace fusionhud::transfer {
                 bool confirm{};
             } pending_;
             bool switchOnLeave_{};
-            enum class Modal { None, Quantity, Confirm, TakeAll, Accept, Reset, Leave } modal_{Modal::None};
+            enum class Modal { None, Quantity, Confirm, TakeAll, StoreAll, Accept, Reset, Leave } modal_{Modal::None};
             Quantity quantity_;
+            TypedQuantity typed_;
             int confirmSelected_{};
         };
 
@@ -1679,7 +1775,10 @@ namespace fusionhud::transfer {
 
         void UpdateInventoryRows(RE::ContainerMenuBase* menu, RE::InventoryUserUIInterface& inventory, RE::BSTArray<const RE::TESBoundObject*>& partial,
                                  Value& rows, void* validation, bool inContainer) {
-            if (menu == g_state.menu) g_state.listRewritten = true;
+            if (menu == g_state.menu) {
+                g_state.listRewritten = true;
+                if (g_state.bulk) g_state.dirty = true;  // the next bulk step waits for these rows
+            }
             if (menu == g_activeBarterTransfer && partial.empty() && !inventory.entriesInvalid && rows.IsArray()) {
                 const auto realRows = inventory.stackedEntries.size();
                 // Vanilla splices tentative rows at the front after this helper; remove their old prefix
@@ -1755,5 +1854,54 @@ namespace fusionhud::transfer {
         Hooks<RE::BarterMenu>::Install();
         RE::UI::GetSingleton()->RegisterSink<RE::MenuOpenCloseEvent>(&g_pauseWatch);
         spdlog::info("transfer: hooked to ContainerMenu and BarterMenu ([Transfer] bEnabled)");
+    }
+}
+
+namespace fusionhud::keybinds {
+    void RegisterTradeKeys() {
+        using i18n::Text;
+        const std::vector<std::string> containers{"Containers"}, barter{"Barter"}, both{"Containers", "Barter"}, exchange{"Exchange"},
+            repair{"Repair"};
+        const auto transferWhen = Text("$FusionHUD_KeyTransferWhen", "The container and barter menus.");
+        Add({"transferTakeAllKey", Text("$FusionHUD_KeyTakeAll", "Take All"), 'R', 0, FUSIONUI_PAD_X, containers, transferWhen});
+        Add({"transferStoreAllKey", Text("$FusionHUD_KeyStoreAll", "Store All"), 'Q', 0, FUSIONUI_PAD_START, containers, transferWhen});
+        Add({"transferEquipKey", Text("$FusionHUD_KeyEquipOrStore", "Equip / Store All Junk / Transfer Unused or Aid"), 'T', 0, FUSIONUI_PAD_Y, containers,
+             transferWhen});
+        Add({"transferInspectKey", Text("$FusionHUD_KeyTransferInspect", "Inspect Item"), 'X', 0, FUSIONUI_PAD_RS, both, transferWhen});
+        Add({"transferSortKey", Text("$FusionHUD_KeyTransferSort", "Sort"), 'Z', 0, FUSIONUI_PAD_LS, both, transferWhen});
+        Add({"transferPrevTabKey", Text("$FusionHUD_KeyPreviousTab", "Previous Tab"), 'C', 0, FUSIONUI_PAD_LB, both, transferWhen});
+        Add({"transferNextTabKey", Text("$FusionHUD_KeyNextTab", "Next Tab"), 'V', 0, FUSIONUI_PAD_RB, both, transferWhen});
+        Add({"transferModKey", Text("$FusionHUD_KeyModButton", "Mod Button"), 'G', 0, kNoPad, both,
+             Text("$FusionHUD_KeyModButtonWhen", "A mod adds its own button to the container or barter menu. The controller uses the menu's free button unless you set one.")});
+        Add({"transferRepairKey", Text("$FusionHUD_KeyVendorRepair", "Vendor Repair"), 'B', 0, kNoPad, barter,
+             Text("$FusionHUD_KeyVendorRepairWhen", "Bartering with a vendor who repairs. The controller uses the menu's free button unless you set one.")});
+        Add({"tradeAcceptKey", Text("$FusionHUD_KeyAcceptTrade", "Accept Trade"), 'R', 0, FUSIONUI_PAD_X, barter,
+             Text("$FusionHUD_KeyTradeOfferWhen", "Bartering, with trade offers on.")});
+        Add({"tradeResetKey", Text("$FusionHUD_KeyResetTrade", "Reset Trade"), 'T', 0, FUSIONUI_PAD_Y, barter,
+             Text("$FusionHUD_KeyTradeOfferWhen", "Bartering, with trade offers on.")});
+        Add({"tradeInvestKey", Text("$FusionHUD_KeyInvest", "Invest"), 'Q', 0, FUSIONUI_PAD_BACK, barter,
+             Text("$FusionHUD_KeyInvestWhen", "Bartering, with the Cap Collector perk.")});
+
+        const auto exchangeWhen = Text("$FusionHUD_KeyExchangeWhen", "A mod's exchange menu.");
+        Add({"exchangeAcceptKey", Text("$FusionHUD_KeyExchangeAccept", "Accept Exchange"), 'R', 0, FUSIONUI_PAD_X, exchange, exchangeWhen});
+        Add({"exchangeClearKey", Text("$FusionHUD_KeyExchangeClear", "Clear Exchange"), 'T', 0, FUSIONUI_PAD_Y, exchange, exchangeWhen});
+        Add({"exchangeAllKey", Text("$FusionHUD_KeyExchangeAll", "Move All"), VK_SPACE, 0, FUSIONUI_PAD_RS, exchange, exchangeWhen});
+        Add({"exchangeSortKey", Text("$FusionHUD_KeyExchangeSort", "Sort Exchange"), 'Q', 0, FUSIONUI_PAD_BACK, exchange, exchangeWhen});
+        Add({"exchangePrevTabKey", Text("$FusionHUD_KeyExchangePreviousTab", "Exchange Previous Tab"), 'Z', 0, FUSIONUI_PAD_LB, exchange, exchangeWhen});
+        Add({"exchangeNextTabKey", Text("$FusionHUD_KeyExchangeNextTab", "Exchange Next Tab"), 'C', 0, FUSIONUI_PAD_RB, exchange, exchangeWhen});
+
+        const auto repairWhen = Text("$FusionHUD_KeyRepairMenuWhen", "The repair menu.");
+        Add({"repairKitKey", Text("$FusionHUD_KeyRepairKit", "Use Repair Kit"), 'T', 0, FUSIONUI_PAD_Y, repair,
+             Text("$FusionHUD_KeyRepairKitWhen", "Repairing an item, with a repair kit.")});
+        Add({"repairAllKey", Text("$FusionHUD_KeyRepairAll", "Repair All / Reset"), 'T', 0, FUSIONUI_PAD_Y, repair, repairWhen});
+        Add({"repairDamagedOnlyKey", Text("$FusionHUD_KeyRepairDamagedOnly", "Only Damaged / Show All"), 'Q', 0, FUSIONUI_PAD_RS, repair, repairWhen});
+        Add({"repairAcceptKey", Text("$FusionHUD_KeyRepairAccept", "Accept Repairs"), 'R', 0, FUSIONUI_PAD_X, repair,
+             Text("$FusionHUD_KeyRepairAcceptWhen", "A vendor's repair menu while bartering.")});
+        Add({"repairSortKey", Text("$FusionHUD_KeyRepairSort", "Sort Repairs"), 'X', 0, FUSIONUI_PAD_RT, repair,
+             Text("$FusionHUD_KeyRepairSortWhen", "A vendor's repair menu, in every style but Fallout 76's.")});
+        Add({"repairSortFo76Key", Text("$FusionHUD_KeyRepairSortFo76", "Sort Repairs (Fallout 76 Style)"), 'Z', 0, FUSIONUI_PAD_RT, repair,
+             Text("$FusionHUD_KeyRepairSortFo76When", "A vendor's repair menu in a Fallout 76 style.")});
+        Add({"repairTradeKey", Text("$FusionHUD_KeyRepairTrade", "Switch to Trade"), 'B', 0, FUSIONUI_PAD_START, repair,
+             Text("$FusionHUD_KeyRepairTradeWhen", "A vendor's repair menu that can switch to bartering. The lock key wins when both are one key.")});
     }
 }

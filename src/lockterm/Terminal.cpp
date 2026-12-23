@@ -4,11 +4,13 @@
 #include "client/ClientRuntime.h"
 #include "fnvui/FnvUi.h"
 #include "lockterm/Stock.h"
+#include "lockterm/core/TerminalColor.h"
 #include "styles/common/Terminal.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/ButtonBar.h"
+#include "hud/Keybinds.h"
 #include "hud/Client.h"
 #include "hud/Settings.h"
 #include "inspect/GameCursor.h"
@@ -40,6 +42,8 @@ namespace fusionhud::lockterm {
         terminal::View g_view;
         std::atomic<std::uint64_t> g_session{};
 
+        std::atomic<bool> g_active{}, g_overUp{};  // our terminal runs; our screen over the menu is open
+
         // AdvanceMovie's thread only.
         RE::IMenu* g_menu{};
         bool g_skip{};
@@ -49,13 +53,15 @@ namespace fusionhud::lockterm {
         bool g_hidden{};
         double g_alpha = 1.0, g_buttonsAlpha = 1.0;
         Opener g_opener, g_cursorOpener;
-        float g_charWidth{}, g_lineHeight{};  // DisplayText_tf's cell, kept while its text is empty
+        float g_charWidth{}, g_lineHeight{};  // the last cell measured, for a replaced movie whose fields hold no text yet
 
         bool Enabled() { return settings::Effective()->GetBool("Terminals", "bEnabled", true); }
         bool OnMonitor(bool openedInstantly) {
             return DrawsOnMonitor(settings::Effective()->GetString("Terminals", "sDisplay", "monitor"), openedInstantly);
         }
         bool ScreenEffect() { return settings::Effective()->GetBool("Terminals", "bScreenEffect", true); }
+        // A Pip-Boy terminal draws through the Pip-Boy's screen, whose color is laid over it whatever the setting says.
+        bool Plain(const RE::IMenu& menu) { return g_plain && menu.customRendererName == kMenu; }
         bool Instant() { return settings::Effective()->GetBool("Terminals", "bInstant", false); }
 
         using FurnitureActivate = bool (*)(RE::TESBoundObject*, RE::TESObjectREFR*, RE::TESObjectREFR*, RE::TESBoundObject*, std::int32_t);
@@ -152,6 +158,17 @@ namespace fusionhud::lockterm {
             return base.Then(Place::Of(stock::Member(owner, name))).Spot();
         }
 
+        // The advance of a character cell in a field, in the field's own units; 0 while it holds nothing to measure.
+        float CellWidth(const Value& menuObj, const char* name) {
+            auto field = stock::Member(menuObj, name);
+            if (!field.IsDisplayObject()) return 0;
+            const auto probe = FindCellProbe(stock::String(field, "text"));
+            const Value character{probe.index};
+            Value bounds;
+            if (probe.index < 0 || !field.Invoke("getCharBoundaries", &bounds, &character, 1)) return 0;
+            return static_cast<float>(stock::Number(bounds, "width") / probe.cells);
+        }
+
         // Every stock piece's place on the movie's stage (TerminalBase_mc sits on the main timeline).
         terminal::Geometry ReadGeometry(const Value& menuObj) {
             terminal::Geometry g;
@@ -166,11 +183,13 @@ namespace fusionhud::lockterm {
 
             auto display = stock::Member(menuObj, "DisplayText_tf");
             const Value first{0};
-            const auto probe = FindCellProbe(stock::FieldText(menuObj, "DisplayText_tf"));
-            const Value cellChar{probe.index};
-            Value bounds, metrics;
-            if (probe.index >= 0 && display.IsDisplayObject() && display.Invoke("getCharBoundaries", &bounds, &cellChar, 1) && stock::Number(bounds, "width") > 0)
-                g_charWidth = static_cast<float>(stock::Number(bounds, "width") * base.sx / probe.cells);
+            Value metrics;
+            // A menu page can leave DisplayText_tf blank. The prompt has the same face and size, and always its ">".
+            for (const auto* name : {"DisplayText_tf", "ResponsePrompt_tf"})
+                if (const float width = CellWidth(menuObj, name); width > 0) {
+                    g_charWidth = width * static_cast<float>(base.sx);
+                    break;
+                }
             if (display.IsDisplayObject() && display.Invoke("getLineMetrics", &metrics, &first, 1) && stock::Number(metrics, "height") > 0)
                 g_lineHeight = static_cast<float>((stock::Number(metrics, "height") + stock::Number(metrics, "leading")) * base.sy);
             g.charWidth = g_charWidth;
@@ -211,7 +230,11 @@ namespace fusionhud::lockterm {
                 const auto at = listPlace.Then(Place::Of(clip));
                 const auto borderClip = stock::Member(clip, "border");
                 const auto border = at.Then(Place::Of(borderClip));
-                const auto text = at.Then(Place::Of(stock::Member(clip, "textField")));
+                auto field = stock::Member(clip, "textField");
+                const auto text = at.Then(Place::Of(field));
+                Value format;
+                if (field.IsDisplayObject() && field.Invoke("getTextFormat", &format))
+                    g.rowSpacing = static_cast<float>(stock::Number(format, "letterSpacing") * at.sx);
                 g.rows.push_back({static_cast<float>(border.y), static_cast<float>(text.y), static_cast<int>(index)});
                 g.rowHeight = static_cast<float>(stock::Number(clip, "height") * listPlace.sy);
                 g.rowX = static_cast<float>(border.x);
@@ -272,10 +295,10 @@ namespace fusionhud::lockterm {
                 view.holotape = hints[1].visible && !hints[1].label.empty();
                 view.holotapeEnabled = hints[1].enabled;
                 view.holotapeLabel = stock::Shown(hints[1]);
-                if (!hints[1].key.empty()) view.holotapeKey = hints[1].key;
             }
             if (g_monitor) view.geometry = ReadGeometry(menuObj);
-            view.screenEffect = !g_plain;
+            view.screenEffect = !Plain(menu);
+            view.color = OwnColor(*settings::Effective());
             return view;
         }
 
@@ -363,10 +386,17 @@ namespace fusionhud::lockterm {
             }
         };
 
-        // On the monitor the game's arrow stays in the HUD colour; this covers it with FusionUI's in the ink.
+        // On the monitor the game's arrow stays in the HUD colour; this covers it with FusionUI's in the ink or the own color.
         class CursorOverlay final : public Client {
         public:
-            void Draw(const fusionui::FrameContext& frame) override { inspect::cursor::Draw(frame); }
+            void Draw(const fusionui::FrameContext& frame) override {
+                std::optional<std::uint32_t> color;
+                {
+                    std::lock_guard lock(g_mutex);
+                    color = g_view.color;
+                }
+                inspect::cursor::Draw(frame, color ? IM_COL32(*color >> 16 & 0xFF, *color >> 8 & 0xFF, *color & 0xFF, 255) : 0);
+            }
         };
         CursorOverlay g_cursor;
 
@@ -441,6 +471,8 @@ namespace fusionhud::lockterm {
                 output.deltaSeconds = frame.deltaSeconds;
                 output.cursorX = output.cursorY = -1.0F;
                 output.activeDevice = static_cast<std::uint32_t>(frame.device);
+                const auto hud = ImGui::ColorConvertU32ToFloat4(fusionui::common::HudColor());
+                output.hudColor = ImGui::ColorConvertFloat4ToU32({hud.z, hud.y, hud.x, 1.0F});  // 0xAARRGGBB
                 output.device = frame.d3d;
                 output.context = frame.context;
                 runtime_.Render(output);
@@ -535,6 +567,7 @@ namespace fusionhud::lockterm {
             g_skip = false;
             g_monitor = false;
             g_plain = false;
+            g_active = g_overUp = false;
         }
 
         // On the monitor the stock menu stays up with its own hints and input; only its stage is drawn over.
@@ -549,7 +582,7 @@ namespace fusionhud::lockterm {
                 return;
             }
             // The stock pages (holotape programs, images) keep the effect: they are the movie's own text.
-            SetScreenEffect(!g_plain || menu.customRendererName != kMenu);
+            SetScreenEffect(!Plain(menu));
             // The game's arrow goes only once ours is up; the CursorMenu re-shows it, so the hide is re-applied every frame.
             inspect::cursor::Cover(inspect::cursor::kTerminal, g_cursorOpener.Step(g_cursor) == Opener::State::Open);
         }
@@ -565,6 +598,8 @@ namespace fusionhud::lockterm {
                 ++g_session;
                 if (!g_skip) spdlog::info("terminal: native screen {} {}", g_monitor ? "on the monitor of" : "over", kMenu);
             }
+            g_active = !g_skip;
+            g_overUp = false;
             if (g_skip) return;
             auto view = Read(menu);
             const auto mode = view.mode;
@@ -582,11 +617,14 @@ namespace fusionhud::lockterm {
             SetStockShown(menu, false);
             // RegisterTerminalElements has not picked the first mode yet.
             if (mode == Mode::Init) return;
-            if (g_opener.Step(g_screen) == Opener::State::Failed) {
+            const auto opened = g_opener.Step(g_screen);
+            g_overUp = opened == Opener::State::Open;
+            if (opened == Opener::State::Failed) {
                 spdlog::warn("terminal: FusionUI could not open the screen; using the stock terminal");
                 fusionui::Close(g_screen);
                 SetStockShown(menu, true);
                 g_skip = true;
+                g_active = false;
             }
         }
 
@@ -606,6 +644,19 @@ namespace fusionhud::lockterm {
             }
         };
 
+        void (*g_button)(RE::BSInputEventUser*, const RE::ButtonEvent*){};
+
+        // TerminalMenu::OnButtonEventRelease plays the holotape on XButton; the Keybindings key replaces it. Our screen over
+        // the menu reads that key itself, the monitor and the stock pages read it here.
+        void ButtonTerminal(RE::BSInputEventUser* user, const RE::ButtonEvent* event) {
+            if (g_active && event) {
+                if (const auto menu = menurefs::Get<RE::TerminalMenu>(); menu && !g_overUp && keybinds::Pressed(*event, "terminalHolotapeKey"))
+                    menu->OnButtonEventRelease(RE::BSFixedString("XButton"));
+                if (event->QUserEvent() == "XButton") return;
+            }
+            g_button(user, event);
+        }
+
         void AdvanceTerminal(RE::IMenu* menu, float delta, std::uint64_t time) {
             g_advance(menu, delta, time);
             Refresh(*static_cast<RE::TerminalMenu*>(menu));
@@ -622,6 +673,7 @@ namespace fusionhud::lockterm {
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::TerminalMenu[0]};
         ArmAndWrite(vtable, 0x04, g_advance, AdvanceTerminal);
+        ArmAndWrite(REL::Relocation<std::uintptr_t>{RE::VTABLE::TerminalMenu[1]}, 0x08, g_button, ButtonTerminal);
         InstallInstant();
         spdlog::info("terminal: hooked to TerminalMenu ([Terminals] bEnabled)");
     }

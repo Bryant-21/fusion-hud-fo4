@@ -167,7 +167,7 @@ namespace fusionhud::perks {
                 if (hotkey.flags & FUSIONHUD_HOTKEY_PERKCHART) {
                     requested.push_back(FreePad(hotkey.gamepad));
                     hints.push_back({std::move(hotkey.provider), std::move(hotkey.id), std::move(hotkey.key), std::move(hotkey.label),
-                                     requested.back(), hotkey.gamepadHold, hotkey.enabled});
+                                     requested.back(), hotkey.keyboard, hotkey.gamepadHold, hotkey.enabled});
                 }
             const auto pads = HintPads(requested);
             for (std::size_t i = 0; i < hints.size(); ++i)

@@ -43,6 +43,8 @@ namespace fusionhud::heal {
             state_.compare_exchange_strong(queued, healed ? kHealed : kNone);
         }
         bool Stops() { return state_.exchange(kNone) != kNone; }
+        // The press healed or may: the rest of it opens no favorites either ([Favorites] bHoldToSelect opens on a hold).
+        bool Spent() const { return state_.load() != kNone; }
 
     private:
         enum State { kNone, kQueued, kHealed };

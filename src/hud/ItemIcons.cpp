@@ -1,12 +1,18 @@
 #include "hud/ItemIcons.h"
+#include "core/InventoryArt.h"
+#include "core/HoverCardRules.h"
 #include "core/ItemGlyphs.h"
 #include "core/ItemIconCatalogs.h"
+#include "core/ItemSorterRules.h"
 #include "core/PathText.h"
 #include "fusionframework/FormLookup.h"
 #include "fusionframework/Paths.h"
 #include "fusionframework/icons/Cache.h"
 #include "fusionframework/icons/Catalog.h"
 #include "fusionframework/ItemRender.h"
+#include "fusionui/Paths.h"
+#include "fusionui/modern/GameArt.h"
+#include "hud/ItemTint.h"
 #include "hud/Pull.h"
 #include "lists/FusionIcons.h"
 #include "lists/IconLibraries.h"
@@ -25,10 +31,11 @@ namespace fusionhud::itemicons {
     namespace {
         namespace icons = fusionframework::icons;
         constexpr std::string_view kFolder = "F4SE/Plugins/FusionHUD/icons";
-        constexpr std::string_view kCatalogKey = "fhc:", kRenderKey = "fhr:", kGlyphKey = "fhg:";
+        constexpr std::string_view kCatalogKey = "fhc:", kRenderKey = "fhr:", kGlyphKey = "fhg:", kUiKey = "fhu:";
 
         // Guards the catalogs and their scaled copies: providers ask for icons from any thread.
         std::mutex mutex;
+        InventoryArt fullArt, listArt;
         std::vector<std::vector<std::string>> encoded;
         std::unordered_map<std::uint32_t, Hit> byForm;
         std::unordered_map<std::uint32_t, icons::Icon> decoded;
@@ -91,6 +98,13 @@ namespace fusionhud::itemicons {
     }
 
     void Load() {
+        const auto& appearance = fusionui::modern::theme::CurrentAppearance();
+        const auto pack = appearance.family == fusionui::modern::theme::Family::Fallout76 ? std::string_view("fo76")
+                          : fusionui::modern::art::Pack(appearance.iconSet, appearance.family);
+        auto art = LoadInventoryArt(fusionui::AssetDir() / "icons", pack);
+        InventoryArt scaled;
+        for (const auto& [name, icon] : art)
+            scaled.emplace(name, icons::Downsample(icon, icons::kArmorIconSize, icons::kListIconSize));
         std::map<std::string, std::string> names;
         const auto add = [&](std::string name) { names.emplace(Lower(name), std::move(name)); };
         std::error_code error;
@@ -153,6 +167,8 @@ namespace fusionhud::itemicons {
         }
         spdlog::info("item icons: {} forms from {} catalogs ({} MISC by model)", resolved.size(), sources.size(), borrowed);
         const std::lock_guard lock(mutex);
+        fullArt = std::move(art);
+        listArt = std::move(scaled);
         encoded = std::move(pool);
         byForm = std::move(resolved);
         decoded.clear();
@@ -171,11 +187,19 @@ namespace fusionhud::itemicons {
         return icon ? Copy(Scaled(std::format("{}{}", kCatalogKey, formID), *icon, icons::kArmorIconSize, icons::kListIconSize)) : Runs{};
     }
 
+    std::string ListArtKey(std::string_view art) {
+        const std::lock_guard lock(mutex);
+        return listArt.contains(art) ? std::string(kUiKey).append(art) : std::string{};
+    }
+
     std::string Key(RE::TESBoundObject& item, const RE::ExtraDataList* extra, bool request) {
         {
             const std::lock_guard lock(mutex);
             if (Catalog(item.formID, false)) return std::format("{}{}", kCatalogKey, item.formID);
         }
+        // Never rendered, so the pack's art stands in; after the catalog, which pictures some (the Fusion Core).
+        if (item.Is(RE::ENUM_FORM_ID::kAMMO)) return ListArtKey("item.type.ammo");
+        if (item.Is(RE::ENUM_FORM_ID::kNOTE)) return ListArtKey("item.type.holotape");
         // Outside the lock: the power armor test asks the providers.
         const auto key = fusionframework::itemrender::Key(item, extra, PowerArmor(item), request);
         return key.empty() ? std::string{} : std::string(kRenderKey) + key;
@@ -185,6 +209,12 @@ namespace fusionhud::itemicons {
 
     Lookup Find(std::string_view key, int grid) {
         if (grid != icons::kListIconSize && grid != icons::kArmorIconSize) grid = icons::kListIconSize;
+        if (key.starts_with(kUiKey)) {
+            const std::lock_guard lock(mutex);
+            const auto& art = grid == icons::kListIconSize ? listArt : fullArt;
+            const auto it = art.find(key.substr(kUiKey.size()));
+            return it == art.end() ? Lookup{} : Lookup{true, false, Copy(it->second)};
+        }
         if (key.starts_with(kGlyphKey)) {
             const auto glyph = glyphs::Find(key.substr(kGlyphKey.size()), grid);
             return glyph.empty() ? Lookup{} : Lookup{true, false, Copy(glyph)};
@@ -227,6 +257,17 @@ namespace fusionhud::itemicons {
         auto found = Find(Key(item, extra));
         return found.pending && (item.As<RE::TESObjectWEAP>() || item.As<RE::TESObjectARMO>()) ? ListRuns(item.formID, true)
                                                                                          : std::move(found.runs);
+    }
+
+    Runs OrStandIn(Runs found, std::uint32_t formID, int grid) {
+        if (std::ranges::any_of(found, [](const auto& run) { return run.alpha && run.length; })) return found;
+        found = ListRuns(formID, true);
+        if (!found.empty()) return found;
+        const auto glyph = itemtint::GlyphOf(RE::TESForm::GetFormByID<RE::TESBoundObject>(formID));
+        found = Find(ListArtKey(hovercard::GlyphIcon(glyph)), grid).runs;
+        if (found.empty()) found = Find(GlyphKey(itemsorter::ClassArt(glyph)), grid).runs;
+        if (found.empty()) found = Find(GlyphKey("crate"), grid).runs;
+        return found;
     }
 
     std::uint64_t Revision() {

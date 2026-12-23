@@ -61,6 +61,7 @@ namespace fusionhud::perks::parts {
             f.Tab(other, tab);
             Text(cx, 70, 20, (side < 0 ? "\xE2\x97\x80 " : "") + name + (side > 0 ? " \xE2\x96\xB6" : ""), Fade(ink, Hover(tab) ? 0.9F : 0.55F), Align::Center, false);
         }
+        f.TabKeys(46, 1234, 81, 16);
         Constellation(f, col, 640, 1.0F, 1.0F, true);
         if (const auto* stat = view.chart.At({0, col})) {
             Text(640, 62, 34, Caption(stat->name), ink, Align::Center, false);

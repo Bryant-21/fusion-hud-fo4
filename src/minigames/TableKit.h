@@ -33,8 +33,6 @@ void InfoBox(float x, float y, std::span<const InfoRow> rows, ImU32 ink);
 // An image by its Data path (nullptr until it loads, or when it cannot).
 ImTextureID Image(std::string_view path, float* aspect = nullptr);
 
-bool Pressed(ImGuiKey key, ImGuiKey pad = ImGuiKey_None);
-
 std::string RankName(int rank);
 std::string SuitName(int suit);
 }

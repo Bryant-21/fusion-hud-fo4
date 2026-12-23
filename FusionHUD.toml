@@ -30,20 +30,38 @@ bEnabled = true
 bHideAmmo = false
 # Immersion: never show the grenade or mine count and its icon, in any style.
 bHideGrenades = false
-# Immersion: never show the hunger, thirst and sleep meters or their effect icons.
+# Immersion: never show the hunger, thirst, sleep and hygiene meters, their effect icons or the temperature and wind readouts.
 bHideNeeds = false
 # Draw the grenade counter's icon from the equipped grenade or mine, rendered in game; its catalog icon, then the style's, while it is made.
 bDynamicGrenadeIcon = true
 # Draw the equipped gun, rendered in game (modded ones too), beside the clip and reserve counts. Needs no durability mod;
 # with [WeaponCondition] sStyle = "weapon" the condition meter already draws it, so it shows only there.
 bShowEquippedWeapon = false
+# The name of the rounds the equipped gun loads beside the clip and reserve counts, following OMODs that change the ammo;
+# with a gun in each hand on different rounds, both names, the left hand's first.
+bShowAmmoName = false
+# The name of the equipped grenade or mine beside its count.
+bShowGrenadeName = false
+# The AP, hunger, thirst, sleep, hygiene and feral bars and the weapon condition meter fill from their other end, in
+# every style, and so do the Pip-Boy's condition bars. Native Equipment Condition's own Weapon CND flip also sets the
+# condition meter while that mod is installed.
+bReverseBars = false
 # auto|on|off: the magicka bar beside health and AP for magic mods (Northern Fables). auto shows it while such a mod turns
 # it on; on shows it whenever a mod reports magicka, even if the mod turned it off; off always hides it.
 sMagickaBar = "auto"
+# auto|on|off for each needs mod's meter and readout: Advanced Needs 76's hygiene meter, then Nuclear Winter's body
+# temperature, outside temperature and wind speed as numbers beside the needs meters (any mod can set them too). auto shows
+# them unless HUDFramework is installed, which those mods use for widgets of their own; on always, off never.
+sHygieneMeter = "auto"
+sBodyTemperature = "auto"
+sOutsideTemperature = "auto"
+sWindSpeed = "auto"
+# auto|imperial|metric: the readouts in °F and mph or °C and km/h; auto follows Nuclear Winter's own setting.
+sTemperatureUnits = "auto"
 # metric|imperial|generic: compass and world marker distances in metres and km, feet and miles, or raw game units.
 sDistanceUnits = "metric"
-# Locations show their map icon on the compass instead of triangles (the Fallout 3 / New Vegas style; the others always do).
-bLocationIcons = false
+# Locations show their map icon on the compass; false: triangles (the Fallout 3 / New Vegas style; the others always show icons).
+bCompassLocationIcons = true
 # Fallout 76's quest tracker extras in every style: quest-type icons, timers (red in their last minute), objective meters,
 # and COMPLETED, FAILED, OPTIONAL and OR rows. false: titles and objective texts only.
 bQuestDetails = true
@@ -59,8 +77,9 @@ bStockWidgets = true
 # Seconds the crippled-limb Vault Boy stays up while the same limbs stay crippled; a newly crippled or healed limb shows it
 # again. 0: Fallout 4's own, up until every limb is healed.
 fLimbFigureSeconds = 0
-# Your carry weight and limit by the bottom-right meters in every difficulty. false: only where hunger and thirst show
-# (Survival or a needs mod).
+# Your carry weight and limit by the bottom-right meters in every difficulty (hide it in Survival with [ContextualHUD]
+# sCarryWeight = "hidden"). false: only in Survival or with a needs mod other than
+# Tales from Appalachia.
 bCarryWeightAlways = false
 # The carry weight turns yellow from this percent of your limit, and red once you are over it.
 fCarryWeightWarning = 90
@@ -122,6 +141,9 @@ bEnabled = true
 # bar|weapon: the weapon condition meter. weapon draws the equipped weapon's own picture (with its mods) bar-wide, darkening
 # from the muzzle as condition drops; the bar shows while the picture is made and for weapons without one.
 sStyle = "bar"
+# auto|left|right: the end the condition bar fills from, apart from the other bars. auto follows the HUD style and [Status]
+# bReverseBars; a weapon picture darkens from the other end.
+sDirection = "auto"
 # style|icon|text|both|none: what stands beside the bar. style is each HUD style's own (an icon, CND or both).
 sLabel = "style"
 # The condition as a percentage beside the bar (over 100 % when over-repaired).
@@ -148,8 +170,19 @@ bTime = true
 # 12|24: "2:05 PM" or "14:05".
 sTimeFormat = "12"
 
-# Advanced Compass: every key below needs bEnabled (and [Status] bEnabled); all off by default.
+[DeathTracker]
+# How many times your character died, at the left edge of the HUD; off by default. Every death counts once: the game's
+# own and a respawn mod's (B21 Respawn). Kept per character in My Games/Fallout4/F4SE/FusionHUD/DeathTracker.json, so
+# loading an older save never takes a death back. The layout editor (Edit HUD Layout) moves, scales and hides it.
+bDeaths = false
+# Times you went down and waited for a revive; only a mod that knocks you down (B21 Respawn) counts them.
+bKnockdowns = false
+
+# Advanced Compass: every key below but bShowDistances needs bEnabled (and [Status] bEnabled) and is off by default.
 [Compass]
+# false: the compass draws no distance at all (quest, location, enemy, power armor, corpse and mod markers such as
+# vehicles), with or without bEnabled; height arrows stay only beside a name or objective text. true: the keys below decide.
+bShowDistances = true
 # The master switch for every option below, all off by default. On its own it adds
 # distances to quest and location markers; overlapping labels stack two rows, enemies first, then quests, then names.
 bEnabled = false
@@ -258,6 +291,10 @@ bKillMarker = true
 bEnabled = true
 # hud|red: damage numbers in the HUD colour or the game's warning red; resisted hits dimmer, crits brighter.
 sColor = "hud"
+# Size of the numbers, 0.5 to 3.0; 1.0 is the style's own.
+fScale = 1.0
+# style|bounce: the style's own animation, or each number thrown off the hit to one side, arcing and falling away.
+sAnimation = "style"
 
 # Floating Healthbars.
 [Healthbars]
@@ -267,6 +304,11 @@ bEnemies = false
 bAllies = false
 # Over other non-hostile actors.
 bNeutrals = false
+# true: a bar appears only once you or your allies hurt that actor, or an ally is hurt, and hides again when the actor is
+# back to full health and out of combat. The top target bar is not affected.
+bOnlyAfterDamage = false
+# true: names over floating healthbars in capital letters, in any language that has them.
+bUppercaseNames = false
 # Your team's healthbars (floating and the main target bar) in their own colour; false follows the HUD colour.
 bTeamColor = false
 # The team colour, 0-255 each.
@@ -314,6 +356,8 @@ bPinQuestItems = true
 bPinLegendary = true
 # Bottle caps follow quest and legendary items, before everything else.
 bPinCaps = true
+# Ammo leads the quick-loot list, after quest items, legendary items and caps when those come first.
+bPinAmmo = false
 # Immersion: no container list at all, Fusion's or the game's; only the name and activate key show, and the key opens the transfer menu.
 bHideCompletely = false
 # Quick loot's order, search and columns (needs [ItemLists] bEnabled).
@@ -387,6 +431,8 @@ bFavoriteNumbers = true
 # Item locks: L (rebindable on the Keybindings page) locks your selected item in the Pip-Boy, Inspect or a trade, and a
 # locked item can't be sold, stored, dropped or scrapped. false ignores the saved locks.
 bItemLocks = true
+# SHOWN WT under the Pip-Boy, container, trade and choice lists: the weight of the items the list shows.
+bShownWeight = true
 # The WT (weight) column in every item list; false drops it from the headings, column pages and sort cycle.
 bColumnWeight = true
 # The VAL (value) column in every item list.
@@ -435,7 +481,8 @@ bCardFormID = false
 bEnabled = true
 # Keep the "[Tag]" in front of item names.
 bShowTags = false
-# Lists keep each FIS category together, in FIS's order; the chosen column sorts inside each.
+# Lists keep each FIS category together, in FIS's order; sorting by a number column (weight, value, damage ...)
+# sorts the whole list instead.
 bCategorySort = true
 # With FIS installed but no naming plugin (its Light mode), items are tagged from FIS's own rule files
 # (Interface/ItemSorter/FIS/AutoTags), in the game's language.
@@ -480,6 +527,13 @@ bFolderBackOnCancel = true
 # Keys fold into one Keyring row (select it to open it), with the game's own list too (needs [ItemLists] bEnabled).
 # With bListEnhancements and bFolders on, keys go in the Keys folder instead.
 bKeyring = true
+# A condition mod's CND as a bar by each resist number on the INV page's paperdoll: the lowest of
+# the worn pieces covering that body part. Works with the game's own list too.
+bPaperDollCondition = true
+# The condition in percent inside the Pip-Boy's condition bars: the selected item's and the paperdoll's.
+bConditionNumbers = false
+# auto|left|right: the end those bars fill from. auto follows [Status] bReverseBars.
+sConditionDirection = "auto"
 
 # Read Tracking.
 [ReadTracking]
@@ -492,11 +546,7 @@ iReadOpacity = 50
 sReadSuffix = " (Read)"
 # Added after a pinned item's name. A pinned item stays bright and reading it never marks it read.
 sMarkedSuffix = " (Pinned)"
-# The selected note, holotape or book's read / unread key and pin key: "<virtual key>,<modifiers>", modifiers added up
-# from Shift 1, Ctrl 2, Alt 4 ("78,1" is Shift+N). The key must be pressed with exactly those modifiers. On a pad they
-# are View + LB and View + RB.
-sToggleKey = "78,0"
-sMarkKey = "78,1"
+# Read / Unread (N) and Pin (Shift+N) are on FUSION SETTINGS > Keybindings; on a pad they are View + LB and View + RB.
 
 # Inspect Card.
 [InspectCard]
@@ -546,8 +596,10 @@ iColorB = 66
 bDisableScreenEffects = true
 # The arm Pip-Boy's scanlines, glow, flicker and picture rolls on Quick-Boy, whatever bDisableScreenEffects says.
 bCrtEffect = false
-# Switch between the arm Pip-Boy and Quick-Boy; only while the Pip-Boy has focus. "<virtual key>,0".
-sViewKey = "122,0"
+# Quick-Boy looks like the power armor Pip-Boy, in or out of power armor: iColorMode 0 takes the power armor colour
+# (fPAEffectColor), and bCrtEffect runs without scanlines.
+bPowerArmorLook = false
+# Switch Pip-Boy View (F11, View on a pad) is on FUSION SETTINGS > Keybindings.
 
 # Use Aid Items in the World.
 [AidUse]
@@ -558,8 +610,7 @@ bEnabled = true
 [Heal]
 # A key and D-pad Right use the healing item that restores the most health, as in Fallout 76.
 bEnabled = true
-# The keyboard key, "<virtual key>,0" (72 = H); a gamepad always uses D-pad Right.
-sKey = "72,0"
+# Its key (H, D-pad Right on a pad) is on FUSION SETTINGS > Keybindings.
 # Using the heal key shows Fallout 76's D-pad popup: the pressed direction lit and "STIMPAK x 11" (how many are left).
 bPopup = true
 
@@ -575,11 +626,15 @@ sLayout = "wheel"
 # How many wheels the "wheel" layout keeps: "1", "4", "6" or "8", each with its own slots, saved with the game; the first
 # holds the slots "standard" shows. The bumpers, the mouse wheel or resting the pointer on a tab switch wheels; R renames.
 sWheels = "4"
-# The game pauses while the favorites menu is open; false keeps the world running, as in FO76 (the menu still takes its
-# own keys, so they neither fire nor move the player).
-bPause = true
+# While the favorites menu is open: "pause" pauses the game, "slow" slows the world to VATS speed, "run" keeps it running,
+# as in FO76 (the menu still takes its own keys, so they neither fire nor move the player).
+sTime = "pause"
 # true shows a free mouse cursor: pointing at a slot selects it and a left click uses it. false steers with the mouse.
 bMouseCursor = false
+# true: holding the favorites key (F, or the d-pad) for a quarter second opens the menu with nothing highlighted; letting
+# go uses the favorite highlighted meanwhile (mouse, right stick, arrows) and closes it, and letting go with nothing or the
+# centre highlighted only closes it. A tap still opens the menu as before.
+bHoldToSelect = false
 
 # Dialogue.
 [Dialogue]
@@ -589,12 +644,11 @@ bEnabled = true
 # "auto" (the style's own game: FO4's wheel, the others' lists, XDI's list when installed), "wheel" (four buttons) or
 # "list" (a numbered list of the full lines, keys 1-9, with XDI's extra options when installed).
 sLayout = "auto"
-# The dialogue history (FO76's): sHistoryKey shows the lines said earlier, with the speakers' names and a rule between
+# The dialogue history (FO76's): its key shows the lines said earlier, with the speakers' names and a rule between
 # conversations, left of the options; Page Up / Page Down, the mouse wheel or LB / RB scroll it. A gamepad shows it with a
 # right stick click. Kept for the game session (the last 100 entries). Needs bEnabled.
 bHistory = true
-# "<virtual key>,<modifiers>" (Shift 1, Ctrl 2, Alt 4); 72 = H.
-sHistoryKey = "72,0"
+# Its key (H, right stick click on a pad) is on FUSION SETTINGS > Keybindings.
 
 # Books & Notes.
 [Books]
@@ -607,6 +661,7 @@ bEnabled = false
 bEnabled = true
 # Day dial above it: "auto" (full circle in the Starfield style, half elsewhere), "half", "full" or "off".
 sDayDial = "auto"
+# The Wait Key (none by default) opens the Wait menu without a chair; it is on FUSION SETTINGS > Keybindings.
 
 # Character creation.
 [LooksMenu]
@@ -649,8 +704,15 @@ bEnabled = true
 # "monitor": on the terminal's own screen, shaped and lit by its model and tinted the Pip-Boy colour as the stock text
 # is; "fullscreen": flat over the whole screen in the HUD colour. Read when a terminal opens.
 sDisplay = "monitor"
+# Terminal color: 0 = the Pip-Boy's on a terminal's own screen and on the Pip-Boy, the HUD's in full screen; 1 = own color
+# below, on every terminal.
+iColorMode = 0
+# Own color, 0-255 per channel.
+iColorR = 18
+iColorG = 255
+iColorB = 21
 # On the monitor: the terminal's own screen effect (scanlines, flicker, the Pip-Boy tint); false draws a clean screen
-# in the HUD colour. Read when a terminal opens.
+# in the HUD colour. A terminal on the Pip-Boy keeps the Pip-Boy's colour. Read when a terminal opens.
 bScreenEffect = true
 # Activating a terminal opens it full screen where the player stands: no walk-up, seat or camera move, so power armor
 # and terminals with a chair always work, and closing it leaves the player in place. Locks, hacking, holotapes and
@@ -677,24 +739,27 @@ bRefusalReasons = true
 # How far the mouse wheel or the left stick (holding Accept) pushes a held object away, in game units: 1024 up to 16384
 # (Fallout 4 stops at 750, and past that the steps get bigger); the build area still limits where it can go.
 fMaxGrabDistance = 6144
-# While placing or holding an object, this key (R; X on a pad) cycles the placement mode, shown in the hint bar: Snap
-# (Fallout 4's rules), Collide (no snapping, must-snap waived) and Free (no snapping; floating, clipping, unsupported,
-# terrain, water and overlap waived while the object is inside the build area). Back to Snap when the workshop closes.
-# "<virtual key>,0".
-sPlacementKey = "82,0"
+# The placement mode while placing or holding an object, shown in the hint bar: "snap" (Fallout 4's rules), "collide"
+# (no snapping, must-snap waived) or "free" (no snapping; floating, clipping, unsupported, terrain, water and overlap
+# waived while the object is inside the build area). Saved here whenever it changes, so it holds in every workshop and
+# after a restart.
+sPlacementMode = "snap"
+# While placing or holding an object, Cycle Placement Mode (R; X on a pad; FUSION SETTINGS > Keybindings) cycles
+# sPlacementMode. Each press shows the new mode, and the workshop's Options list has it too.
 # Undo and redo what you built, moved, rotated, scrapped or stored in this settlement (200 steps per settlement, kept
 # until you load a game). Undoing a scrap builds the object again at its cost; wires can't come back and are reported.
 bUndo = false
-# "<virtual key>,0": undo (Z) and redo (Y), in workshop mode.
-sUndoKey = "90,0"
-sRedoKey = "89,0"
+# Undo (Z) and redo (Y), in workshop mode, are on FUSION SETTINGS > Keybindings.
 # Modify gets LAYERS: up to 15 named layers per settlement; what you build or move joins the active one, a layer can be
 # highlighted, hidden while you build and renamed. Kept in the save.
 bLayers = false
 # In Modify, copies the object you hold or look at (C): a held object is dropped where it is, then you hold a new
-# one of the same kind, turned the same way, to place at its cost. "<virtual key>,0".
+# one of the same kind, turned the same way, to place at its cost. The key is on FUSION SETTINGS > Keybindings.
 bClone = false
-sCloneKey = "67,0"
+# Options gets Clean Workshop at a settlement: after asking (No first, never answered by Quick Confirm), it scraps
+# everything in the build area you could scrap by hand, components and contents to the workbench. It can't be undone
+# and clears the undo history.
+bCleanWorkshop = true
 # While workshop mode is open (all off by default):
 # Free Build: nothing costs materials and a scrap gives nothing back, without god mode.
 bFreeBuild = false
@@ -714,10 +779,8 @@ bFreezeTime = false
 bBuildCamera = true
 # Sprint (D-pad right) switches the camera between fast and slow; false flies fast only while it is held.
 bBuildCameraFastToggle = true
-# Keys besides V, "<virtual key>,0": toggle the camera (F8), look down from above (F9), camera or menu controls (F10).
-sBuildCameraKey = "119,0"
-sBuildSkyCameraKey = "120,0"
-sBuildCameraControlsKey = "121,0"
+# Its keys are on FUSION SETTINGS > Keybindings: toggle the camera (F8, V), look down from above (F9), camera or menu
+# controls (F10). A key that is Place Everywhere's on / off key (its place.ini, when togglable) is left to it.
 
 # Workbench List.
 [Workbench]
@@ -749,7 +812,7 @@ bSearch = true
 # Mod and recipe lists start each visit with only what you can build now; Q (View on a pad) switches it per session.
 bCraftableOnly = false
 # Required-perk cards shown for the highlighted mod, 2 to 8 (Fallout 4 shows 2).
-iPerkCards = 4
+iPerkCards = 6
 # Each mod's description as a dim line under its name at weapon, armor, power armor and robot benches.
 bModSubtitles = true
 # A build that costs no components and lacks no perk goes at once, without a confirm; scrapping still asks.
@@ -795,6 +858,16 @@ bEnabled = true
 # A message too long for its box scrolls inside it (Page Up / Down, the right stick, the wheel over the box) with a scroll
 # bar; the box keeps its size. false cuts the text at the box's edge.
 bScrollBody = true
+# Quick Confirm: buying, selling, crafting, adding mods and scrapping go through at once, without an "are you sure" box.
+# Quantity sliders still ask how many. Legendary, favorited or locked items, objects holding items, stealing, a trade that
+# gives caps away and boxes from scripts or other mods still ask. Works with or without the HUD's own boxes.
+bQuickConfirm = false
+# Its parts: buying, selling, completing a trade and Take All;
+bQuickConfirmTrading = true
+# crafting, cooking, chemistry, mods and item scrapping at workbenches;
+bQuickConfirmWorkbench = true
+# scrapping, storing and repairing settlement objects in workshop mode.
+bQuickConfirmWorkshop = true
 
 # HUD Messages.
 [Notifications]

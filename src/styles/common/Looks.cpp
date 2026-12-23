@@ -3,6 +3,7 @@
 #include "styles/common/MenuParts.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/screens/ColorPicker.h"
+#include "hud/Keybinds.h"
 #include "hud/UiText.h"
 
 #include <imgui_internal.h>
@@ -17,6 +18,7 @@ namespace fusionhud::looks {
     namespace {
         using namespace menuparts;
         namespace L = layout;
+        namespace keybinds = fusionhud::keybinds;
 
         std::string Tr(std::string_view key, std::string_view english) { return fusionhud::i18n::Text(key, english); }
 
@@ -176,7 +178,11 @@ namespace fusionhud::looks {
         const bool typing = io.WantTextInput;
         auto nav = live && !typing ? kit::ReadNav() : fusionui::fo4::Nav{};
         const bool keys = live && !typing;
-        nav.accept = nav.accept && !ImGui::IsKeyPressed(ImGuiKey_E, false);  // E is the next tab here
+        const bool prevTab = keys && keybinds::ImPressed("looksPrevTabKey"), nextTab = keys && keybinds::ImPressed("looksNextTabKey");
+        nav.accept = nav.accept && !prevTab && !nextTab;  // the activate key (E) is the next tab here
+        // Esc and Tab always back out on the keyboard; the controller's button is only the binding, so a pad whose B never
+        // arrives (a remapped controller) can be given another.
+        nav.cancel = keys && (keybinds::ImPressed("looksBackKey") || Pressed({ImGuiKey_Escape, ImGuiKey_Tab}));
         const bool pad = fusionui::ActiveDevice() == fusionui::Device::Gamepad;
         const bool padPrompts = fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD;
         constexpr float panelH = kPanelH;
@@ -352,7 +358,7 @@ namespace fusionhud::looks {
             !page.name.empty())
             out.push_back(action::CommitName{page.name});
         if (canChangeSex && (Button({kPanelX + kPanelW - 152, headerY, 140, 26}, sexLabel, ink, live) ||
-                             (keys && (Pressed({ImGuiKey_GamepadR3}) || (!io.KeyCtrl && Pressed({ImGuiKey_F}))))))
+                             (keys && (keybinds::PadPressed("looksChangeSexKey") || (!io.KeyCtrl && keybinds::KeyPressed("looksChangeSexKey"))))))
             out.push_back(action::ChangeSex{});
 
         const float tabY = contentTop + 4 + (headerRow ? 34.0F : 0.0F), tabX = kPanelX + 34, tabW = (kPanelW - 68) / static_cast<float>(tabs.size());
@@ -366,15 +372,16 @@ namespace fusionhud::looks {
             if (live && Click(r)) setTab(tabs[i]);
         }
         if (tabs.size() > 1) {
-            if (padPrompts) {
-                fusionui::common::PadGlyph(kit::Canvas(), At(kPanelX + 17, tabY + 14), Px(9), FUSIONUI_PAD_LB, ink);
-                fusionui::common::PadGlyph(kit::Canvas(), At(kPanelX + kPanelW - 17, tabY + 14), Px(9), FUSIONUI_PAD_RB, ink);
-            } else {
-                Text(kPanelX + 17, TextTop(tabY, 28, 14, false), 14, "Q", Fade(ink, 0.7F), Align::Center, false);
-                Text(kPanelX + kPanelW - 17, TextTop(tabY, 28, 14, false), 14, "E", Fade(ink, 0.7F), Align::Center, false);
-            }
-            if (keys && Pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp})) setTab(L::CycleTab(view.editMode, tab, -1, view.fixedHead));
-            if (keys && Pressed({ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_PageDown})) setTab(L::CycleTab(view.editMode, tab, 1, view.fixedHead));
+            const auto tabKey = [&](const char* id, float x) {
+                if (const auto button = keybinds::Pad(id); padPrompts && button != keybinds::kNoPad)
+                    fusionui::common::PadGlyph(kit::Canvas(), At(x, tabY + 14), Px(9), button, ink);
+                else if (!padPrompts)
+                    Text(x, TextTop(tabY, 28, 14, false), 14, keybinds::KeyName(id), Fade(ink, 0.7F), Align::Center, false);
+            };
+            tabKey("looksPrevTabKey", kPanelX + 17);
+            tabKey("looksNextTabKey", kPanelX + kPanelW - 17);
+            if (prevTab || (keys && Pressed({ImGuiKey_PageUp}))) setTab(L::CycleTab(view.editMode, tab, -1, view.fixedHead));
+            if (nextTab || (keys && Pressed({ImGuiKey_PageDown}))) setTab(L::CycleTab(view.editMode, tab, 1, view.fixedHead));
             for (std::size_t i = 0; keys && i < tabs.size(); ++i)
                 if (Pressed({static_cast<ImGuiKey>(ImGuiKey_1 + i)})) setTab(tabs[i]);
         }
@@ -415,10 +422,11 @@ namespace fusionhud::looks {
             rowsTop += 26;
             if (!picking && L::Filterable(*section)) {
                 const auto before = page.filter;
+                const auto filterKey = padPrompts ? keybinds::PadText("looksFilterKey") : keybinds::KeyName("looksFilterKey");
                 Field("looks-filter", {kContentX, rowsTop, kContentW, 24}, page.filter,
-                      Tr("$FusionHUD_LooksFilter", "Filter") + (padPrompts ? "  ( L3 )" : "  ( / )"), ink, page.focusFilter);
+                      Tr("$FusionHUD_LooksFilter", "Filter") + (filterKey.empty() ? std::string{} : "  ( " + filterKey + " )"), ink, page.focusFilter);
                 if (page.filter != before) page.row = page.first = 0;
-                if (keys && (Pressed({ImGuiKey_GamepadL3, ImGuiKey_Slash}) || (io.KeyCtrl && Pressed({ImGuiKey_F})))) page.focusFilter = true;
+                if (keys && (keybinds::ImPressed("looksFilterKey") || keybinds::KeyPressed("listSearchKey"))) page.focusFilter = true;
                 rowsTop += 32;
             }
         }
@@ -531,7 +539,7 @@ namespace fusionhud::looks {
                     label(saved.name, r.width - buttonW - 16);
                     const Rect del{r.x + r.width - buttonW - 4, r.y + 1, buttonW, r.height - 2};
                     const bool deleting = Button(del, asked ? Tr("$FusionHUD_LooksDeleteSure", "Sure?") : Tr("$FusionHUD_LooksDelete", "Delete"), ink, live) ||
-                                          (cursor && keys && Pressed({ImGuiKey_Delete, ImGuiKey_GamepadL2}));
+                                          (cursor && keys && keybinds::ImPressed("looksDeletePresetKey"));
                     if (Hover(del)) clickedRow = false;
                     if (deleting && asked) out.push_back(action::DeletePreset{saved}), page.deleteAsked = -1;
                     else if (deleting) page.deleteAsked = row.index;
@@ -724,27 +732,34 @@ namespace fusionhud::looks {
         const auto select = Tr("$FusionHUD_Select", "Select"), back = page.inRows ? Tr("$Back", "Back") : Tr("$Cancel", "Cancel");
         const auto randomize = Tr("$FusionHUD_LooksRandomize", "Randomize"), undo = Tr("$FusionHUD_LooksUndo", "Undo");
         const auto confirm = Tr("$FusionHUD_LooksConfirm", "Done");
+        const auto randomizeKey = keybinds::KeyName("looksRandomizeKey"), undoKey = keybinds::KeyName("looksUndoKey"),
+                   doneKey = keybinds::KeyName("looksDoneKey"), sexKey = keybinds::KeyName("looksChangeSexKey"),
+                   backKey = keybinds::KeyName("looksBackKey");
         std::vector<fusionui::fo4::Hint> hints{
             {FUSIONUI_PAD_A, "Enter", select.c_str(), live},
-            {FUSIONUI_PAD_B, "Esc", back.c_str(), live},
-            {FUSIONUI_PAD_X, "R", randomize.c_str(), live && page.parts != 0 && view.editMode != EditMode::Haircut},
-            {FUSIONUI_PAD_Y, "T", undo.c_str(), live && view.dirty},
-            {FUSIONUI_PAD_START, "Space", confirm.c_str(), view.confirmReady()},
+            {keybinds::Pad("looksBackKey"), backKey.empty() ? "Esc" : backKey.c_str(), back.c_str(), live},
+            {keybinds::Pad("looksRandomizeKey"), randomizeKey.c_str(), randomize.c_str(), live && page.parts != 0 && view.editMode != EditMode::Haircut},
+            {keybinds::Pad("looksUndoKey"), undoKey.c_str(), undo.c_str(), live && view.dirty},
+            {keybinds::Pad("looksDoneKey"), doneKey.c_str(), confirm.c_str(), view.confirmReady()},
         };
-        if (canChangeSex) hints.insert(hints.end() - 1, fusionui::fo4::Hint{FUSIONUI_PAD_RS, "F", sexLabel.c_str(), live});
+        if (canChangeSex) hints.insert(hints.end() - 1, fusionui::fo4::Hint{keybinds::Pad("looksChangeSexKey"), sexKey.c_str(), sexLabel.c_str(), live});
         const int clicked = ScreenHints(hints, ink);
-        const auto hint = [&](std::uint32_t button) { return clicked >= 0 && hints[static_cast<std::size_t>(clicked)].padButton == button; };
+        enum Slot { kSelect, kBack, kRandomize, kUndo, kSex, kDone };
+        const auto hint = [&](Slot slot) {
+            const int at = slot == kDone ? static_cast<int>(hints.size()) - 1 : slot == kSex ? (canChangeSex ? 4 : -1) : slot;
+            return clicked >= 0 && clicked == at;
+        };
 
-        if (hint(FUSIONUI_PAD_RS)) out.push_back(action::ChangeSex{});
-        if ((hint(FUSIONUI_PAD_X) || (keys && Pressed({ImGuiKey_GamepadFaceLeft, ImGuiKey_R}))) && hints[2].enabled)
+        if (hint(kSex)) out.push_back(action::ChangeSex{});
+        if ((hint(kRandomize) || (keys && keybinds::ImPressed("looksRandomizeKey"))) && hints[kRandomize].enabled)
             out.push_back(action::Randomize{page.parts, io.KeyShift || ImGui::IsKeyDown(ImGuiKey_GamepadL2)});
-        if ((hint(FUSIONUI_PAD_Y) || (keys && (Pressed({ImGuiKey_GamepadFaceUp, ImGuiKey_T})))) && live) out.push_back(action::Undo{});
-        if (hint(FUSIONUI_PAD_A) && !rows.empty() && page.inRows && !picking) activate(rows[static_cast<std::size_t>(page.row)]);
-        if ((hint(FUSIONUI_PAD_START) || (keys && Pressed({ImGuiKey_GamepadStart, ImGuiKey_Space}))) && view.confirmReady()) {
+        if ((hint(kUndo) || (keys && keybinds::ImPressed("looksUndoKey"))) && live) out.push_back(action::Undo{});
+        if (hint(kSelect) && !rows.empty() && page.inRows && !picking) activate(rows[static_cast<std::size_t>(page.row)]);
+        if ((hint(kDone) || (keys && keybinds::ImPressed("looksDoneKey"))) && view.confirmReady()) {
             if (view.wantsName && !page.name.empty() && page.name != view.name) out.push_back(action::CommitName{page.name});
             out.push_back(action::Confirm{});
         }
-        if (hint(FUSIONUI_PAD_B) || nav.cancel) {
+        if (hint(kBack) || nav.cancel) {
             if (picking) page.color.index = -1;
             else if (page.inRows) page.inRows = false;
             else if (!view.dirty || page.discardAsked) out.push_back(action::Cancel{});

@@ -11,6 +11,7 @@
 #include "core/HoverCardRules.h"
 #include "core/ItemCondition.h"
 #include "hud/ClockWidget.h"
+#include "hud/DeathTracker.h"
 #include "hud/Crosshair.h"
 #include "hud/CrosshairTargetRules.h"
 #include "hud/CompassRelations.h"
@@ -28,6 +29,7 @@
 #include "hud/HudLayoutMenu.h"
 #include "core/ItemIconCatalogs.h"
 #include "hud/HudRules.h"
+#include "core/NeedReadouts.h"
 #include "hud/HoverItem.h"
 #include "hud/ItemIcons.h"
 #include "hud/ItemTint.h"
@@ -50,6 +52,7 @@
 #include "fnvui/core/FnvGameRules.h"
 #include "GameIDs.h"
 #include "fusionframework/FormLookup.h"
+#include "fusionhud/ViewYaw.h"
 #include "fusionui/fo4/Hud.h"
 #include "fusionui/fo4/HudGame.h"
 #include "fusionui/fo4/MenuRefs.h"
@@ -95,18 +98,21 @@ std::atomic_uint32_t equippedWeaponId{};
 std::atomic_bool hpFull{true}, apFull{true};
 std::atomic<float> crosshairAlpha{1}, hintBarAlpha{1};  // UI thread writes, any thread reads
 std::atomic_bool hideAmmo{}, hideGrenades{}, hideNeeds{}, dynamicGrenadeIcon{true}, quickLootHidden{};
+std::atomic_bool showAmmoName{}, showGrenadeName{};
 std::atomic_bool questDetails{true}, dotIcons{true}, healthBarSegments{true}, edgeHitFlash{true}, healPopup{true}, stockWidgets{true}, powerArmorNormalHud{};
 std::atomic<float> limbFigureSeconds{};
 std::mutex dotMutex;
 std::vector<std::string> playerDots, targetDots;
 std::uint32_t targetDotsId{};
 std::atomic_bool compassPowerArmor{}, compassLocationNames{}, compassQuestLabels{}, compassEnemyDistance{}, compassEnemyNames{}, compassEnemyLevels{}, compassChevrons{}, locationIcons{};
+std::atomic_bool compassShowDistances{true};
 std::atomic<hudrules::HeightArrows> compassHeightArrows{hudrules::HeightArrows::kOff};
 std::atomic<hudrules::DistanceUnits> distanceUnits{hudrules::DistanceUnits::kMetric};
 std::atomic<ImU32> compassTeamColor{}, compassAllyColor{}, compassNeutralColor{};
 std::atomic<bool> compassTeamOwn{}, compassAllyOwn{};  // a color the player picked for these dots
 std::atomic<float> shadowOpacity{1};
-std::atomic_bool redDamageNumbers{};
+std::atomic_bool redDamageNumbers{}, bounceDamageNumbers{};
+std::atomic<float> damageNumberScale{1};
 std::atomic_bool notificationsEnabled{true}, locationEnabled{true};
 std::atomic_bool conversationMode{};  // HUDMenu is in a conversation's HUD mode
 std::atomic_bool subtitlesEnabled{true}, generalSubtitles{true}, dialogueSubtitles{true};
@@ -127,6 +133,7 @@ struct ActivateTarget {
 std::mutex trackMutex;
 ActivateTarget activateTarget;
 std::optional<helmetdial::Dial> compassDial;
+float compassNorth{};  // radians
 notices::Prefixes noticePrefixes;
 notices::StockNotice questNotice;  // UI thread
 notices::MoviePairing moviePairing;  // UI thread
@@ -141,6 +148,7 @@ std::atomic_bool hudReady{};
 // UI thread. Whether the frame has ever drawn: power armor's own HUD hides only behind a frame that draws (another HUD
 // mod can leave the capture nothing to read). It stays set under menus (the Quick-Boy) that keep the frame from drawing.
 bool frameDrawn{};
+bool modalHid{};  // FO4's own HUD is hidden under a FusionUI modal or another mod's screen
 std::atomic_bool rewardsShown{};
 std::atomic_bool stockQuestNotices{};
 std::atomic_bool messagesDrawn{};
@@ -171,9 +179,17 @@ std::vector<std::uint32_t> teamWeaponActors;
 std::map<std::uint32_t, std::vector<fusionui::screens::hud::IconRun>> teamWeapons;
 std::optional<hudrules::LeftGun> leftGun;
 std::vector<fusionui::screens::hud::IconRun> explosiveRuns;
+std::string ammoName, explosiveName;
 std::atomic<float> feral{-1};
 std::atomic<float> glow{};
-std::atomic<float> hunger{-1}, thirst{-1};
+std::atomic<float> hunger{-1}, thirst{-1}, hygiene{-1};
+std::atomic<float> scriptHygiene{-1};  // FusionHUD:Needs.SetHygiene, until the next load
+// Readouts in °F and mph (core/NeedReadouts.h); NaN is none. The script's last until the next load.
+std::atomic<float> bodyTemperature{NAN}, ambientTemperature{NAN}, windSpeed{NAN};
+std::atomic<float> scriptBodyTemperature{NAN}, scriptAmbientTemperature{NAN}, scriptWindSpeed{NAN};
+std::atomic_bool readoutCelsius{}, readoutKmh{};
+std::atomic<fusionhud::readouts::Show> showHygiene{}, showBodyTemperature{}, showAmbientTemperature{}, showWindSpeed{};
+std::atomic_int readoutUnits{};  // [Status] sTemperatureUnits: 0 auto, 1 imperial, 2 metric
 std::atomic_int sleepLevel{-1};
 std::atomic_bool needsActive{};
 std::atomic<float> hpPercent{-1}, radsPercent{-1}, apPercent{-1}, fatiguePercent{}, healingPercent{};
@@ -532,6 +548,34 @@ double EngineCompassRadius(RE::HUDMenu& menu, Value& root)
     return cached;
 }
 
+// HUDActiveEffectsDisplay's icon sets, a bit per IconFrame: HUD colour, yellow, orange and red at +0x100, whether they are
+// set at +0x120 and their lock at +0x130 (OG 1.10.163, NG 1.10.984, AE 1.11.221 and 1.11.240). The clip itself keeps only
+// the frame, not the colour. Found like VaultBoyTarget; 0 when not found.
+std::uint64_t RedEffects(RE::HUDMenu& menu, Value& root)
+{
+    static RE::HUDMenu* cachedMenu{};
+    static std::byte* cached{};
+    const bool owned = cached && cachedMenu == &menu &&
+                       std::ranges::any_of(menu.hudObjects, [](const auto& object) { return static_cast<void*>(object.get()) == cached; });
+    if (!owned) {
+        cachedMenu = &menu;
+        cached = nullptr;
+        Value right, widget;
+        if (!root.GetMember("RightMeters_mc", &right) || !right.GetMember("HUDActiveEffectsWidget_mc", &widget)) return 0;
+        widget.SetMember("B21Effects", Value{true});
+        for (auto& object : menu.hudObjects) {
+            auto* target = reinterpret_cast<RE::BSGFxShaderFXTarget*>(object.get());
+            Value mark;
+            if (!target || !target->IsObject() || !target->GetMember("B21Effects", &mark) || !mark.IsBoolean()) continue;
+            cached = reinterpret_cast<std::byte*>(object.get());
+            break;
+        }
+        if (!cached) return 0;
+    }
+    const RE::BSAutoLock lock{*reinterpret_cast<RE::BSSpinLock*>(cached + 0x130)};
+    return *reinterpret_cast<const bool*>(cached + 0x120) ? reinterpret_cast<const std::uint64_t*>(cached + 0x100)[3] : 0;
+}
+
 // FO4's look: the HUD-colour tint and, where the clip had them, the shaded box and its brackets. Off plays the movie
 // in its own colours: the colour quad stays on, in white, since FO4's HUD glass pass (ImageSpaceEffectHUDGlass::
 // UpdateGeometry) composites the HUD only inside the components' colour quads, and a clip without one never shows.
@@ -831,8 +875,9 @@ float PropertyFill(const RE::BSScript::Object& object, const char* value, const 
 }
 
 // Needs mods outside Survival keep their meters where no other source reaches. Hunger and Hydration: only HH_Core's
-// properties (0..MaxMeter), drawn through its own HUDFramework widget. Advanced Needs 76: hunger and thirst stages
-// (0 fed .. 3) in globals while Flashy_NeedsMain runs (it stops itself in Survival), shown only as messages and effects.
+// properties (0..MaxMeter), drawn through its own HUDFramework widget. Advanced Needs 76: hunger, thirst and sleep
+// stages (0 fine .. 3) in globals while Flashy_NeedsMain runs (it stops itself in Survival), shown only as messages
+// and effects.
 void ReadModNeeds(RE::BSScript::IVirtualMachine* vm)
 {
     using fusionframework::forms::LookupForm;
@@ -851,12 +896,101 @@ void ReadModNeeds(RE::BSScript::IVirtualMachine* vm)
     };
     hunger = stage(0x1F09);
     thirst = stage(0x1F0B);
+    // Flashy_Needs_BlockSleep: the player switched the sleep need off in AN76's MCM.
+    if (const auto* blocked = LookupForm<RE::TESGlobal>(0x1B499, an76); blocked && blocked->value > 0) return;
+    if (const auto* sleep = LookupForm<RE::TESGlobal>(0x1F0A, an76)) sleepLevel = hudrules::StagedSleepLevel(sleep->value, 3);
 }
 
-// Where hunger and thirst show (Survival or a needs mod) unless [Status] bCarryWeightAlways; nullopt while unknown.
+// Advanced Needs 76's hygiene chores, each switched on in its MCM and due on the game day its actor value holds.
+float An76Hygiene(RE::PlayerCharacter* player)
+{
+    using fusionframework::forms::LookupForm;
+    constexpr std::string_view an76 = "Flashy_PersonalEssentials.esp";
+    const auto* calendar = RE::Calendar::GetSingleton();
+    if (!player || !calendar || !calendar->gameDaysPassed) return -1;
+    const auto due = [&](RE::TESFormID chore, RE::TESFormID day) -> std::optional<float> {
+        const auto* on = LookupForm<RE::TESGlobal>(chore, an76);
+        const auto* value = LookupForm<RE::ActorValueInfo>(day, an76);
+        if (!on || on->value != 1 || !value) return std::nullopt;
+        return player->GetActorValue(*value);
+    };
+    // Flashy_NeedsHygieneBathing with Flashy_Hygiene_NextBath, Flashy_NeedsHygieneDental with Flashy_Hygiene_NextDental.
+    return hudrules::An76HygieneFill(calendar->gameDaysPassed->value, due(0x33032, 0x33038), due(0x33031, 0x33029));
+}
+
+// Nuclear Winter's readings while Winter_GameplayToggle has its systems on: Winter_CoreTemp, Winter_AmbientTemp (the air
+// the player feels, interiors and heat included, as its own widget shows it) and Winter_WindSpeed, in °F and mph. Its
+// unit choices: Winter_TemperatureScale and Winter_WindScale, 1 for °C and km/h.
+struct NuclearWinter {
+    float body = NAN, ambient = NAN, wind = NAN;
+    bool celsius{}, kmh{};
+};
+NuclearWinter ReadNuclearWinter()
+{
+    constexpr std::string_view plugin = "Nuclear Winter.esp";
+    const auto value = [&](RE::TESFormID id) {
+        const auto* global = fusionframework::forms::LookupForm<RE::TESGlobal>(id, plugin);
+        return global ? global->value : NAN;
+    };
+    NuclearWinter read{.celsius = value(0x2684) == 1, .kmh = value(0xC834) == 1};
+    if (value(0x89A5) == 1) read.body = value(0x2685), read.ambient = value(0xF99), read.wind = value(0x2E20);
+    return read;
+}
+
+float ScriptFill(float fill)
+{
+    return std::isfinite(fill) && fill >= 0 ? std::min(fill, 1.0F) : -1.0F;
+}
+
+void SetHygiene(std::monostate, float fill)
+{
+    scriptHygiene = ScriptFill(fill);
+}
+
+void SetTemperature(std::monostate, float fahrenheit)
+{
+    scriptBodyTemperature = fusionhud::readouts::TemperatureShown(fahrenheit) ? fahrenheit : NAN;
+}
+
+void SetAmbientTemperature(std::monostate, float fahrenheit)
+{
+    scriptAmbientTemperature = fusionhud::readouts::TemperatureShown(fahrenheit) ? fahrenheit : NAN;
+}
+
+void SetWindSpeed(std::monostate, float mph)
+{
+    scriptWindSpeed = fusionhud::readouts::WindShown(mph) ? mph : NAN;
+}
+
+bool BindNeedsScript(RE::BSScript::IVirtualMachine* vm)
+{
+    vm->BindNativeMethod("FusionHUD:Needs", "SetHygiene", SetHygiene);
+    vm->BindNativeMethod("FusionHUD:Needs", "SetTemperature", SetTemperature);
+    vm->BindNativeMethod("FusionHUD:Needs", "SetAmbientTemperature", SetAmbientTemperature);
+    vm->BindNativeMethod("FusionHUD:Needs", "SetWindSpeed", SetWindSpeed);
+    return true;
+}
+
+std::vector<fusionui::screens::hud::Readout> NeedReadouts()
+{
+    namespace readouts = fusionhud::readouts;
+    std::vector<fusionui::screens::hud::Readout> rows;
+    const bool celsius = readoutCelsius;
+    if (const float f = bodyTemperature; readouts::TemperatureShown(f)) rows.push_back({"hud.temperature", readouts::Temperature(f, celsius, true)});
+    if (const float f = ambientTemperature; readouts::TemperatureShown(f)) rows.push_back({"hud.temperature.ambient", readouts::Temperature(f, celsius, false)});
+    if (const float mph = windSpeed; readouts::WindShown(mph)) {
+        const bool kmh = readoutKmh;
+        rows.push_back({"hud.wind", readouts::Wind(mph, kmh, kmh ? fusionhud::i18n::Text("$FusionHUD_UnitKmh", "km/h") : fusionhud::i18n::Text("$FusionHUD_UnitMph", "mph"))});
+    }
+    return rows;
+}
+
+// In Survival or with a needs mod, unless [Status] bCarryWeightAlways; nullopt while unknown. A provider's hunger and
+// thirst (Tales') do not count: they show in every difficulty.
 std::optional<fusionui::screens::hud::CarryWeight> CarryWeightShown()
 {
-    if (!needsActive && !carryWeightOutsideSurvival) return std::nullopt;
+    // Without the status meters no frame is built, so [ContextualHUD] sCarryWeight could not hide it.
+    if (!healthEnabled || (!needsActive && !carryWeightOutsideSurvival)) return std::nullopt;
     const float carried = carryWeight, maximum = maxCarryWeight;
     if (!std::isfinite(carried) || !(maximum > 0) || carried < 0) return std::nullopt;
     return fusionui::screens::hud::CarryWeight{carried, maximum, carryWeightNear};
@@ -864,17 +998,38 @@ std::optional<fusionui::screens::hud::CarryWeight> CarryWeightShown()
 
 void RefreshNeeds(const FUSIONHUD_Status& status)
 {
-    hunger = thirst = -1;
+    hunger = thirst = hygiene = -1;
+    bodyTemperature = ambientTemperature = windSpeed = NAN;
     sleepLevel = -1;
     needsActive = false;
     if (status.set & FUSIONHUD_STATUS_NO_NEEDS && status.noNeeds) return;
     const bool providerNeeds = status.set & (FUSIONHUD_STATUS_HUNGER | FUSIONHUD_STATUS_THIRST);
     auto* player = RE::PlayerCharacter::GetSingleton();
+    // Survival has no hygiene or temperature, so a mod's meters and readouts show in every difficulty. Each takes a
+    // provider's value, else a script's, else Fusion HUD's own reading of the mod.
+    using fusionhud::readouts::Shown;
+    const bool hudFramework = fusionframework::forms::LoadedFile("HUDFramework.esm");
+    if (Shown(showHygiene, hudFramework))
+        hygiene = status.set & FUSIONHUD_STATUS_HYGIENE ? status.hygiene
+                  : scriptHygiene >= 0                 ? scriptHygiene.load()
+                                                       : An76Hygiene(player);
+    const auto winter = ReadNuclearWinter();
+    const auto pick = [&](uint32_t bit, float provided, float script, float own) {
+        return status.set & bit ? provided : !std::isnan(script) ? script : own;
+    };
+    if (Shown(showBodyTemperature, hudFramework))
+        bodyTemperature = pick(FUSIONHUD_STATUS_TEMPERATURE, status.temperature, scriptBodyTemperature, winter.body);
+    if (Shown(showAmbientTemperature, hudFramework))
+        ambientTemperature = pick(FUSIONHUD_STATUS_AMBIENT_TEMPERATURE, status.ambientTemperature, scriptAmbientTemperature, winter.ambient);
+    if (Shown(showWindSpeed, hudFramework))
+        windSpeed = pick(FUSIONHUD_STATUS_WIND_SPEED, status.windSpeed, scriptWindSpeed, winter.wind);
+    readoutCelsius = readoutUnits == 0 ? winter.celsius : readoutUnits == 2;
+    readoutKmh = readoutUnits == 0 ? winter.kmh : readoutUnits == 2;
     const bool survival = player && player->GetDifficultyLevel() >= RE::DifficultyLevel::kSurvival;
     auto* game = RE::GameVM::GetSingleton();
     const auto vm = game ? game->GetVM() : nullptr;
-    needsActive = hudrules::NeedsActive(survival, providerNeeds);
-    if (!needsActive) {
+    needsActive = survival;
+    if (!hudrules::NeedsActive(survival, providerNeeds)) {
         ReadModNeeds(vm.get());
         needsActive = hunger >= 0 || thirst >= 0;
         return;
@@ -934,6 +1089,11 @@ void RefreshMeters(RE::PlayerCharacter* player)
     radsPercent = rads;
     fatiguePercent = fatigue;
     apPercent = ap;
+}
+
+void RefreshFusionCore(RE::PlayerCharacter* player)
+{
+    const auto* values = RE::ActorValue::GetSingleton();
     // As UpdatePowerArmorHUD feeds the helmet's core dial and its spare-core counter.
     float charge = -1;
     int cores = 0;
@@ -1308,6 +1468,33 @@ void SyncPowerArmorCompassMarker(bool ours)
     }
 }
 
+// Native Equipment Condition's [HUD] bHudBarFlipped, from its NEC.ini and the NEC_custom.ini its MCM page writes
+// (later file wins). It has no API for other plugins. Read again only when a file changes.
+bool NecWeaponBarFlipped()
+{
+    if (!GetModuleHandleW(L"NEC.dll")) return false;
+    static const std::filesystem::path files[]{std::filesystem::absolute("Data/F4SE/Plugins/NEC/Config/NEC.ini"),
+                                               std::filesystem::absolute("Data/F4SE/Plugins/NEC/Config/NEC_custom.ini")};
+    static std::filesystem::file_time_type seen[std::size(files)]{};
+    static bool flipped{};
+    bool changed = false;
+    for (std::size_t i = 0; i < std::size(files); ++i) {
+        std::error_code error;
+        auto time = std::filesystem::last_write_time(files[i], error);
+        if (error) time = {};
+        changed |= time != seen[i];
+        seen[i] = time;
+    }
+    if (!changed) return flipped;
+    flipped = false;
+    for (const auto& file : files) {
+        wchar_t value[8]{};
+        GetPrivateProfileStringW(L"HUD", L"bHudBarFlipped", L"", value, static_cast<DWORD>(std::size(value)), file.c_str());
+        if (*value) flipped = _wcsicmp(value, L"true") == 0 || _wcsicmp(value, L"1") == 0;
+    }
+    return flipped;
+}
+
 void Sample(std::uint64_t token)
 {
     queued = false;
@@ -1326,11 +1513,15 @@ void Sample(std::uint64_t token)
         notificationsEnabled = ini->GetBool("Notifications", "bEnabled", true);
         currency::SetEnabled(ini->GetBool("Notifications", "bCurrencyPopups", true));
         fusionui::screens::hud::SetCurrencyColors(ini->GetBool("Notifications", "bCurrencyColors", false));
+        fusionui::screens::hud::SetReverseBars(ini->GetBool("Status", "bReverseBars", false));
+        fusionui::screens::hud::SetNecWeaponBarFlipped(NecWeaponBarFlipped());
+        fusionui::screens::hud::SetConditionDirection(ini->GetString("WeaponCondition", "sDirection", "auto"));
         locationEnabled = ini->GetBool("LocationName", "bEnabled", true);
         subtitlesEnabled = ini->GetBool("Subtitles", "bEnabled", true);
         fusionui::screens::hud::SetSubtitleBackground(ini->GetBool("Subtitles", "bBackground", false));
         experienceEnabled = ini->GetBool("Experience", "bEnabled", true);
         clockwidget::Sync();
+        deathtracker::Sync();
         fusionui::screens::hud::AddCarryWeightElement(FUSIONUI_HudElements());
         const auto gameBool = [](const char* name) {
             const auto* setting = RE::GetINISetting(name);
@@ -1356,6 +1547,13 @@ void Sample(std::uint64_t token)
         hideAmmo = ini->GetBool("Status", "bHideAmmo", false);
         hideGrenades = ini->GetBool("Status", "bHideGrenades", false);
         hideNeeds = ini->GetBool("Status", "bHideNeeds", false);
+        using fusionhud::readouts::ParseShow;
+        showHygiene = ParseShow(ini->GetString("Status", "sHygieneMeter", "auto"));
+        showBodyTemperature = ParseShow(ini->GetString("Status", "sBodyTemperature", "auto"));
+        showAmbientTemperature = ParseShow(ini->GetString("Status", "sOutsideTemperature", "auto"));
+        showWindSpeed = ParseShow(ini->GetString("Status", "sWindSpeed", "auto"));
+        const auto units = ini->GetString("Status", "sTemperatureUnits", "auto");
+        readoutUnits = units == "imperial" ? 1 : units == "metric" ? 2 : 0;
         carryWeightOutsideSurvival = ini->GetBool("Status", "bCarryWeightAlways", false);
         carryWeightNear = static_cast<float>(std::clamp(ini->GetFloat("Status", "fCarryWeightWarning", 90.0), 1.0, 100.0) / 100);
         questDetails = ini->GetBool("Status", "bQuestDetails", true);
@@ -1367,20 +1565,25 @@ void Sample(std::uint64_t token)
         powerArmorNormalHud = ini->GetBool("Status", "bPowerArmorNormalHud", false);
         healPopup = ini->GetBool("Heal", "bPopup", true);
         dynamicGrenadeIcon = ini->GetBool("Status", "bDynamicGrenadeIcon", true);
+        showAmmoName = ini->GetBool("Status", "bShowAmmoName", false);
+        showGrenadeName = ini->GetBool("Status", "bShowGrenadeName", false);
         quickLootHidden = ini->GetBool("QuickLoot", "bHideCompletely", false);
         fusionui::SetHudCrt(ini->GetBool("General", "bCrtEffect", false));
         shadowOpacity = static_cast<float>(std::clamp(static_cast<int>(ini->GetInt("General", "iShadowOpacity", 100)), 0, 100)) / 100;
         redDamageNumbers = hudrules::RedDamageNumbers(ini->GetString("DamageNumbers", "sColor", "hud"));
+        bounceDamageNumbers = ini->GetString("DamageNumbers", "sAnimation", "style") == "bounce";
+        damageNumberScale = std::clamp(static_cast<float>(ini->GetFloat("DamageNumbers", "fScale", 1.0)), 0.5F, 3.0F);
         advancedCompass = ini->GetBool("Compass", "bEnabled", false);
         compassPowerArmor = ini->GetBool("Compass", "bPowerArmor", false);
         compassLocationNames = ini->GetBool("Compass", "bLocationNames", false);
         compassQuestLabels = ini->GetBool("Compass", "bQuestLabels", false);
         compassEnemyDistance = ini->GetBool("Compass", "bEnemyDistance", false);
+        compassShowDistances = ini->GetBool("Compass", "bShowDistances", true);
         compassEnemyNames = ini->GetBool("Compass", "bEnemyNames", false);
         compassEnemyLevels = ini->GetBool("Compass", "bEnemyLevels", false);
         compassHeightArrows = hudrules::HeightArrowsMode(ini->GetString("Compass", "sHeightArrows", "off"));
         distanceUnits = hudrules::DistanceUnitsMode(ini->GetString("Status", "sDistanceUnits", "metric"));
-        locationIcons = ini->GetBool("Status", "bLocationIcons", false);
+        locationIcons = ini->GetBool("Status", "bCompassLocationIcons", true);
         compassChevrons = ini->GetString("Compass", "sArrowStyle", "modern") == "vanilla";
         const auto relationColor = [&](const char* preset, const std::string& key, const char* fallback, unsigned custom) {
             const auto channel = [&](const char* suffix, unsigned value) {
@@ -1449,6 +1652,8 @@ void Sample(std::uint64_t token)
             teamChannel("iTeamColorR", 94) << 16 | teamChannel("iTeamColorG", 219) << 8 |
                 teamChannel("iTeamColorB", 255)};
         nameplateOptions.targetWeapon = ini->GetBool("TargetPanel", "bWeapon", true);
+        nameplateOptions.onlyAfterDamage = ini->GetBool("Healthbars", "bOnlyAfterDamage", false);
+        nameplateOptions.uppercaseNames = ini->GetBool("Healthbars", "bUppercaseNames", false);
         nextSettings = now + std::chrono::seconds(1);
     }
     auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1463,7 +1668,7 @@ void Sample(std::uint64_t token)
         targetDotsId = healthTarget ? healthTarget->formID : 0;
     }
     compass::SampleTeam();
-    RefreshMeters(player);
+    RefreshFusionCore(player);
     magicka::Sample(player, magickaSetting);
     if (now >= nextPresentation || token != seenEpoch) {
         const auto status = pull::Status();
@@ -1517,8 +1722,10 @@ void Sample(std::uint64_t token)
             auto made = itemicons::Thrown(*explosive);
             runs = itemicons::ThrownIconRuns(made.pending ? itemicons::Runs{} : std::move(made.runs), itemicons::ListRuns(explosive->formID, false));
         }
+        std::string name{explosiveCount > 0 && explosive && showGrenadeName ? RE::TESFullName::GetFullName(*explosive) : ""};
         std::scoped_lock lock(weaponIconMutex);
         explosiveRuns = std::move(runs);
+        explosiveName = std::move(name);
     }
     RefreshEffects(player);
     if (token == epoch && player) {
@@ -1577,6 +1784,9 @@ void Sample(std::uint64_t token)
         const int clip = loadedRounds(1), held = static_cast<int>(player->GetInventoryObjectCount(leftData->ammo));
         gun = hudrules::LeftGun{clip, std::max(0, held - clip - (shared ? loadedRounds(0) : 0)), shared};
     }
+    // The instance data's ammo, so an OMOD that changes the rounds (a receiver, a conversion) shows its own.
+    const auto rounds = [](const RE::TESObjectWEAP::InstanceData* data) { return data && data->ammo ? RE::TESFullName::GetFullName(*data->ammo) : ""; };
+    auto shownAmmo = showAmmoName ? hudrules::AmmoNames(ammoDrawn ? rounds(weaponData) : "", gun ? rounds(leftData) : "") : std::string{};
     const bool leftWorn = leftWeapon && (equippedWeapon.set & FUSIONHUD_WEAPON_LEFT_CONDITION);
     auto leftArt = conditionArtEnabled && leftWorn ? ConditionArt(*player, *leftWeapon) : std::vector<fusionui::screens::hud::IconRun>{};
     std::scoped_lock lock(weaponIconMutex);
@@ -1589,6 +1799,7 @@ void Sample(std::uint64_t token)
         leftDurability = leftWorn ? equippedWeapon.leftCondition : -1.0F;
         leftConditionArt = std::move(leftArt);
         leftGun = gun;
+        ammoName = std::move(shownAmmo);
         if (icon && !icon->pending) {
             weaponRuns = icon->runs;
             weaponRunsGrid = icon->grid;
@@ -1603,6 +1814,8 @@ void Track(std::uint64_t token)
 {
     tracking = false;
     if (!loaded || token != epoch) return;
+    // Every frame: at Sample's ten a second a draining or refilling bar moves in visible steps.
+    RefreshMeters(RE::PlayerCharacter::GetSingleton());
     nameplates::Track();
     if (const auto target = HealthTarget()) {
         const auto head = nameplates::HeadAnchor(*target);
@@ -1621,9 +1834,13 @@ void Track(std::uint64_t token)
     const bool crime = picked && picked->IsCrimeToActivate();
     // Leaving power armor frees the dash NIF the dial is read from.
     auto dial = RE::PowerArmor::PlayerInPowerArmor() && !powerArmorNormalHud ? powerarmorhud::CompassDial() : std::nullopt;
+    const auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* cell = player ? player->GetParentCell() : nullptr;
+    const float north = cell ? cell->GetNorthRotation() : 0.0F;
     std::scoped_lock lock(trackMutex);
     activateTarget = {handle, crime};
     compassDial = dial;
+    compassNorth = north;
 }
 
 void QueueSample()
@@ -1709,6 +1926,15 @@ bool CompassMode(const RE::HUDMenu& menu)
     if (InHUDMode(menu, "DialogueCameraMode")) return false;
     const std::string_view top{menu.hudModes.empty() ? "All" : menu.hudModes.back().modeString.c_str()};
     return top == "All" || top == "ActivateTypeMode" || top == "IronSights" || top == "CharGen_WalkingToVault";
+}
+
+// The HUD modes FO4 updates its explosive warnings in. Outside them (VATS, a ride, a seat) it only fades the widget and
+// leaves each warning visible where it last pointed.
+bool ExplosiveMode(const RE::HUDMenu& menu)
+{
+    if (InHUDMode(menu, "DialogueCameraMode")) return false;
+    const std::string_view top{menu.hudModes.empty() ? "All" : menu.hudModes.back().modeString.c_str()};
+    return top == "All" || top == "ActivateTypeMode" || top == "IronSights" || top == "PowerArmor" || top == "ScopeMenu";
 }
 
 bool StockHUDShown(const RE::HUDMenu& menu, Value& root)
@@ -1827,15 +2053,20 @@ fusionui::screens::hud::Compass BuildCompass(const hudcapture::Capture& capture,
 {
     fusionui::screens::hud::Compass compass;
     const bool fo76 = InAppalachia();
+    float view{};
     if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+        float north{};
         {
             std::scoped_lock lock(trackMutex);
             compass.dial = compassDial;
+            north = compassNorth;
         }
-        // The helmet's dial turns with the camera, which a third-person player need not face.
-        const auto* camera = RE::PlayerCamera::GetSingleton();
-        const float heading = compass.dial && camera ? camera->heading : player->data.angle.z;
-        compass.heading = std::fmod(heading * 180.0F / std::numbers::pi_v<float> + 360.0F, 360.0F);
+        // FO4's compass and its own markers face the camera, which a third-person player need not face (a free camera
+        // orbits the body), and its letters turn by the cell's north rotation as well.
+        const auto degrees = [](float radians) { return std::fmod(std::fmod(radians * 180.0F / std::numbers::pi_v<float>, 360.0F) + 360.0F, 360.0F); };
+        const float yaw = ViewYaw(*player);
+        view = degrees(yaw);
+        compass.heading = degrees(yaw + north);
         if (style::Family() == fusionui::modern::theme::Family::Starfield) {
             std::scoped_lock lock(placeMutex);
             std::tie(compass.place, compass.placeIcon) = currentPlace;
@@ -1869,6 +2100,8 @@ fusionui::screens::hud::Compass BuildCompass(const hudcapture::Capture& capture,
             if (marker.mapSymbol == "fo4_PowerArmor")
                 hudrules::PowerArmorMarker(*row, marker.distance, fo76, [](std::string_view key) { return fusionui::icons::HasArt(key); },
                                            distanceUnits);
+            // A compass label is only ever a distance; a height arrow stays beside a title that is left.
+            if (!compassShowDistances) row->label.clear();
             row->height = marker.height;
             row->mainQuest = marker.mainQuest;
             row->pet = marker.pet;
@@ -1890,8 +2123,9 @@ fusionui::screens::hud::Compass BuildCompass(const hudcapture::Capture& capture,
     if (const auto* player = RE::PlayerCharacter::GetSingleton())
         for (const auto& point : pull::CompassPoints()) {
             const auto& at = player->data.location;
-            if (auto row = hudrules::PointMarker(point.x - at.x, point.y - at.y, point.z - at.z, compass.heading, point.icon, point.label, fo76,
+            if (auto row = hudrules::PointMarker(point.x - at.x, point.y - at.y, point.z - at.z, view, point.icon, point.label, fo76,
                                                  [](std::string_view key) { return fusionui::icons::HasArt(key); }, distanceUnits, rightEnd)) {
+                if (!compassShowDistances) row->label.clear();
                 heights.push_back(0);
                 compass.markers.push_back(std::move(*row));
             }
@@ -1959,6 +2193,8 @@ void ApplyContextual(fusionui::screens::hud::Frame& frame, const hudcapture::Cap
     now.thirst = thirst;
     now.feral = feral;
     now.sleep = sleepLevel;
+    now.hygiene = hygiene;
+    now.temperature = fusionhud::readouts::Warmth(bodyTemperature);
     now.tired = fusionui::screens::hud::SleepStrain(sleepLevel) != fusionui::screens::hud::Strain::None;
     if (const auto weight = CarryWeightShown()) {
         now.carried = static_cast<int>(std::lround(weight->carried));
@@ -2051,12 +2287,14 @@ fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, con
     right.hunger = hunger;
     right.thirst = thirst;
     right.sleep = sleepLevel;
+    right.hygiene = hygiene;
+    right.readouts = NeedReadouts();
     right.feral = feral >= 0 ? fraction(feral) : -1.0F;
     {
         std::vector<hudrules::KeywordEffect> keyworded;
         std::scoped_lock lock(effectMutex);
         for (const auto& effect : effectIcons) keyworded.push_back({effect.icon, effect.negative, effect.remaining});
-        right.effects = hudrules::Effects(effectStacks, keyworded, replacedEffectCategories, capture.effectFrames);
+        right.effects = hudrules::Effects(effectStacks, keyworded, replacedEffectCategories, capture.effectFrames, capture.redEffects);
     }
     right.weaponIcon = "hud.condition";
     {
@@ -2075,6 +2313,8 @@ fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, con
         right.equippedArt = equippedArt;
         right.leftConditionArt = leftConditionArt;
         right.explosiveRuns = explosiveRuns;
+        right.ammoName = ammoName;
+        right.explosiveName = explosiveName;
     }
     std::tie(right.ammo, right.leftAmmo) = AmmoCounters(capture);
     if (const int count = explosiveCount; count > 0) {
@@ -2454,7 +2694,10 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
             loot.weight.clear();
         }
         loot.valuePerWeight = cardValuePerWeight;
-        loot.crime = CrimeToActivate();
+        // A faction's power armor frame is no crime to activate, yet taking from it is: the list's own mode says so.
+        const auto mode = static_cast<RE::QuickContainerMode>(quickloot::Mode());
+        loot.crime = CrimeToActivate() || mode == RE::QuickContainerMode::kStealing ||
+                     mode == RE::QuickContainerMode::kStealingPowerArmor;
         extras.quickLoot = std::move(loot);
         leases.quickLoot = true;
     } else if (auto hover = itemHoverDetails && stock.hoverShown && !holding ? hoveritem::Read() : std::nullopt) {
@@ -2634,8 +2877,9 @@ void Paint(RE::IMenu& menu, float delta = 0)
             if ((shown || scoped) && healthEnabled) {
                 Value armorCompass;
                 const bool armor = powerArmor && PowerArmorCompass(armorCompass);
-                if (const auto capture = hudcapture::Read(root, armor ? &armorCompass : nullptr, true, leases.found,
-                                                          EngineCompassRadius(hudMenu, root))) {
+                if (auto capture = hudcapture::Read(root, armor ? &armorCompass : nullptr, true, leases.found,
+                                                    EngineCompassRadius(hudMenu, root))) {
+                    capture->redEffects = RedEffects(hudMenu, root);
                     frame = BuildFrame(*capture, root, overlays.holdProgress, delta, std::exchange(xp, std::nullopt), enemyWorld);
                     if (scoped) {
                         const auto& stock = capture->fades;
@@ -2661,18 +2905,26 @@ void Paint(RE::IMenu& menu, float delta = 0)
             const bool holding = frame && frame->hold && frame->hold->progress >= 0;
             if (shown) {
                 extras = BuildExtras(root, delta, holding, frame.has_value(), riding, overlays, leases);
+                if (!ExplosiveMode(hudMenu)) extras->explosives.clear();  // the stock clip stays leased, so its fade never shows
                 extras->clock = clockwidget::Now();
                 extras->clockHidden = InHUDMode(hudMenu, "VATS");
                 if (!extras->clockHidden) extras->carryWeight = CarryWeightShown();
                 extras->carryWeightAlpha = carryWeightAlpha;
+                extras->deathTracker = deathtracker::Shown();
             }
             // The Pip-Boy's and dialogue's HUD modes hide the compass (so `shown` is false) but FO4 keeps its notification
             // group up over them: messages, the quest notice and its Vault Boy, tutorials, subtitles. Each part reads its
             // stock fade, so it draws only while FO4's would; the providers' toasts stay out (no overlays).
-            else if ((notificationsEnabled || subtitlesEnabled) && (inPlay || NoticesOverMenu())) {
+            else if ((notificationsEnabled || subtitlesEnabled) && (inPlay || scoped || NoticesOverMenu())) {
                 pull::Overlays none;
                 extras = BuildExtras(root, delta, false, false, false, none, leases);
                 extras->messagesOnly = true;
+                if (scoped) {
+                    // The world pieces are not drawn here, and a scope keeps FO4's prompt, warnings and quest markers up.
+                    leases.crosshair = leases.explosives = leases.floating = leases.quickLoot = leases.rollover = false;
+                    extras->crosshair.reset();
+                    extras->itemHover.reset();
+                }
                 if (inPlay) {
                     extras->revive = std::move(overlays.revive);
                     extras->prompts = std::move(overlays.prompts);
@@ -2752,7 +3004,6 @@ void Paint(RE::IMenu& menu, float delta = 0)
     if (hiding) menu.uiMovie->Capture();
     // A FusionUI modal hides this HUD (kHidesHud) but no game menu hides FO4's, which showed through (B21_Vehicles' salvage
     // menu). Another mod's screen is the same. The Console case matches kHidesHud's: FusionTools' console keeps the HUD up.
-    static bool modalHid = false;
     const bool modal = loaded && !menurefs::IsOpen("Console") &&
                        (menurefs::IsOpen("FUSIONUI_CursorMenu") || menurefs::IsOpen("FUSIONUI_PauseCursorMenu") || menurefs::OtherModScreenOpen());
     if (root.IsDisplayObject() && (modal || modalHid)) {
@@ -2807,7 +3058,7 @@ void StandDown(RE::IMenu& menu)
 
 void HUDAdvance(RE::IMenu* menu, float seconds, std::uint64_t time)
 {
-    powerarmorhud::SetHidden(!settings::Standby() && powerArmorNormalHud && healthEnabled && frameDrawn);
+    powerarmorhud::SetHidden(!settings::Standby() && (modalHid || (powerArmorNormalHud && healthEnabled && frameDrawn)));
     static bool standingBy{};
     if (settings::Standby()) {
         // Samples stop in standby, and they are what configures these game-thread workers; one queued before this runs first.
@@ -2865,6 +3116,8 @@ float HintBarAlpha() { return hintBarAlpha; }
 
 float ShadowOpacity() { return shadowOpacity; }
 bool RedDamageNumbers() { return redDamageNumbers; }
+bool BounceDamageNumbers() { return bounceDamageNumbers; }
+float DamageNumberScale() { return damageNumberScale; }
 float QuestMarkerDistance() { return questMarkerDistance; }
 
 void TeamWeaponsWanted(std::span<const std::uint32_t> actors)
@@ -2942,13 +3195,16 @@ void BeforeLoad()
         equippedArt.clear();
         leftConditionArt.clear();
         leftGun.reset();
+        ammoName.clear();
+        explosiveName.clear();
     }
     ammoDrawn = false;
     explosiveCount = -1;
     { std::scoped_lock lock(effectMutex); effectIcons.clear(); effectStacks.clear(); replacedEffectCategories.clear(); }
     feral = -1;
     glow = 0;
-    hunger = thirst = -1;
+    hunger = thirst = hygiene = scriptHygiene = -1;
+    bodyTemperature = ambientTemperature = windSpeed = scriptBodyTemperature = scriptAmbientTemperature = scriptWindSpeed = NAN;
     hpPercent = radsPercent = apPercent = coreCharge = -1;
     fatiguePercent = 0;
     healingPercent = 0;
@@ -2980,6 +3236,7 @@ void BeforeLoad()
         std::scoped_lock lock(trackMutex);
         activateTarget = {};
         compassDial.reset();
+        compassNorth = 0.0F;
     }
     // Load messages arrive on the main thread while the UI job may be advancing HUDMenu; painting
     // here raced Scaleform's AS3 collector (crash in RefCountCollector::Collect).
@@ -2993,6 +3250,12 @@ void AfterLoad()
     ++epoch;
     loaded = true;
 }
+
+void RegisterScript()
+{
+    if (const auto* papyrus = F4SE::GetPapyrusInterface(); !papyrus || !papyrus->Register(BindNeedsScript))
+        spdlog::error("status HUD: could not register the FusionHUD:Needs script functions");
+}
 void PreviewEquipment(fusionui::screens::hud::Right& right)
 {
     std::scoped_lock lock(weaponIconMutex);
@@ -3004,6 +3267,9 @@ void PreviewEquipment(fusionui::screens::hud::Right& right)
         right.equippedArt = {{1, 0, 13}, {0, 1, 15}, {0, 2, 12}, {1, 3, 4}, {7, 3, 1},
                              {1, 4, 3}, {4, 4, 4}, {0, 5, 4}, {0, 6, 3}};
     }
+    // The names are part of the counters' pieces, so the pieces are measured with them only while they are on.
+    if (showAmmoName) right.ammoName = ammoName.empty() ? "10mm Round" : ammoName;
+    if (showGrenadeName) right.explosiveName = explosiveName.empty() ? "Frag Grenade" : explosiveName;
 }
 
 bool IsReady() { return loaded && hudReady; }
@@ -3020,6 +3286,8 @@ bool NoticesOverMenu()
     if (menurefs::IsOpen("WorkshopMenu")) return !menurefs::IsOpen("PauseMenu");
     // And over lockpicking: FO4's messages and prompt panel ("Hold [V] to open Workshop menu." after workshop mode) stay up.
     if (menurefs::IsOpen("LockpickingMenu")) return !menurefs::IsOpen("PauseMenu");
+    // And over favorites, which can stay open while people talk.
+    if (menurefs::IsOpen("FavoritesMenu")) return !menurefs::IsOpen("PauseMenu");
     // And over a terminal, where a page often starts or completes a quest.
     if (menurefs::IsOpen("TerminalMenu")) return !menurefs::IsOpen("PauseMenu");
     // FO4 keeps a conversation's HUD mode on after DialogueMenu closes (up to about a second with the dialogue camera), and
@@ -3027,7 +3295,7 @@ bool NoticesOverMenu()
     if (!conversationMode && !menurefs::IsOpen("DialogueMenu")) return false;
     // Menus a conversation can open over itself (trade, the barber, the pause menu...) hide the notification group.
     constexpr const char* kOverDialogue[] = {"ContainerMenu", "BarterMenu", "ExamineMenu", "WorkshopMenu", "LooksMenu", "BookMenu",
-                                             "TerminalMenu", "CookingMenu", "LevelUpMenu", "PauseMenu", "SPECIALMenu", "FavoritesMenu", "VATSMenu"};
+                                             "TerminalMenu", "CookingMenu", "LevelUpMenu", "PauseMenu", "SPECIALMenu", "VATSMenu"};
     return std::none_of(std::begin(kOverDialogue), std::end(kOverDialogue), [](const char* name) { return menurefs::IsOpen(name); });
 }
 }

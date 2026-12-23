@@ -296,6 +296,18 @@ namespace fusionhud::perks {
         std::array<float, 4> Place(const std::array<float, 4>& box) const { return {x + box[0] * scale, y + box[1] * scale, box[2] * scale, box[3] * scale}; }
     };
 
+    // The FO76 card strip's scroll (stage units). It eases to centre a card picked by key, pad, wheel or tab; a card the
+    // pointer picks must not move it, or the next card slides under the pointer, is picked in turn and the strip runs to
+    // its end. `pointerX` over the strip near a side pans that way.
+    namespace strip {
+        inline constexpr float kEdge = 60, kPanPerSecond = 600;
+        inline float Scroll(float scroll, float centred, float maxScroll, bool pointerPicked, std::optional<float> pointerX, float dt) {
+            if (!pointerPicked) scroll += (std::clamp(centred, 0.0F, maxScroll) - scroll) * std::min(1.0F, dt * 12);
+            else if (pointerX) scroll += (*pointerX < kEdge ? -1.0F : *pointerX > 1280 - kEdge ? 1.0F : 0.0F) * kPanPerSecond * dt;
+            return std::clamp(scroll, 0.0F, maxScroll);
+        }
+    }
+
     // LevelUpMenu.SetInfoClipLocation: the card sits above the meter unless the selection is low on screen.
     inline bool InfoOnTop(float selectionY) { return selectionY > 460; }
 

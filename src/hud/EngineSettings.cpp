@@ -41,6 +41,17 @@ namespace fusionhud::enginesettings {
         std::mutex g_savedStringsMutex;
         std::unordered_map<std::string, std::string> g_savedStrings;
 
+        std::mutex g_unsavedMutex;
+        std::string g_unsavedFile;
+        void SetUnsaved(std::string file) {
+            std::lock_guard lock(g_unsavedMutex);
+            g_unsavedFile = std::move(file);
+        }
+        void ClearUnsaved(const std::string& file) {
+            std::lock_guard lock(g_unsavedMutex);
+            if (g_unsavedFile == file) g_unsavedFile.clear();
+        }
+
         std::optional<std::string> Read(std::string_view name) {
             {
                 std::lock_guard lock(g_savedStringsMutex);
@@ -105,9 +116,11 @@ namespace fusionhud::enginesettings {
                 return;
             }
             const std::string section{name->section}, key{name->key};
-            if (!WritePrivateProfileStringA(section.c_str(), key.c_str(), write.value.c_str(), file.string().c_str()))
+            if (!WritePrivateProfileStringA(section.c_str(), key.c_str(), write.value.c_str(), file.string().c_str())) {
                 spdlog::warn("engine settings: could not write {} to {} (error {})", write.setting, file.string(), GetLastError());
-            else {
+                SetUnsaved(pathtext::Utf8(file.filename()));
+            } else {
+                ClearUnsaved(pathtext::Utf8(file.filename()));
                 spdlog::info("engine settings: wrote {} = {} to {}", write.setting, write.value, file.string());
                 if (setting->GetType() == Type::kString) {
                     std::lock_guard lock(g_savedStringsMutex);
@@ -158,6 +171,11 @@ namespace fusionhud::enginesettings {
     }
 
     std::optional<std::array<float, 3>> Color(const ColorTarget& target) { return ColorOf(target, Read); }
+
+    std::string UnsavedFile() {
+        std::lock_guard lock(g_unsavedMutex);
+        return g_unsavedFile;
+    }
 
     void ApplyPipboyEffects() {
         if (settings::MenuStandby()) return;

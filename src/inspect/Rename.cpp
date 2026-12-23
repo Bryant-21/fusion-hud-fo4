@@ -4,6 +4,7 @@
 #include "hud/Settings.h"
 #include "inspect/core/RenameRules.h"
 #include "hud/InputHandlers.h"
+#include "hud/Keybinds.h"
 
 #include <cstring>
 
@@ -184,7 +185,7 @@ namespace fusionhud::inspect::rename {
                         Cancel();
                     return;
                 }
-                if (event->QJustPressed() && (code == RE::BS_BUTTON_CODE::kV || code == RE::BS_BUTTON_CODE::kYButton)) Start();
+                if (keybinds::Pressed(*event, "renameItemKey")) Start();
             }
             RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
                 if (!event.opening && event.menuName == RE::ExamineMenu::MENU_NAME) SetTextEntry(nullptr, false);

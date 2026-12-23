@@ -28,6 +28,7 @@
 #include "fusionui/Icons.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/Client.h"
+#include "hud/Keybinds.h"
 #include "hud/Providers.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
@@ -97,17 +98,6 @@ namespace fusionhud::repair {
                         return;
                     }
             });
-        }
-
-        bool LockKeyPressed() {
-            const auto [vk, modifiers] = itemlocks::LockKey();
-            ImGuiKey key = ImGuiKey_None;
-            if (vk >= 'A' && vk <= 'Z') key = static_cast<ImGuiKey>(ImGuiKey_A + (vk - 'A'));
-            else if (vk >= '0' && vk <= '9') key = static_cast<ImGuiKey>(ImGuiKey_0 + (vk - '0'));
-            else if (vk >= VK_F1 && vk <= VK_F12) key = static_cast<ImGuiKey>(ImGuiKey_F1 + (vk - VK_F1));
-            const auto& io = ImGui::GetIO();
-            const int held = (io.KeyShift ? 1 : 0) | (io.KeyCtrl ? 2 : 0) | (io.KeyAlt ? 4 : 0);
-            return key != ImGuiKey_None && (!modifiers || modifiers == held) && ImGui::IsKeyPressed(key, false);
         }
 
         void ServiceAction(std::string owner, std::uint64_t revision, std::vector<std::size_t> rows, bool toggleLock) {
@@ -193,10 +183,11 @@ namespace fusionhud::repair {
                                            .bar = BarFill(row.condition),
                                            .conditionThreshold = row.condition > 1 ? 0.0F : frame_.conditionThreshold});
                 const auto repair = fusionhud::i18n::Text("$FusionHUD_Repair", "Repair"), done = fusionhud::i18n::Text("$FusionHUD_Done", "Done");
+                const auto kitKey = keybinds::KeyName("repairKitKey");
                 const std::array<fusionui::fo4::Hint, 3> hints{{
                     {FUSIONUI_PAD_A, "Enter", repair.c_str(), CanRepair(frame_, selected_)},
                     {FUSIONUI_PAD_B, "Tab", done.c_str()},
-                    {FUSIONUI_PAD_Y, "T", frame_.service ? frame_.repairAllLabel.c_str() : kit.c_str(), !frame_.service},
+                    {keybinds::Pad("repairKitKey"), kitKey.c_str(), frame_.service ? frame_.repairAllLabel.c_str() : kit.c_str(), !frame_.service},
                 }};
                 fusionui::fo4::BeginMenu("##fusionhud-repair", 0.0F, fusionui::fo4::kFo76Stage);
                 const auto input = frame_.service ?
@@ -208,7 +199,7 @@ namespace fusionhud::repair {
                 if (input.cancel || input.hint == 1) Send(owner, frame_.revision, "close", 0);
                 else if ((input.accept || input.hint == 0) && CanRepair(frame_, selected_))
                     Send(owner, frame_.revision, "repair", static_cast<std::uint32_t>(selected_));
-                else if (!frame_.service && (input.hint == 2 || (!kit.empty() && armed && (ImGui::IsKeyPressed(ImGuiKey_T, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)))))
+                else if (!frame_.service && (input.hint == 2 || (!kit.empty() && armed && keybinds::ImPressed("repairKitKey"))))
                     Send(owner, frame_.revision, "kit", 0);
             }
 
@@ -250,7 +241,13 @@ namespace fusionhud::repair {
                 const auto repair = i18n::Text("$FusionHUD_Repair", "Repair");
                 const auto leave = label("$EXIT"), reset = label("$RESET");
                 const auto accept = label("$ACCEPT");
-                const auto lockKey = itemlocks::LockKeyName();
+                const auto lockKey = keybinds::KeyName("lockItemKey");
+                // The other styles' tab bar steps on Z and C.
+                const bool fo76 = style::Family() == fusionui::modern::theme::Family::Fallout76;
+                const char* sortId = fo76 ? "repairSortFo76Key" : "repairSortKey";
+                const auto allKey = keybinds::KeyName("repairAllKey"), damagedKey = keybinds::KeyName("repairDamagedOnlyKey"),
+                           acceptKey = keybinds::KeyName("repairAcceptKey"), sortKey = keybinds::KeyName(sortId),
+                           tradeName = keybinds::KeyName("repairTradeKey");
                 const auto valid = [&](int i) { return i >= 0 && static_cast<std::size_t>(i) < rows.size(); };
                 const int old = state.source;
                 const auto lockText = label(valid(old) && rows[old].item.locked ? "$UNLOCK" : "$LOCK");
@@ -259,21 +256,20 @@ namespace fusionhud::repair {
                 std::vector<fusionui::fo4::Hint> hints{
                     {FUSIONUI_PAD_A, fusionui::fo4::AcceptKeyName(), repair.c_str(), allowed(old)},
                     {FUSIONUI_PAD_B, "TAB", leave.c_str()},
-                    {FUSIONUI_PAD_Y, "T", staged ? reset.c_str() : pattern.c_str(), staged || (!all.empty() && (frame_.barter || total <= caps))},
-                    {FUSIONUI_PAD_RS, "Q", state.damagedOnly ? frame_.showFull.c_str() : frame_.onlyDamaged.c_str()}};
-                if (frame_.barter) hints.push_back({FUSIONUI_PAD_X, "R", accept.c_str(), staged && due <= caps});
+                    {keybinds::Pad("repairAllKey"), allKey.c_str(), staged ? reset.c_str() : pattern.c_str(), staged || (!all.empty() && (frame_.barter || total <= caps))},
+                    {keybinds::Pad("repairDamagedOnlyKey"), damagedKey.c_str(), state.damagedOnly ? frame_.showFull.c_str() : frame_.onlyDamaged.c_str()}};
+                if (frame_.barter) hints.push_back({keybinds::Pad("repairAcceptKey"), acceptKey.c_str(), accept.c_str(), staged && due <= caps});
                 const auto sortText = label("$SORT");
                 const int sortHint = static_cast<int>(hints.size());
-                // The other styles' tab bar steps on Z and C.
-                const bool fo76 = style::Family() == fusionui::modern::theme::Family::Fallout76;
-                hints.push_back({FUSIONUI_PAD_RT, fo76 ? "Z" : "X", sortText.c_str()});
+                hints.push_back({keybinds::Pad(sortId), sortKey.c_str(), sortText.c_str()});
                 const int lockHint = static_cast<int>(hints.size());
                 if (frame_.locks) hints.push_back({FUSIONUI_PAD_LS, lockKey.c_str(), lockText.c_str(), valid(old) && !staged});
                 fusionui::fo4::BeginMenu("##fusionhud-repair", 0.0F, fusionui::fo4::kFo76Stage);
                 const auto& trade = frame_.barterLabel;
-                const bool canTrade = !trade.empty(), tradeKey = lockKey != "B";
+                // The lock key wins when the player puts both on one key.
+                const bool canTrade = !trade.empty(), tradeKey = !tradeName.empty() && lockKey != tradeName;
                 const int tradeHint = static_cast<int>(hints.size());
-                if (canTrade) hints.push_back({FUSIONUI_PAD_START, tradeKey ? "B" : "", trade.c_str()});
+                if (canTrade) hints.push_back({keybinds::Pad("repairTradeKey"), tradeKey ? tradeName.c_str() : "", trade.c_str()});
                 const auto options = lists::Settings();
                 for (auto& row : frame_.rows) {
                     if (!row.iconKey.empty()) row.item.iconRuns = itemicons::Find(row.iconKey).runs;
@@ -306,11 +302,9 @@ namespace fusionhud::repair {
                 state.source = selected_;
                 Preview(session_, frame_.revision, selected_, input);
                 if (!armed || ImGui::GetIO().WantTextInput) return;
-                const auto press = [&](int n, ImGuiKey key, ImGuiKey pad) {
-                    return input.hint == n || ImGui::IsKeyPressed(key, false) || ImGui::IsKeyPressed(pad, false);
-                };
-                const bool switching = canTrade && (input.hint == tradeHint || ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) ||
-                                                    (tradeKey && !ImGui::GetIO().KeyMods && ImGui::IsKeyPressed(ImGuiKey_B, false)));
+                const auto press = [&](int n, const char* id) { return input.hint == n || keybinds::ImPressed(id); };
+                const bool switching = canTrade && (input.hint == tradeHint || keybinds::PadPressed("repairTradeKey") ||
+                                                    (tradeKey && (keybinds::Key("repairTradeKey").second || !ImGui::GetIO().KeyMods) && keybinds::KeyPressed("repairTradeKey")));
                 if (input.cancel || input.hint == 1 || switching) {
                     state.switchOnLeave = switching && !input.cancel;
                     if (!staged) Send(owner, frame_.revision, state.switchOnLeave ? "barter" : "close", 0);
@@ -318,13 +312,13 @@ namespace fusionhud::repair {
                         state.confirmLeave = true;
                         state.confirmSelected = 0;
                     }
-                } else if (press(3, ImGuiKey_Q, ImGuiKey_GamepadR3)) state.damagedOnly = !state.damagedOnly;
-                else if (press(sortHint, fo76 ? ImGuiKey_Z : ImGuiKey_X, ImGuiKey_GamepadR2)) state.cycleSort = true;
-                else if (frame_.locks && !staged && valid(selected_) && (input.hint == lockHint || LockKeyPressed() || ImGui::IsKeyPressed(ImGuiKey_GamepadL3, false)))
+                } else if (press(3, "repairDamagedOnlyKey")) state.damagedOnly = !state.damagedOnly;
+                else if (press(sortHint, sortId)) state.cycleSort = true;
+                else if (frame_.locks && !staged && valid(selected_) && (input.hint == lockHint || keybinds::KeyPressed("lockItemKey") || ImGui::IsKeyPressed(ImGuiKey_GamepadL3, false)))
                     ServiceAction(owner, frame_.revision, {static_cast<std::size_t>(selected_)}, true);
-                else if (frame_.barter && press(4, ImGuiKey_R, ImGuiKey_GamepadFaceLeft)) {
+                else if (frame_.barter && press(4, "repairAcceptKey")) {
                     if (staged && due <= caps) ServiceAction(owner, frame_.revision, pending, false);
-                } else if (press(2, ImGuiKey_T, ImGuiKey_GamepadFaceUp)) {
+                } else if (press(2, "repairAllKey")) {
                     if (staged) state.pending.assign(rows.size(), false);
                     else if (frame_.barter) { for (auto i : all) state.pending[i] = true; }
                     else if (!all.empty() && total <= caps) {

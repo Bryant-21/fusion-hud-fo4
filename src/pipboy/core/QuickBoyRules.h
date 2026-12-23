@@ -1,7 +1,6 @@
 #pragma once
 
 #include "fusionframework/Config.h"
-#include "pipboy/core/Keys.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -77,6 +76,18 @@ inline ColorMode ColorModeFrom(int value)
     return value == 0 ? ColorMode::Pipboy : value == 2 ? ColorMode::HUD : ColorMode::Own;
 }
 
+// The arm Pip-Boy draws in the Pip-Boy color, the power armor one in the HUD color, which in power armor is FO4's
+// fPAEffectColor (HUDMenuUtils::GetGameplayHUDColor), or a custom scheme's Main. `armor`: in power armor, or Power Armor Look.
+enum class ColorSource { Own, Scheme, Pipboy, Picked, PowerArmor, Hud };
+inline ColorSource ColorSourceFor(ColorMode mode, bool scheme, bool picked, bool armor)
+{
+    if (mode == ColorMode::Own) return ColorSource::Own;
+    if (scheme) return ColorSource::Scheme;
+    if (mode == ColorMode::Pipboy && !armor) return ColorSource::Pipboy;
+    if (picked) return ColorSource::Picked;
+    return mode == ColorMode::Pipboy ? ColorSource::PowerArmor : ColorSource::Hud;
+}
+
 // The menu tint is a Scaleform color multiplier (color x brightness per channel), and each channel clips at 1:
 // brightening past the color's brightest channel turns white text white, not the color.
 inline float TintBrightness(std::uint32_t color, float brightness)
@@ -100,6 +111,7 @@ struct Settings {
     float opacity{1.0F};
     bool solidBlack{};
     bool blur{};
+    bool powerArmorLook{};
 
     static Settings FromConfig(const fusionframework::config::Document& ini)
     {
@@ -111,7 +123,7 @@ struct Settings {
             return static_cast<float>(std::isfinite(value) ? value : fallback);
         };
         return {ini.GetBool("QuickBoy", "bEnabled", true), ini.GetBool("QuickBoy", "bOpenInQuickBoy", true),
-                keys::ParseKey(ini.GetString("QuickBoy", "sViewKey", "122,0")),
+                0,  // the Keybindings page's quickBoyViewKey
                 ini.GetBool("QuickBoy", "bPadSwitchesView", true),
                 ColorModeFrom(static_cast<int>(ini.GetInt("QuickBoy", "iColorMode", 0))),
                 channel("iColorR", 255) << 16 | channel("iColorG", 181) << 8 | channel("iColorB", 66),
@@ -119,7 +131,8 @@ struct Settings {
                 std::clamp(finite("fBrightness", 1.0), 0.5F, 3.0F),
                 StyleFrom(ini.GetInt("QuickBoy", "iStyle", 0)), ini.GetBool("QuickBoy", "bCrtEffect", false),
                 ini.GetBool("QuickBoy", "bBlackBackground", false), std::clamp(finite("fOpacity", 1.0), 0.3F, 1.0F),
-                ini.GetBool("QuickBoy", "bSolidBlackBackground", false), ini.GetBool("QuickBoy", "bBlurBackground", false)};
+                ini.GetBool("QuickBoy", "bSolidBlackBackground", false), ini.GetBool("QuickBoy", "bBlurBackground", false),
+                ini.GetBool("QuickBoy", "bPowerArmorLook", false)};
     }
 };
 

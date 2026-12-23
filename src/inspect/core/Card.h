@@ -174,6 +174,9 @@ namespace fusionhud::inspect {
         bool operator==(const SustenanceChange&) const = default;
     };
     [[nodiscard]] SustenanceChange SustenanceOf(const Sustenance& item);
+    // The legendary effects missing from FO4's list of an item's mods, by star: it leaves out a slot that no recipe or
+    // loose mod fills.
+    [[nodiscard]] std::vector<StarredLine> UnlistedEffects(const std::vector<std::string>& names, const std::vector<Effect>& effects);
     [[nodiscard]] Card BuildCard(const CardInput& input);
 
     // FO4 ItemCard_Entry.PopulateEntry's text for a numeric value: cut, not rounded, to `precision` decimals (none when

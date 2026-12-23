@@ -39,12 +39,16 @@ namespace fusionui::screens::hud {
         float Healed() const { return std::clamp(hp + healing, 0.0F, 1.0F - std::clamp(rads, 0.0F, 1.0F)); }
     };
 
-    // The Custom scheme's Warning color takes the bar over at low health.
+    // The Custom scheme's Warning color takes the health group over at low health.
     inline bool LowHealth(const Health& health) { return health.hp <= 0.25F && uicolors::Picked(uicolors::Role::Warning); }
     // `palette` for the health group, its HUD colour in the bar's.
     inline Palette HealthPalette(Palette palette, const Health& health) {
         palette.hud = LowHealth(health) ? WarningInk(palette) : HealthInk(palette);
         return palette;
+    }
+    // The bar's fill beside rads keeps the health color: Warning and rads are both red, so the two read as one full bar.
+    inline ImU32 HealthFillInk(const Palette& palette, const Health& health) {
+        return LowHealth(health) && health.rads <= 0 ? WarningInk(palette) : HealthInk(palette);
     }
 
     struct Effect {
@@ -64,6 +68,11 @@ namespace fusionui::screens::hud {
     }
 
     enum class ConditionLabel { Style, Icon, Text, Both, None };
+    // A number beside the needs meters, already in the player's units: body temperature, outside temperature, wind.
+    struct Readout {
+        std::string_view icon;
+        std::string text;
+    };
     struct Right {
         float ap = 1.0F;
         // The AP that fatigue took (ActionPointMeter's Optional_mc), drawn at the meter's far end like rads on HP.
@@ -72,6 +81,8 @@ namespace fusionui::screens::hud {
         std::vector<float> apCosts;
         float hunger = -1.0F, thirst = -1.0F;  // 0..1; < 0 hides
         int sleep = -1;  // the game's HC_SleepEffect level (SleepLevel); < 0 hides
+        float hygiene = -1.0F;  // 0..1, full when clean; < 0 hides
+        std::vector<Readout> readouts;
         std::vector<Effect> effects;
         float condition = -1.0F;  // weapon condition 0..2, over 1 is over-repaired (< 0 hides)
         std::string weaponIcon = "stat.ammo";
@@ -93,10 +104,13 @@ namespace fusionui::screens::hud {
         bool conditionPercent = false, conditionSwap = false, conditionNewVegas = false;
         std::vector<IconRun> leftConditionArt;
         std::optional<std::pair<int, int>> leftAmmo;
+        // [Status] bShowAmmoName: the rounds the guns now load (both hands' when they differ), beside the ammo counter.
+        std::string ammoName;
         int explosives = -1;
         std::string explosiveIcon = "hud.explosive.grenade";
         std::vector<IconRun> explosiveRuns;  // the equipped grenade or mine drawn at runtime; replaces explosiveIcon when set
         int explosiveRunsGrid = 64;
+        std::string explosiveName;  // [Status] bShowGrenadeName: the equipped grenade or mine, beside its count
         float overheat = -1.0F;
         float feral = -1.0F;  // ghoul feral meter 0..1, drawn on the needs row (< 0 hides)
         std::optional<float> flashOpacity;
@@ -389,7 +403,7 @@ namespace fusionui::screens::hud {
         float heading = 0.0F;  // degrees, 0 = north
         std::vector<CompassMarker> markers;
         bool chevrons = false;  // height arrows (CompassMarker::arrow) as FO4's chevrons, else solid triangles
-        bool locationIcons = false;  // [Status] bLocationIcons: locations as their map icon where a style draws triangles
+        bool locationIcons = true;  // [Status] bCompassLocationIcons: locations as their map icon where a style draws triangles
         // Where the player is: the current location's name and its map marker's art (the Starfield watch's centre).
         std::string place, placeIcon;
         // In power armor, the helmet's own compass: every style puts its markers on it, in its ink, in place of the style's
@@ -469,12 +483,17 @@ namespace fusionui::screens::hud {
         default: return WarningApart(palette.hud, palette.hostile);
         }
     }
+    // Players read the Enemy, Warning and Friendly colours as Danger, Caution and Detected; Automatic keeps the meter's own.
     inline ImU32 StealthInk(const Stealth& stealth, const Palette& palette) {
+        const auto picked = [](uicolors::Role role, ImU32 automatic) {
+            const ImU32 color = uicolors::Picked(role);
+            return color ? color | IM_COL32_A_MASK : automatic;
+        };
         switch (stealth.level) {
         case StealthLevel::Hidden: return StrainInk(Strain::None, palette);
-        case StealthLevel::Detected:
-        case StealthLevel::Caution: return StrainInk(Strain::Caution, palette);
-        default: return StrainInk(Strain::Danger, palette);
+        case StealthLevel::Detected: return picked(uicolors::Role::Friendly, StrainInk(Strain::Caution, palette));
+        case StealthLevel::Caution: return picked(uicolors::Role::Warning, StrainInk(Strain::Caution, palette));
+        default: return picked(uicolors::Role::Enemy, DistinctInk(palette.hud, palette.hostile));
         }
     }
 
@@ -483,6 +502,11 @@ namespace fusionui::screens::hud {
     inline Strain SleepStrain(int level) {
         if (level >= static_cast<int>(SleepLevel::Exhausted)) return Strain::Danger;
         return level >= static_cast<int>(SleepLevel::Tired) ? Strain::Caution : Strain::None;
+    }
+    // Hunger and thirst by what is left: yellow from Survival's Famished and Mildly Dehydrated, red near empty.
+    inline Strain NeedStrain(float left) {
+        if (left < 0 || left > 0.625F) return Strain::None;
+        return left < 0.3F ? Strain::Danger : Strain::Caution;
     }
     // The sleep meter's fill, full while rested and empty when incapacitated; < 0 hides it.
     inline float SleepFill(int level) {

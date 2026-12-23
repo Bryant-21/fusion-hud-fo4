@@ -1,5 +1,6 @@
 #include "styles/common/Terminal.h"
 #include "styles/common/MenuParts.h"
+#include "hud/Keybinds.h"
 #include "hud/UiText.h"
 #include "core/LineBreak.h"
 
@@ -90,8 +91,18 @@ namespace fusionhud::terminal {
             return natural > width ? size * std::max(width / natural, 0.6F) : size;
         }
 
-        void MonoText(const Screen& screen, float x, float y, float size, std::string_view text, ImU32 ink, bool glow = true) {
+        void MonoText(const Screen& screen, float x, float y, float size, std::string_view text, ImU32 ink, bool glow = true, float spacing = 0) {
             if (text.empty()) return;
+            if (spacing > 0) {
+                const char* end = text.data() + text.size();
+                for (const char *p = text.data(), *next = p; p < end; p = next) {
+                    next = fusionui::core::linebreak::Next(p, end);
+                    const std::string_view one{p, next};
+                    MonoText(screen, x, y, size, one, ink, glow);
+                    x += (fusionui::core::linebreak::Wide(fusionui::core::linebreak::Decode(p, end)) ? Advance(size) * 2 : RunWidth(size, one)) + spacing;
+                }
+                return;
+            }
             auto* canvas = kit::Canvas();
             const float cell = Advance(size);
             MonoRuns(size, text, [&](float dx, std::string_view run, bool wide) {
@@ -132,16 +143,19 @@ namespace fusionhud::terminal {
         }
 
         // The Fallout 76 scheme's default HUD colour, used for terminals (the on-monitor Pip-Boy effect gives the same).
-        ImU32 ScreenInk() { return fusionui::fo76::theme::MenuInk(fusionui::fo76::theme::kFo76DefaultHud); }
+        ImU32 ScreenInk(const View& view) {
+            if (view.color) return IM_COL32(*view.color >> 16 & 0xFF, *view.color >> 8 & 0xFF, *view.color & 0xFF, 255);
+            return fusionui::fo76::theme::MenuInk(fusionui::fo76::theme::kFo76DefaultHud);
+        }
 
         ImU32 Face(ImU32 ink) {
             const auto c = ImGui::ColorConvertU32ToFloat4(ink);
             return ImGui::ColorConvertFloat4ToU32({c.x / 16, c.y / 16, c.z / 16, 246.0F / 255});
         }
 
-        Screen Frame(Look look) {
+        Screen Frame(Look look, ImU32 ink) {
             const float stageWidth = Width();
-            Screen screen{.look = look, .ink = ScreenInk()};
+            Screen screen{.look = look, .ink = ink};
             switch (look) {
             case Look::Fallout4: {
                 // The monitor's glass at TerminalMenu's aspect, as the zoomed-in camera frames it.
@@ -412,11 +426,11 @@ namespace fusionhud::terminal {
         }
 
         int ButtonHints(const View& view) {
-            const std::string back = Caption(view.backLabel), tape = Caption(view.holotapeLabel);
+            const std::string back = Caption(view.backLabel), tape = Caption(view.holotapeLabel), tapeKey = fusionhud::keybinds::KeyName("terminalHolotapeKey");
             std::vector<fusionui::fo4::Hint> hints{{FUSIONUI_PAD_B, view.backKey.c_str(), back.c_str()}};
             if (view.holotape && !view.holotapeLabel.empty())
-                hints.push_back({FUSIONUI_PAD_X, view.holotapeKey.c_str(), tape.c_str(), view.holotapeEnabled});
-            return ScreenHints(hints, ScreenInk());
+                hints.push_back({fusionhud::keybinds::Pad("terminalHolotapeKey"), tapeKey.c_str(), tape.c_str(), view.holotapeEnabled});
+            return ScreenHints(hints, ScreenInk(view));
         }
 
         // The canvas is the movie's stage (BeginMenu with an 826 x 700 stage); hudDraw counts 720 lines.
@@ -425,8 +439,8 @@ namespace fusionhud::terminal {
         // Flash insets a text field's first line by its 2-unit gutter.
         constexpr float kGutter = 2;
 
-        void MonitorText(const Screen& screen, Spot at, float dy, std::string_view text, ImU32 ink, bool glow = true) {
-            MonoText(screen, Unit(at.x + kGutter), Unit(at.y + kGutter + dy), screen.size, text, ink, glow);
+        void MonitorText(const Screen& screen, Spot at, float dy, std::string_view text, ImU32 ink, bool glow = true, float spacing = 0) {
+            MonoText(screen, Unit(at.x + kGutter), Unit(at.y + kGutter + dy), screen.size, text, ink, glow, Unit(spacing));
         }
 
         void MonitorBoard(const Screen& screen, const View& view, const Geometry& g) {
@@ -472,7 +486,7 @@ namespace fusionhud::terminal {
                 auto color = screen.ink;
                 if (view.listReady && row.entry == view.selected)
                     color = Select(screen, {Unit(g.rowX), Unit(row.y), Unit(std::min(g.rowWidth, MonitorRight(g.rowX) - g.rowX)), Unit(g.rowHeight)});
-                MonitorText(screen, {g.rowTextX, row.textY}, 0, view.entries[static_cast<std::size_t>(row.entry)].text, color, color == screen.ink);
+                MonitorText(screen, {g.rowTextX, row.textY}, 0, view.entries[static_cast<std::size_t>(row.entry)].text, color, color == screen.ink, g.rowSpacing);
             }
             // The arrow clips' registration point is their top-left; ours point away from the list, 7 units tall.
             if (g.scrollShown[0])
@@ -486,7 +500,7 @@ namespace fusionhud::terminal {
 
     void DrawMonitor(const View& view) {
         const auto& g = view.geometry;
-        Screen screen{.look = LookNow(), .ink = view.screenEffect ? IM_COL32_WHITE : ScreenInk(), .back = IM_COL32_BLACK, .mono = true};
+        Screen screen{.look = LookNow(), .ink = view.screenEffect ? IM_COL32_WHITE : ScreenInk(view), .back = IM_COL32_BLACK, .mono = true};
         screen.size = g.charWidth > 0 ? Unit(g.charWidth) / Advance(1) : Unit(25);
         Box(0, 0, Unit(kStageW), Unit(kStageH), screen.back | IM_COL32_A_MASK);
         MonitorHeading(screen, g.header, view.header);
@@ -514,7 +528,7 @@ namespace fusionhud::terminal {
                           !ImGui::IsMouseDown(ImGuiMouseButton_Left);
         const bool armed = state.armed;
 
-        const auto screen = Frame(LookNow());
+        const auto screen = Frame(LookNow(), ScreenInk(view));
         const auto layout = Arrange(screen);
         Outcome outcome;
         ImVec2 caret{-1, -1};
@@ -535,9 +549,14 @@ namespace fusionhud::terminal {
         const auto nav = kit::ReadNav();
         if (clicked == 0 || nav.cancel) outcome.back = true;
         const bool holotape = view.holotape && view.holotapeEnabled;
-        if (holotape && (clicked == 1 || ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false)))
+        if (holotape && (clicked == 1 || fusionhud::keybinds::ImPressed("terminalHolotapeKey")))
             outcome.holotape = true;
         if (armed && nav.accept) outcome.accept = true;
+        // The pointer the framework draws over a screen is in the menu color.
+        if (auto& io = ImGui::GetIO(); view.color && io.MouseDrawCursor && ImGui::IsMousePosValid()) {
+            io.MouseDrawCursor = false;
+            fusionui::common::DrawGameCursor(ImGui::GetForegroundDrawList(), io.MousePos, ScreenInk(view), ImGui::GetStyle().MouseCursorScale);
+        }
         // A click on the page skips its typing, as the stock stage's MOUSE_UP did.
         if (armed && view.animating && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && clicked < 0) outcome.accept = true;
         return outcome;

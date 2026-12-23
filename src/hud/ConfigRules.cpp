@@ -26,14 +26,8 @@ namespace fusionhud::config {
                                 std::string_view fallback, double min, double max, double step, Applies applies) {
             return {section, key, label, help, Kind::Float, fallback, min, max, step, {}, applies};
         }
-        constexpr Setting Bind(std::string_view section, std::string_view key, Words label, Words help,
-                               std::string_view fallback) {
-            return {section, key, label, help, Kind::Key, fallback};
-        }
-        constexpr Setting Chord(std::string_view section, std::string_view key, Words label, Words help,
-                                std::string_view fallback) {
-            return {section, key, label, help, Kind::Key, fallback, 0, 0, 0, {}, Applies::Live, {}, true};
-        }
+        // A hotkey on the Keybindings page (keybinds::Add), its keyboard and controller keys edited here too.
+        constexpr Setting Hotkey(std::string_view id, Words label, Words help) { return {"", id, label, help, Kind::Key}; }
         constexpr Setting Action(std::string_view id, Words label, Words help) {
             return {"", id, label, help, Kind::Action};
         }
@@ -44,7 +38,7 @@ namespace fusionhud::config {
             // The workbench's own switches act even with its list off, as HUD Only knows.
             Override{"Workbench", "bAdvancedModDescriptions", false}, Override{"Workbench", "bConfirmPanel", false},
             Override{"Workbench", "bCraftQuantity", false}, Override{"Workbench", "bQuickFree", false}, Override{"Workbench", "bScrapItems", false},
-            Override{"Status", "bEnabled", false}, Override{"Status", "bObjectivePopups", true}, Override{"Notifications", "bEnabled", false}, Override{"LocationName", "bEnabled", false}, Override{"Subtitles", "bEnabled", false}, Override{"Experience", "bEnabled", false}, Override{"WeaponCondition", "bEnabled", false}, Override{"Clock", "bEnabled", false},
+            Override{"Status", "bEnabled", false}, Override{"Status", "bObjectivePopups", true}, Override{"Notifications", "bEnabled", false}, Override{"LocationName", "bEnabled", false}, Override{"Subtitles", "bEnabled", false}, Override{"Experience", "bEnabled", false}, Override{"WeaponCondition", "bEnabled", false}, Override{"Clock", "bEnabled", false}, Override{"DeathTracker", "bDeaths", false}, Override{"DeathTracker", "bKnockdowns", false},
             Override{"Crosshair", "bEnabled", false}, Override{"DamageNumbers", "bEnabled", false}, Override{"ItemHover", "bEnabled", false},
             Override{"ItemHover", "bStats", false}, Override{"Healthbars", "bEnemies", false},
             Override{"Healthbars", "bAllies", false}, Override{"Healthbars", "bNeutrals", false},
@@ -66,9 +60,11 @@ namespace fusionhud::config {
             Override{"ItemLists", "bCardValuePerWeight", false}, Override{"ItemLists", "bCardFormID", false}, Override{"ItemLists", "bSearch", false},
             Override{"PipboyList", "bListEnhancements", false}, Override{"ReadTracking", "bEnabled", false},
             Override{"QuickLoot", "bListEnhancements", false}, Override{"QuickLoot", "bStats", false}, Override{"QuickLoot", "bPinQuestItems", false},
-            Override{"QuickLoot", "bPinLegendary", false}, Override{"QuickLoot", "bPinCaps", false}, Override{"ItemHover", "bStats", false},
+            Override{"QuickLoot", "bPinLegendary", false}, Override{"QuickLoot", "bPinCaps", false}, Override{"QuickLoot", "bPinAmmo", false},
+            Override{"ItemHover", "bStats", false},
             Override{"ItemHover", "bValuePerWeight", false}, Override{"ItemHover", "bAmmo", false}, Override{"AidUse", "bEnabled", false},
             Override{"TargetPanel", "bEnabled", false}, Override{"Compass", "bEnabled", false}, Override{"Status", "bShowEquippedWeapon", false},
+            Override{"Status", "bShowAmmoName", false}, Override{"Status", "bShowGrenadeName", false},
             Override{"Crosshair", "bWeaponReticles", false}, Override{"Favorites", "bMouseCursor", false},
             Override{"Workbench", "bModSubtitles", false},
             Override{"QuickLoot", "sComponents", false, "none"}, Override{"Icons", "sStyle", false, "none"}, Override{"Favorites", "sWheels", false, "1"},
@@ -113,24 +109,39 @@ namespace fusionhud::config {
             Toggle("Status", "bEnabled", Text("$FusionHUD_OptHealthStatus", "Health Status"), Text("$FusionHUD_OptStatus_bEnabled_Help", "The native health, action point and status meters, compass and quest tracker."), true),
         };
         constexpr std::array distanceUnits{Choice{"metric", Text("$FusionHUD_OptMetric", "Metric")}, Choice{"imperial", Text("$FusionHUD_OptImperial", "Imperial")}, Choice{"generic", Text("$FusionHUD_OptGeneric", "Generic")}};
-        constexpr std::array magickaBars{Choice{"auto", Text("$FusionHUD_OptAutomatic", "Automatic")}, Choice{"on", Text("$FusionHUD_OptOn", "On")}, Choice{"off", Text("$FusionHUD_OptOff", "Off")}};
+        constexpr std::array temperatureUnits{Choice{"auto", Text("$FusionHUD_OptAutomatic", "Automatic")}, Choice{"imperial", Text("$FusionHUD_OptImperial", "Imperial")}, Choice{"metric", Text("$FusionHUD_OptMetric", "Metric")}};
+        constexpr std::array autoOnOff{Choice{"auto", Text("$FusionHUD_OptAutomatic", "Automatic")}, Choice{"on", Text("$FusionHUD_OptOn", "On")}, Choice{"off", Text("$FusionHUD_OptOff", "Off")}};
         constexpr std::array statusMeters{
             Toggle("Status", "bDynamicGrenadeIcon", Text("$FusionHUD_OptDynamicGrenadeIcon", "Dynamic Grenade Icon"), Text("$FusionHUD_OptStatus_bDynamicGrenadeIcon_Help", "Draw the grenade counter's icon from the equipped grenade or mine itself."), true),
             Toggle("Status", "bShowEquippedWeapon", Text("$FusionHUD_OptShowEquippedWeapon", "Show Equipped Weapon"), Text("$FusionHUD_OptStatus_bShowEquippedWeapon_Help", "A picture of the equipped gun, modded weapons too, beside the clip and reserve counts. Needs no durability mod."), false),
+            Toggle("Status", "bShowAmmoName", Text("$FusionHUD_OptShowAmmoType", "Show Ammo Type"), Text("$FusionHUD_OptStatus_bShowAmmoName_Help", "The name of the rounds your gun loads, beside the clip and reserve counts. It follows weapon mods that change the ammo."), false),
+            Toggle("Status", "bShowGrenadeName", Text("$FusionHUD_OptShowGrenadeName", "Show Grenade Name"), Text("$FusionHUD_OptStatus_bShowGrenadeName_Help", "The name of the equipped grenade or mine, beside its count."), false),
+            Toggle("Status", "bReverseBars", Text("$FusionHUD_OptReverseBars", "Reverse Bar Direction"), Text("$FusionHUD_OptStatus_bReverseBars_Help", "The AP, needs and weapon condition bars fill from the opposite end, so they empty in the other direction. The Pip-Boy's condition bars follow it. Native Equipment Condition's \"Flip Weapon CND bar\" sets the condition bar too."), false),
             Pick("Status", "sMagickaBar", Text("$FusionHUD_OptMagickaBar", "Magicka Bar"), Text("$FusionHUD_OptStatus_sMagickaBar_Help", "A magicka bar beside health and AP for mods with a magic system."),
-                 "auto", magickaBars),
+                 "auto", autoOnOff),
+            Pick("Status", "sHygieneMeter", Text("$FusionHUD_OptHygieneMeter", "Hygiene Meter"), Text("$FusionHUD_OptStatus_sHygieneMeter_Help", "Advanced Needs 76's hygiene, or any mod's, as a meter beside hunger and thirst. Automatic: shown unless HUDFramework is installed, which needs mods use for widgets of their own."),
+                 "auto", autoOnOff),
+            Pick("Status", "sBodyTemperature", Text("$FusionHUD_OptBodyTemperature", "Body Temperature"), Text("$FusionHUD_OptStatus_sBodyTemperature_Help", "Nuclear Winter's body temperature, or any mod's, as a number beside the needs meters. Automatic: shown unless HUDFramework is installed, which needs mods use for widgets of their own."),
+                 "auto", autoOnOff),
+            Pick("Status", "sOutsideTemperature", Text("$FusionHUD_OptOutsideTemperature", "Outside Temperature"), Text("$FusionHUD_OptStatus_sOutsideTemperature_Help", "The temperature around you from Nuclear Winter, or any mod, beside the needs meters. Automatic: shown unless HUDFramework is installed, which needs mods use for widgets of their own."),
+                 "auto", autoOnOff),
+            Pick("Status", "sWindSpeed", Text("$FusionHUD_OptWindSpeed", "Wind Speed"), Text("$FusionHUD_OptStatus_sWindSpeed_Help", "The wind speed around you from Nuclear Winter, or any mod, beside the needs meters. Automatic: shown unless HUDFramework is installed, which needs mods use for widgets of their own."),
+                 "auto", autoOnOff),
+            Pick("Status", "sTemperatureUnits", Text("$FusionHUD_OptTemperatureUnits", "Temperature and Wind Units"), Text("$FusionHUD_OptStatus_sTemperatureUnits_Help", "Imperial: °F and mph. Metric: °C and km/h. Automatic follows Nuclear Winter's own setting, imperial without it."),
+                 "auto", temperatureUnits),
             Toggle("Status", "bDotIcons", Text("$FusionHUD_OptDamageOverTimeIcons", "Damage-over-Time Icons"), Text("$FusionHUD_OptStatus_bDotIcons_Help", "Fire, poison, bleed, radiation and cryo icons beside your health bar and the target's while they burn you or it, as in Fallout 76."), true),
             Toggle("Status", "bHealthBarSegments", Text("$FusionHUD_OptHealthBarSegments", "Health Bar Segments"), Text("$FusionHUD_OptStatus_bHealthBarSegments_Help", "Fallout 76 styles: dark lines split the health bar into five parts. Off: a plain bar."), true),
             Toggle("Status", "bEdgeHitFlash", Text("$FusionHUD_OptScreenEdgeHitFlash", "Screen-Edge Hit Flash"), Text("$FusionHUD_OptStatus_bEdgeHitFlash_Help", "When you are hit, the screen edge on the attacker's side flashes red, as in Fallout 76. Fallout 4's own direction arcs stay."), true),
             Toggle("Status", "bStockWidgets", Text("$FusionHUD_OptLimbAndPowerWarnings", "Limb and Power Warnings in Style"), Text("$FusionHUD_OptStatus_bStockWidgets_Help", "Fallout 4's crippled-limb Vault Boy takes the style's colour, and the power armor no-power warning shows as a plate in the style's look. Off: Fallout 4's own."), true),
-            Toggle("Status", "bCarryWeightAlways", Text("$FusionHUD_OptCarryWeightAlways", "Carry Weight Outside Survival"), Text("$FusionHUD_OptStatus_bCarryWeightAlways_Help", "Your carry weight and limit by the bottom-right meters in every difficulty. Off: only where hunger and thirst show (Survival or a needs mod)."), false),
+            Toggle("Status", "bCarryWeightAlways", Text("$FusionHUD_OptCarryWeightAlways", "Carry Weight Outside Survival"), Text("$FusionHUD_OptStatus_bCarryWeightAlways_Help", "Your carry weight and limit by the bottom-right meters in every difficulty. Off: only in Survival or with a needs mod other than Tales from Appalachia."), false),
+            Link("ContextualHUD", "sCarryWeight", Text("$FusionHUD_OptCarryWeight", "Carry Weight")),
             Float("Status", "fCarryWeightWarning", Text("$FusionHUD_OptCarryWeightWarning", "Carry Weight Warning %"), Text("$FusionHUD_OptStatus_fCarryWeightWarning_Help", "The carry weight turns yellow from this share of your limit, and red once you are over it."), "90", 1, 100, 1, Applies::Live),
             Float("Status", "fLimbFigureSeconds", Text("$FusionHUD_OptLimbFigureSeconds", "Hide Crippled-Limb Vault Boy After"), Text("$FusionHUD_OptStatus_fLimbFigureSeconds_Help", "Seconds the crippled-limb Vault Boy stays up while a limb stays crippled; it comes back when another limb is crippled or healed. 0: Fallout 4's own, up until every limb is healed."), "0", 0, 60, 1, Applies::Live),
         };
         constexpr std::array immersion{
             Toggle("Status", "bHideAmmo", Text("$FusionHUD_OptHideAmmoCounter", "Hide Ammo Counter"), Text("$FusionHUD_OptStatus_bHideAmmo_Help", "Immersion: never show the clip and reserve numbers."), false),
             Toggle("Status", "bHideGrenades", Text("$FusionHUD_OptHideGrenadeCounter", "Hide Grenade Counter"), Text("$FusionHUD_OptStatus_bHideGrenades_Help", "Immersion: never show the grenade or mine count."), false),
-            Toggle("Status", "bHideNeeds", Text("$FusionHUD_OptHideHungerThirstAndSleep", "Hide Hunger, Thirst and Sleep"), Text("$FusionHUD_OptStatus_bHideNeeds_Help2", "Immersion: never show the hunger, thirst and sleep meters."), false),
+            Toggle("Status", "bHideNeeds", Text("$FusionHUD_OptHideNeeds", "Hide Needs Meters"), Text("$FusionHUD_OptStatus_bHideNeeds_Help5", "Immersion: never show the hunger, thirst, sleep and hygiene meters or the temperature and wind readouts."), false),
         };
         // Keys follow contextual::kKeys; the master's off is Always.
         constexpr std::array contextualMaster{
@@ -149,7 +160,7 @@ namespace fusionhud::config {
                  contextualModes),
             Pick("ContextualHUD", "sGrenades", Text("$FusionHUD_OptGrenadeCounter", "Grenade Counter"), Text("$FusionHUD_OptContextualHUD_sGrenades_Help", "Contextual: shows when the grenade count changes or you draw a weapon."),
                  "contextual", contextualModes),
-            Pick("ContextualHUD", "sNeeds", Text("$FusionHUD_OptHungerThirstAndSleep", "Hunger, Thirst and Sleep"), Text("$FusionHUD_OptContextualHUD_sNeeds_Help2", "Contextual: shows after needs change and while one runs low or you are tired."), "contextual",
+            Pick("ContextualHUD", "sNeeds", Text("$FusionHUD_OptNeedsMeters", "Needs Meters"), Text("$FusionHUD_OptContextualHUD_sNeeds_Help2", "Contextual: shows after needs change and while one runs low or you are tired."), "contextual",
                  contextualModes),
             Pick("ContextualHUD", "sCarryWeight", Text("$FusionHUD_OptCarryWeight", "Carry Weight"), Text("$FusionHUD_OptContextualHUD_sCarryWeight_Help", "Contextual: shows after your carry weight changes and while you are near or over your limit."), "contextual",
                  contextualModes),
@@ -202,9 +213,13 @@ namespace fusionhud::config {
             Choice{"none", Text("$FusionHUD_OptCndNone", "Neither")}};
         constexpr std::array conditionStyles{Choice{"bar", Text("$FusionHUD_OptBar", "Bar")}, Choice{"weapon", Text("$FusionHUD_OptWeapon", "Weapon")},
                                              Choice{"nv", Text("$FusionHUD_OptNewVegas", "New Vegas")}};
+        constexpr std::array conditionDirections{Choice{"auto", Text("$FusionHUD_OptAutomatic", "Automatic")}, Choice{"left", Text("$FusionHUD_OptFillFromLeft", "Fill from Left")},
+                                                 Choice{"right", Text("$FusionHUD_OptFillFromRight", "Fill from Right")}};
         constexpr std::array weaponCondition{
             Pick("WeaponCondition", "sStyle", Text("$FusionHUD_OptConditionDisplay", "Condition Display"), Text("$FusionHUD_OptWeaponCondition_sStyle_Help", "Show a bar or a weapon image that darkens as condition drops. New Vegas uses a continuous bar with a threshold notch in the Fallout 3 / New Vegas HUD. Other HUD styles use their normal bar."),
                  "bar", conditionStyles),
+            Pick("WeaponCondition", "sDirection", Text("$FusionHUD_OptConditionDirection", "Condition Bar Direction"), Text("$FusionHUD_OptWeaponCondition_sDirection_Help", "Which end the condition bar fills from, separate from the other bars. Automatic follows the HUD style and Reverse Bar Direction. A weapon picture darkens from the other end."),
+                 "auto", conditionDirections),
             Pick("WeaponCondition", "sLabel", Text("$FusionHUD_OptConditionLabel", "Bar Label"), Text("$FusionHUD_OptConditionLabelHelp", "Choose the icon and text shown with the condition bar."), "style", conditionLabels),
             Toggle("WeaponCondition", "bShowPercent", Text("$FusionHUD_OptCndPercent", "Show Percentage"), Text("$FusionHUD_OptCndPercentHelp", "Show remaining condition, including values above 100%."), false),
             Toggle("WeaponCondition", "bSwapSides", Text("$FusionHUD_OptCndSwap", "Swap Sides"), Text("$FusionHUD_OptCndSwapHelp", "Exchange the positions of the label and percentage without reversing the bar."), false),
@@ -223,6 +238,11 @@ namespace fusionhud::config {
             Pick("Clock", "sTimeFormat", Text("$FusionHUD_OptTimeFormat", "Time Format"), Text("$FusionHUD_OptClock_sTimeFormat_Help", "2:05 PM or 14:05."), "12", clockTimes),
         };
         constexpr std::array clockGroups{Group{Text("$FusionHUD_OptDisplay", "Display"), clockRows}};
+        constexpr std::array deathTrackerRows{
+            Toggle("DeathTracker", "bDeaths", Text("$FusionHUD_OptShowDeaths", "Show Deaths"), Text("$FusionHUD_OptDeathTracker_bDeaths_Help", "Every time your character died, at the left edge of the HUD. Kept per character outside the save, so loading an older save never takes a death back."), false),
+            Toggle("DeathTracker", "bKnockdowns", Text("$FusionHUD_OptShowKnockdowns", "Show Times Knocked Down"), Text("$FusionHUD_OptDeathTracker_bKnockdowns_Help", "Times you went down and waited for a revive. Only a mod that knocks you down counts them, such as B21 Respawn."), false),
+        };
+        constexpr std::array deathTrackerGroups{Group{Text("$FusionHUD_OptDisplay", "Display"), deathTrackerRows}};
         constexpr std::array experienceMaster{
             Toggle("Experience", "bEnabled", Text("$FusionHUD_OptFusionXPBar", "Fusion XP Bar"), Text("$FusionHUD_OptExperience_bEnabled_Help", "Draw XP gains and level-ups in the HUD's style instead of Fallout 4's XP meter."), true),
         };
@@ -276,9 +296,11 @@ namespace fusionhud::config {
         };
         constexpr std::array compassBasics{
             Link("ContextualHUD", "sCompass", Text("$FusionHUD_OptCompass", "Compass")),
-            Toggle("Status", "bLocationIcons", Text("$FusionHUD_OptCompassLocationIcons", "Compass Location Icons"), Text("$FusionHUD_OptStatus_bLocationIcons_Help", "Locations show their map icon on the compass instead of Fallout 3 / New Vegas triangles."), false),
+            Toggle("Status", "bCompassLocationIcons", Text("$FusionHUD_OptCompassLocationIcons", "Compass Location Icons"), Text("$FusionHUD_OptStatus_bLocationIcons_Help", "Locations show their map icon on the compass instead of Fallout 3 / New Vegas triangles."), true),
             Pick("Status", "sDistanceUnits", Text("$FusionHUD_OptDistanceUnits", "Distance Units"), Text("$FusionHUD_OptStatus_sDistanceUnits_Help", "How compass and world marker distances read: metres, feet and miles, or game units."),
                  "metric", distanceUnits),
+            Toggle("Compass", "bShowDistances", Text("$FusionHUD_OptShowDistances", "Show Distances"),
+                   Text("$FusionHUD_OptCompass_bShowDistances_Help", "Distances on the compass: quest, location, enemy, power armor, corpse and mod markers (such as vehicles). Off hides every one, with or without Advanced Compass."), true),
         };
         constexpr std::array advancedCompassGroups{Group{Text("$FusionHUD_OptCompass", "Compass"), compassBasics, true},
                                                    Group{Text("$FusionHUD_OptLabels", "Labels"), compassLabels}, Group{Text("$FusionHUD_OptHeightArrows", "Height Arrows"), compassHeight},
@@ -331,14 +353,22 @@ namespace fusionhud::config {
             Toggle("DamageNumbers", "bEnabled", Text("$FusionHUD_OptFloatingDamageNumbers", "Floating Damage Numbers"), Text("$FusionHUD_OptDamageNumbers_bEnabled_Help", "Show the health damage of each hit as a number."), true),
         };
         constexpr std::array damageColors{Choice{"hud", Text("$FusionHUD_OptHUDColor", "HUD Color")}, Choice{"red", Text("$FusionHUD_OptRed", "Red")}};
+        constexpr std::array damageAnimations{Choice{"style", Text("$FusionHUD_OptDamageAnimStyle", "Style Default")}, Choice{"bounce", Text("$FusionHUD_OptBounce", "Bounce")}};
         constexpr std::array damageNumbers{
             Pick("DamageNumbers", "sColor", Text("$FusionHUD_OptDamageNumberColor", "Damage Number Color"), Text("$FusionHUD_OptDamageNumbers_sColor_Help", "The numbers in your HUD colour or the game's warning red."), "hud", damageColors),
+            Float("DamageNumbers", "fScale", Text("$FusionHUD_OptDamageNumberSize", "Damage Number Size"), Text("$FusionHUD_OptDamageNumbers_fScale_Help", "How big the numbers are. 1.0 is the style's own size."), "1", 0.5, 3, 0.1, Applies::Live),
+            Pick("DamageNumbers", "sAnimation", Text("$FusionHUD_OptDamageNumberAnimation", "Damage Number Animation"), Text("$FusionHUD_OptDamageNumbers_sAnimation_Help", "Style Default keeps the style's own. Bounce throws each number off the hit to one side, where it arcs and falls away."), "style", damageAnimations),
         };
         constexpr std::array damageGroups{Group{Text("$FusionHUD_OptDamageNumbers", "Damage Numbers"), damageNumbers}};
         constexpr std::array floatingHealthbars{
             Toggle("Healthbars", "bEnemies", Text("$FusionHUD_OptShowOnEnemies", "Show on Enemies"), Text("$FusionHUD_OptHealthbars_bEnemies_Help", "Floating health, name, level and stars over visible enemies."), false),
             Toggle("Healthbars", "bAllies", Text("$FusionHUD_OptShowOnAllies", "Show on Allies"), Text("$FusionHUD_OptHealthbars_bAllies_Help", "Floating healthbars for companions, teammates and settlers."), false),
             Toggle("Healthbars", "bNeutrals", Text("$FusionHUD_OptShowOnNeutral", "Show on Neutral"), Text("$FusionHUD_OptHealthbars_bNeutrals_Help", "Floating healthbars for other non-hostile actors. Hides the top target bar while enabled."), false),
+            Toggle("Healthbars", "bOnlyAfterDamage", Text("$FusionHUD_OptOnlyAfterDamage", "Only After Damage"),
+                   Text("$FusionHUD_OptHealthbars_bOnlyAfterDamage_Help", "A bar appears only once you or your allies hurt that actor, or an ally is hurt, and hides again when it is back to full health and out of combat."),
+                   false),
+            Toggle("Healthbars", "bUppercaseNames", Text("$FusionHUD_OptUppercaseNames", "Names in Capitals"),
+                   Text("$FusionHUD_OptHealthbars_bUppercaseNames_Help", "Names over floating healthbars in capital letters, in any language that has them."), false),
         };
         constexpr std::array healthbarColors{
             Toggle("Healthbars", "bTeamColor", Text("$FusionHUD_OptUseTeamColor", "Use Team Color"), Text("$FusionHUD_OptHealthbars_bTeamColor_Help", "Use a dedicated healthbar color for the player's team."), false),
@@ -378,6 +408,7 @@ namespace fusionhud::config {
             Toggle("QuickLoot", "bPinQuestItems", Text("$FusionHUD_OptQuickLootPinQuestItems", "Quest Items First"), Text("$FusionHUD_OptQuickLoot_bPinQuestItems_Help", "Quest items lead the quick-loot list, whatever the sort order."), true),
             Toggle("QuickLoot", "bPinLegendary", Text("$FusionHUD_OptQuickLootPinLegendary", "Legendary Items First"), Text("$FusionHUD_OptQuickLoot_bPinLegendary_Help", "Legendary items follow quest items at the top of the quick-loot list."), true),
             Toggle("QuickLoot", "bPinCaps", Text("$FusionHUD_OptQuickLootPinCaps", "Bottle Caps First"), Text("$FusionHUD_OptQuickLoot_bPinCaps_Help", "Bottle caps follow quest and legendary items, before everything else."), true),
+            Toggle("QuickLoot", "bPinAmmo", Text("$FusionHUD_OptQuickLootPinAmmo", "Ammo First"), Text("$FusionHUD_OptQuickLoot_bPinAmmo_Help", "Ammo leads the quick-loot list, after quest items, legendary items and caps when those come first."), false),
         };
         constexpr std::array quickLootLists{
             Toggle("QuickLoot", "bListEnhancements", Text("$FusionHUD_OptSortingSearchAndColumns", "Sorting, Search and Columns"), Text("$FusionHUD_OptQuickLoot_bListEnhancements_Help", "Quick loot's order, search and columns."), true, Applies::NextUse),
@@ -475,6 +506,9 @@ namespace fusionhud::config {
                    true),
             Toggle("ItemLists", "bItemLocks", Text("$FusionHUD_OptItemLocks", "Item Locks"), Text("$FusionHUD_OptItemLists_bItemLocks_Help", "Lock your own items in the Pip-Boy, Inspect or a trade (L, rebindable on the Keybindings page). A locked item shows a padlock and can't be sold, stored, dropped or scrapped until you unlock it. Off, locks are kept but ignored."),
                    true),
+            Toggle("ItemLists", "bShownWeight", Text("$FusionHUD_OptShownWeight", "Shown Weight"),
+                   Text("$FusionHUD_OptItemLists_bShownWeight_Help", "SHOWN WT under the Pip-Boy, container, trade and choice lists: the weight of the items the list shows."),
+                   true),
         };
         constexpr Words kColumnHelp = Text("$FusionHUD_OptItemLists_bColumn_Help", "This column in every item list. Off, it leaves the headings, the column pages and the sort cycle; an order already set to it still sorts.");
         constexpr std::array itemListColumns{
@@ -544,7 +578,7 @@ namespace fusionhud::config {
         };
         constexpr std::array itemSorterRows{
             Toggle("ItemSorter", "bShowTags", Text("$FusionHUD_OptShowTags", "Show Tags"), Text("$FusionHUD_OptItemSorter_bShowTags_Help", "Keep the [Tag] in front of item names."), false, Applies::NextUse),
-            Toggle("ItemSorter", "bCategorySort", Text("$FusionHUD_OptGroupByCategory", "Group by Category"), Text("$FusionHUD_OptItemSorter_bCategorySort_Help", "Lists keep each FIS category together, in FIS's order; the chosen column sorts inside each."),
+            Toggle("ItemSorter", "bCategorySort", Text("$FusionHUD_OptGroupByCategory", "Group by Category"), Text("$FusionHUD_OptItemSorter_bCategorySort_Help", "Lists keep each FIS category together, in FIS's order. Sorting by a number column (weight, value, damage ...) sorts the whole list instead."),
                    true, Applies::NextUse),
             Toggle("ItemSorter", "bAutoTag", Text("$FusionHUD_OptTagUntaggedItems", "Tag Untagged Items"), Text("$FusionHUD_OptItemSorter_bAutoTag_Help", "With FIS installed but no naming plugin (its Light mode), items are tagged from FIS's own rule files, in the game's language."),
                    true, Applies::NextUse),
@@ -579,7 +613,16 @@ namespace fusionhud::config {
             Toggle("PipboyList", "bKeyring", Text("$FusionHUD_Keyring", "Keyring"), Text("$FusionHUD_OptPipboyList_bKeyring_Help", "Keys fold into one Keyring row in the Pip-Boy's item list; select it to open or close it. Works with the game's own list too. With the item list's Folders on, keys go in the Keys folder instead."),
                    true, Applies::NextUse),
         };
+        constexpr std::array pipboyListCondition{
+            Toggle("PipboyList", "bPaperDollCondition", Text("$FusionHUD_OptPaperDollCondition", "Paperdoll Condition"), Text("$FusionHUD_OptPipboyList_bPaperDollCondition_Help", "A condition mod's CND as a bar by each resist number on the INV page's paperdoll: the lowest of the worn pieces covering that body part."),
+                   true),
+            Toggle("PipboyList", "bConditionNumbers", Text("$FusionHUD_OptConditionNumbers", "Condition Numbers"), Text("$FusionHUD_OptPipboyList_bConditionNumbers_Help", "The condition in percent inside the Pip-Boy's condition bars: the selected item's and the paperdoll's."),
+                   false),
+            Pick("PipboyList", "sConditionDirection", Text("$FusionHUD_OptConditionDirection", "Condition Bar Direction"), Text("$FusionHUD_OptPipboyList_sConditionDirection_Help", "Which end the Pip-Boy's condition bars fill from: the selected item's and the paperdoll's. Automatic follows Reverse Bar Direction."),
+                 "auto", conditionDirections),
+        };
         constexpr std::array pipboyListGroups{Group{Text("$FusionHUD_OptKeys", "Keys"), pipboyListKeys, true},
+                                              Group{Text("$FusionHUD_OptCondition", "Condition"), pipboyListCondition, true},
                                               Group{Text("$FusionHUD_OptFolders", "Folders"), pipboyListFolders},
                                               Group{Text("$FusionHUD_OptSharedListOptions", "Shared List Options"), pipboyListLinks, true}};
         constexpr std::array readTrackingMaster{
@@ -591,8 +634,8 @@ namespace fusionhud::config {
             Setting{"ReadTracking", "sMarkedSuffix", Text("$FusionHUD_OptPinnedSuffix", "Pinned Suffix"), Text("$FusionHUD_OptReadTracking_sMarkedSuffix_Help", "Added after a pinned item's name. A pinned item stays bright and reading it never marks it read."), Kind::Text, " (Pinned)"},
         };
         constexpr std::array readTrackingKeys{
-            Chord("ReadTracking", "sToggleKey", Text("$FusionHUD_OptReadUnreadKey", "Read / Unread Key"), Text("$FusionHUD_OptReadTracking_sToggleKey_Help", "Marks the selected note, holotape or book read or unread. View + LB on a pad."), "78,0"),
-            Chord("ReadTracking", "sMarkKey", Text("$FusionHUD_OptPinKey", "Pin Key"), Text("$FusionHUD_OptReadTracking_sMarkKey_Help", "Pins the selected note, holotape or book, for config holotapes and notes that repeat: it stays bright and reading it never marks it read. View + RB on a pad."), "78,1"),
+            Hotkey("readToggleKey", Text("$FusionHUD_OptReadUnreadKey", "Read / Unread Key"), Text("$FusionHUD_OptReadTracking_sToggleKey_Help", "Marks the selected note, holotape or book read or unread. View + LB on a pad.")),
+            Hotkey("readMarkKey", Text("$FusionHUD_OptPinKey", "Pin Key"), Text("$FusionHUD_OptReadTracking_sMarkKey_Help", "Pins the selected note, holotape or book, for config holotapes and notes that repeat: it stays bright and reading it never marks it read. View + RB on a pad.")),
         };
         constexpr std::array readTrackingGroups{Group{Text("$FusionHUD_OptRows", "Rows"), readTrackingRows}, Group{Text("$FusionHUD_OptKeys", "Keys"), readTrackingKeys}};
         constexpr std::array inspectCardMaster{
@@ -617,7 +660,7 @@ namespace fusionhud::config {
             Float("QuickBoy", "fScale", Text("$FusionHUD_OptQuickBoySize", "Quick-Boy Size"), Text("$FusionHUD_OptQuickBoy_fScale_Help", "1.0 is the screen's own size, up to 1.5. Check the edges for clipping."), "1.0",
                   0.75, 1.5, 0.05, Applies::NextUse),
             Toggle("QuickBoy", "bPadSwitchesView", Text("$FusionHUD_OptPadSwitchesView", "View Button Switches View"), Text("$FusionHUD_OptQuickBoy_bPadSwitchesView_Help", "A tap of View switches between the arm Pip-Boy and Quick-Boy while the Pip-Boy has focus. Turn off if another mod uses View."), true),
-            Bind("QuickBoy", "sViewKey", Text("$FusionHUD_OptSwitchPipBoyView", "Switch Pip-Boy View"), Text("$FusionHUD_OptQuickBoy_sViewKey_Help", "Only while the Pip-Boy has focus."), "122,0"),
+            Hotkey("quickBoyViewKey", Text("$FusionHUD_OptSwitchPipBoyView", "Switch Pip-Boy View"), Text("$FusionHUD_OptQuickBoy_sViewKey_Help", "Only while the Pip-Boy has focus.")),
         };
         constexpr std::array quickBoyColors{Choice{"0", Text("$FusionHUD_OptMatchPipBoy", "Match Pip-Boy")}, Choice{"2", Text("$FusionHUD_OptMatchHUD", "Match HUD")}, Choice{"1", Text("$FusionHUD_OptOwnColor", "Own Color")}};
         constexpr std::array quickBoyLook{
@@ -627,6 +670,7 @@ namespace fusionhud::config {
             Color("QuickBoy", "iColor", Text("$FusionHUD_OptOwnColor", "Own Color"), Text("$FusionHUD_OptQuickBoy_iColor_Help", "Used when Quick-Boy Color is Own Color; picking a color selects it."), "FFB542",
                   "iColorMode=1"),
             Toggle("QuickBoy", "bCrtEffect", Text("$FusionHUD_OptQuickBoyCrtEffect", "Quick-Boy Pip-Boy Effects"), Text("$FusionHUD_OptQuickBoy_bCrtEffect_Help", "The arm Pip-Boy's scanlines, glow, flicker and picture rolls on Quick-Boy, whatever Pip-Boy Screen Effects is set to."), false, Applies::NextUse),
+            Toggle("QuickBoy", "bPowerArmorLook", Text("$FusionHUD_OptQuickBoyPowerArmorLook", "Power Armor Look"), Text("$FusionHUD_OptQuickBoy_bPowerArmorLook_Help", "Quick-Boy looks like the power armor Pip-Boy, in or out of power armor: Match Pip-Boy takes the power armor colour, and Quick-Boy Pip-Boy Effects drops the scanlines."), false, Applies::NextUse),
         };
         constexpr std::array quickBoyGroups{Group{Text("$FusionHUD_OptView", "View"), quickBoyView}, Group{Text("$FusionHUD_OptLook", "Look"), quickBoyLook}};
 
@@ -636,15 +680,21 @@ namespace fusionhud::config {
         };
         constexpr std::array favoritesLayouts{Choice{"standard", Text("$FusionHUD_OptStandard", "Standard")}, Choice{"wheel", Text("$FusionHUD_OptWheel", "Wheel")}};
         constexpr std::array wheelCounts{Choice{"1", Text("$FusionHUD_OptOne", "One")}, Choice{"4", Text("$FusionHUD_OptFour", "Four")}, Choice{"6", Text("$FusionHUD_OptSix", "Six")}, Choice{"8", Text("$FusionHUD_OptEight", "Eight")}};
+        constexpr std::array favoritesTimes{Choice{"pause", Text("$FusionHUD_OptPause", "Pause")}, Choice{"slow", Text("$FusionHUD_OptSlowTime", "Slow Time")},
+                                            Choice{"run", Text("$FusionHUD_OptKeepRunning", "Keep Running")}};
         constexpr std::array favorites{
             Pick("Favorites", "sLayout", Text("$FusionHUD_OptFavoritesLayout", "Favorites Layout"), Text("$FusionHUD_OptFavorites_sLayout_Help", "A favorites wheel with several named wheels, or the style's own favorites menu."),
                    "wheel", favoritesLayouts),
             Pick("Favorites", "sWheels", Text("$FusionHUD_OptWheelCount", "Wheel Count"), Text("$FusionHUD_OptFavorites_sWheels_Help", "How many named wheels the Wheel layout keeps, each with twelve slots."),
                    "4", wheelCounts),
-            Toggle("Favorites", "bPause", Text("$FusionHUD_OptPauseWhileOpen", "Pause While Open"), Text("$FusionHUD_OptFavorites_bPause_Help", "Pause the game while the favorites menu is open."),
-                   true, Applies::NextUse),
+            Pick("Favorites", "sTime", Text("$FusionHUD_OptTimeWhileOpen", "Time While Open"),
+                 Text("$FusionHUD_OptFavorites_sTime_Help", "While the favorites menu is open, the game pauses, slows to V.A.T.S. speed, or keeps running."), "pause",
+                 favoritesTimes),
             Toggle("Favorites", "bMouseCursor", Text("$FusionHUD_OptFavoritesMouseCursor", "Mouse Cursor"), Text("$FusionHUD_OptFavorites_bMouseCursor_Help", "Point at a favorite with a free mouse cursor and left click to use it."),
                    false, Applies::NextUse),
+            Toggle("Favorites", "bHoldToSelect", Text("$FusionHUD_OptHoldToSelect", "Hold to Select"),
+                   Text("$FusionHUD_OptFavorites_bHoldToSelect_Help", "Hold the favorites key to open the menu, highlight a favorite and let go to use it; letting go with nothing highlighted just closes it. A tap opens the menu as before."),
+                   false),
         };
         constexpr std::array favoritesGroups{Group{Text("$FusionHUD_OptLayout", "Layout"), favorites}};
         constexpr std::array dialogueMaster{
@@ -659,8 +709,8 @@ namespace fusionhud::config {
         constexpr std::array dialogueHistory{
             Toggle("Dialogue", "bHistory", Text("$FusionHUD_OptDialogueHistory", "Dialogue History"),
                    Text("$FusionHUD_OptDialogue_bHistory_Help", "A key shows the lines said earlier in your conversations beside the options. Page Up / Page Down, the mouse wheel or LB / RB scroll it."), true),
-            Chord("Dialogue", "sHistoryKey", Text("$FusionHUD_OptHistoryKey", "History Key"),
-                  Text("$FusionHUD_OptDialogue_sHistoryKey_Help", "Shows or hides the dialogue history. A gamepad uses a right stick click."), "72,0"),
+            Hotkey("dialogueHistoryKey", Text("$FusionHUD_OptHistoryKey", "History Key"),
+                  Text("$FusionHUD_OptDialogue_sHistoryKey_Help", "Shows or hides the dialogue history. A right stick click on a controller unless you change it.")),
         };
         constexpr std::array dialogueGroups{Group{Text("$FusionHUD_OptLayout", "Layout"), dialogue}, Group{Text("$FusionHUD_OptHistory", "History"), dialogueHistory}};
         constexpr std::array booksMaster{
@@ -677,7 +727,9 @@ namespace fusionhud::config {
             Pick("SleepWait", "sDayDial", Text("$FusionHUD_OptDayDial", "Day Dial"), Text("$FusionHUD_OptSleepWait_sDayDial_Help", "The sun and moon dial above the menu, as a half or full circle."),
                  "auto", dayDials),
         };
-        constexpr std::array sleepWaitGroups{Group{Text("$FusionHUD_OptSleepWait", "Sleep / Wait"), sleepWait}};
+        constexpr std::array waitKey{Hotkey("waitKey", Text("$FusionHUD_OptWaitKey", "Wait Key"),
+                                            Text("$FusionHUD_OptWaitKey_Help", "Opens the game's Wait menu where you stand, no chair needed. Not set until you pick a key. The game still refuses when it would in a chair, such as with enemies nearby."))};
+        constexpr std::array sleepWaitGroups{Group{Text("$FusionHUD_OptSleepWait", "Sleep / Wait"), sleepWait}, Group{Text("$FusionHUD_OptKey", "Key"), waitKey, true}};
         constexpr std::array looksMenuMaster{
             Toggle("LooksMenu", "bEnabled", Text("$FusionHUD_OptLooksMenu", "Character Creation"), Text("$FusionHUD_OptLooksMenu_bEnabled_Help", "Character creation, the barber and the surgeon in the HUD's style."),
                    true, Applies::NextUse),
@@ -715,10 +767,16 @@ namespace fusionhud::config {
                    true, Applies::NextUse),
         };
         constexpr std::array terminalDisplays{Choice{"monitor", Text("$FusionHUD_OptOnTheMonitor", "On the Monitor")}, Choice{"fullscreen", Text("$FusionHUD_OptFullScreen", "Full Screen")}};
+        constexpr std::array terminalColors{Choice{"0", Text("$FusionHUD_OptAutomatic", "Automatic")}, Choice{"1", Text("$FusionHUD_OptOwnColor", "Own Color")}};
         constexpr std::array terminalDisplay{
             Pick("Terminals", "sDisplay", Text("$FusionHUD_OptTerminalDisplay", "Terminal Display"),
                  Text("$FusionHUD_OptTerminals_sDisplay_Help", "On the terminal's own screen, in your Pip-Boy colour, or flat over the whole screen in the HUD colour."),
                  "monitor", terminalDisplays),
+            Pick("Terminals", "iColorMode", Text("$FusionHUD_OptTerminalColor", "Terminal Color"),
+                 Text("$FusionHUD_OptTerminals_iColorMode_Help", "Automatic is your Pip-Boy's color on the terminal's own screen and on the Pip-Boy, and the HUD's in full screen. Own Color is one color for every terminal."),
+                 "0", terminalColors),
+            Color("Terminals", "iColor", Text("$FusionHUD_OptOwnColor", "Own Color"), Text("$FusionHUD_OptTerminals_iColor_Help", "Used when Terminal Color is Own Color; picking a color selects it."), "12FF15",
+                  "iColorMode=1"),
             Toggle("Terminals", "bScreenEffect", Text("$FusionHUD_OptTerminalScreenEffect", "Screen Effect"),
                    Text("$FusionHUD_OptTerminals_bScreenEffect_Help", "On the monitor: the terminal's scanlines, flicker and Pip-Boy tint. Off draws a clean screen in the HUD colour."),
                    true, Applies::NextUse),
@@ -736,10 +794,11 @@ namespace fusionhud::config {
                    true, Applies::NextUse),
             Toggle("Workshop", "bBuildCameraFastToggle", Text("$FusionHUD_OptBuildCameraFastToggle", "Toggle Camera Speed"), Text("$FusionHUD_OptWorkshop_bBuildCameraFastToggle_Help", "Press Sprint (D-pad right on a pad) once to fly fast and again to slow down. Off: fast only while you hold it."),
                    true, Applies::NextUse),
-            Bind("Workshop", "sBuildCameraKey", Text("$FusionHUD_OptToggleBuildCamera", "Toggle Build Camera"), Text("$FusionHUD_OptWorkshop_sBuildCameraKey_Help", "Besides V, while building."), "119,0"),
-            Bind("Workshop", "sBuildSkyCameraKey", Text("$FusionHUD_OptOverheadBuildCamera", "Overhead Build Camera"), Text("$FusionHUD_OptWorkshop_sBuildSkyCameraKey_Help", "Look down from inside the build area."), "120,0"),
-            Bind("Workshop", "sBuildCameraControlsKey", Text("$FusionHUD_OptBuildCameraMenuControls", "Build Camera / Menu Controls"), Text("$FusionHUD_OptWorkshop_sBuildCameraControlsKey_Help", "Keep the free camera in place while browsing the build menu."), "121,0"),
+            Hotkey("buildCameraKey", Text("$FusionHUD_OptToggleBuildCamera", "Toggle Build Camera"), Text("$FusionHUD_OptWorkshop_sBuildCameraKey_Help", "Besides V, while building.")),
+            Hotkey("buildSkyCameraKey", Text("$FusionHUD_OptOverheadBuildCamera", "Overhead Build Camera"), Text("$FusionHUD_OptWorkshop_sBuildSkyCameraKey_Help", "Look down from inside the build area.")),
+            Hotkey("buildCameraControlsKey", Text("$FusionHUD_OptBuildCameraMenuControls", "Build Camera / Menu Controls"), Text("$FusionHUD_OptWorkshop_sBuildCameraControlsKey_Help", "Keep the free camera in place while browsing the build menu.")),
         };
+        constexpr std::array placementModes{Choice{"snap", Text("$FusionHUD_PlacementSnap", "Snap")}, Choice{"collide", Text("$FusionHUD_PlacementCollide", "Collide")}, Choice{"free", Text("$FusionHUD_PlacementFree", "Free")}};
         constexpr std::array workshopStyle{
             Toggle("Workshop", "bFo76Style", Text("$FusionHUD_OptFO76BuildMenu", "FO76 Build Menu in Every Style"), Text("$FusionHUD_OptWorkshop_bFo76Style_Help", "Off: the build menu is drawn in your HUD style, so with a Fallout 76 style nothing changes. For Fallout 4's own build menu, turn off Workshop Menu."),
                    true, Applies::NextUse),
@@ -752,22 +811,26 @@ namespace fusionhud::config {
                    true, Applies::Live),
             Float("Workshop", "fMaxGrabDistance", Text("$FusionHUD_OptMaxGrabDistance", "Held Object Reach"), Text("$FusionHUD_OptWorkshop_fMaxGrabDistance_Help", "How far the mouse wheel or the left stick pushes a held object away, in game units. Fallout 4 stops at 750; the build area still limits it."),
                   "6144", 1024, 16384, 512, Applies::NextUse),
-            Bind("Workshop", "sPlacementKey", Text("$FusionHUD_OptCyclePlacement", "Placement Mode"),
-                 Text("$FusionHUD_OptWorkshop_sPlacementKey_Help", "While placing or holding an object, cycles Snap (Fallout 4's rules), Collide (no snapping, must-snap waived) and Free (no snapping; floating, clipping, unsupported, terrain, water and overlap waived inside the build area). X on a pad. Back to Snap when you leave the workshop."),
-                 "82,0"),
+            Pick("Workshop", "sPlacementMode", Text("$FusionHUD_OptPlacementMode", "Placement Mode"),
+                 Text("$FusionHUD_OptWorkshop_sPlacementMode_Help", "Snap, Collide or Free while you place or hold an object. Cycle Placement Mode changes it as you build; it is saved, so it holds in every workshop and after a restart."),
+                 "snap", placementModes),
+            Hotkey("placementCycleKey", Text("$FusionHUD_OptCyclePlacement", "Cycle Placement Mode"),
+                 Text("$FusionHUD_OptWorkshop_sPlacementKey_Help", "While placing or holding an object, cycles Snap (Fallout 4's rules), Collide (no snapping, must-snap waived) and Free (no snapping; floating, clipping, unsupported, terrain, water and overlap waived inside the build area). X on a pad. The mode is kept when you leave the workshop and saved.")),
             Toggle("Workshop", "bUndo", Text("$FusionHUD_OptUndo", "Undo / Redo"),
                    Text("$FusionHUD_OptWorkshop_bUndo_Help", "Undo and redo what you built, moved, rotated, scrapped or stored in this settlement, up to 200 steps, until you load a game. Undoing a scrap builds the object again and charges its cost again; wires can't come back."),
                    false, Applies::NextUse),
-            Bind("Workshop", "sUndoKey", Text("$FusionHUD_OptUndoKey", "Undo"), Text("$FusionHUD_OptWorkshop_sUndoKey_Help", "In workshop mode."), "90,0"),
-            Bind("Workshop", "sRedoKey", Text("$FusionHUD_OptRedoKey", "Redo"), Text("$FusionHUD_OptWorkshop_sRedoKey_Help", "In workshop mode."), "89,0"),
+            Hotkey("workshopUndoKey", Text("$FusionHUD_OptUndoKey", "Undo"), Text("$FusionHUD_OptWorkshop_sUndoKey_Help", "In workshop mode.")),
+            Hotkey("workshopRedoKey", Text("$FusionHUD_OptRedoKey", "Redo"), Text("$FusionHUD_OptWorkshop_sRedoKey_Help", "In workshop mode.")),
             Toggle("Workshop", "bLayers", Text("$FusionHUD_OptLayers", "Layers"),
                    Text("$FusionHUD_OptWorkshop_bLayers_Help", "Modify gets LAYERS: up to 15 named layers per settlement. What you build or move joins the active one; a layer can be highlighted, hidden while you build and renamed. Kept in the save."),
                    false, Applies::NextUse),
             Toggle("Workshop", "bClone", Text("$FusionHUD_OptClone", "Clone Objects"),
                    Text("$FusionHUD_OptWorkshop_bClone_Help", "In Modify, a key copies the object you hold or look at."), false, Applies::Live),
-            Bind("Workshop", "sCloneKey", Text("$FusionHUD_OptCloneKey", "Clone"),
-                 Text("$FusionHUD_OptWorkshop_sCloneKey_Help", "In Modify, copies the object you hold or look at: a held object is dropped where it is, then you hold a new one of the same kind, turned the same way, to place at its cost."),
-                 "67,0"),
+            Hotkey("workshopCloneKey", Text("$FusionHUD_OptCloneKey", "Clone"),
+                 Text("$FusionHUD_OptWorkshop_sCloneKey_Help", "In Modify, copies the object you hold or look at: a held object is dropped where it is, then you hold a new one of the same kind, turned the same way, to place at its cost.")),
+            Toggle("Workshop", "bCleanWorkshop", Text("$FusionHUD_CleanWorkshop", "Clean Workshop"),
+                   Text("$FusionHUD_OptWorkshop_bCleanWorkshop_Help", "Options gets Clean Workshop at a settlement: after asking, it scraps everything in the build area you could scrap by hand. It can't be undone and clears the undo history."),
+                   true, Applies::Live),
         };
         constexpr std::array workshopSession{
             Toggle("Workshop", "bFreeBuild", Text("$FusionHUD_OptFreeBuild", "Free Build"),
@@ -830,7 +893,7 @@ namespace fusionhud::config {
                    Text("$FusionHUD_OptWorkbench_bCraftableOnly_Help", "Mod and recipe lists start each visit with only what you can build now. Q, or View on a pad, switches it for the rest of the session."),
                    false, Applies::Live),
             Int("Workbench", "iPerkCards", Text("$FusionHUD_PerkCards", "Perk Cards"),
-                Text("$FusionHUD_OptWorkbench_iPerkCards_Help", "How many required-perk cards the highlighted mod shows, 2 to 8; Fallout 4 shows 2."), "4", 2, 8, Applies::Live),
+                Text("$FusionHUD_OptWorkbench_iPerkCards_Help", "How many required-perk cards the highlighted mod shows, 2 to 8; Fallout 4 shows 2."), "6", 2, 8, Applies::Live),
             Toggle("Workbench", "bModSubtitles", Text("$FusionHUD_OptModDescriptions", "Descriptions Under Mod Names"),
                    Text("$FusionHUD_OptWorkbench_bModSubtitles_Help", "Each mod's description as a dim line under its name at weapon, armor, power armor and robot benches."),
                    true, Applies::Live),
@@ -892,7 +955,22 @@ namespace fusionhud::config {
                    Text("$FusionHUD_OptMessageBoxes_bScrollBody_Help", "A message too long for its box scrolls with Page Up / Down, the right stick or the wheel, with a scroll bar. Off cuts it at the box's edge."),
                    true, Applies::NextUse),
         };
-        constexpr std::array messageBoxGroups{Group{Text("$FusionHUD_OptMessageBoxes", "Message Boxes"), messageBoxes}};
+        constexpr std::array quickConfirm{
+            Toggle("MessageBoxes", "bQuickConfirm", Text("$FusionHUD_OptQuickConfirm", "Quick Confirm"),
+                   Text("$FusionHUD_OptMessageBoxes_bQuickConfirm_Help", "Buying, selling, crafting, adding mods and scrapping go through at once, without an \"are you sure\" box. Quantity sliders still ask how many. Legendary or favorited items, objects holding items, stealing and other mods' boxes still ask."),
+                   false),
+            Toggle("MessageBoxes", "bQuickConfirmTrading", Text("$FusionHUD_OptQuickConfirmTrading", "Trading and Take All"),
+                   Text("$FusionHUD_OptMessageBoxes_bQuickConfirmTrading_Help", "Buying, selling, completing a trade and taking everything from a container. A trade that would leave you short or give caps away still asks."),
+                   true),
+            Toggle("MessageBoxes", "bQuickConfirmWorkbench", Text("$FusionHUD_OptQuickConfirmWorkbench", "Workbenches"),
+                   Text("$FusionHUD_OptMessageBoxes_bQuickConfirmWorkbench_Help", "Crafting, cooking, chemistry, adding mods and scrapping an item at a workbench. Legendary, favorited and locked items still ask before they are scrapped."),
+                   true),
+            Toggle("MessageBoxes", "bQuickConfirmWorkshop", Text("$FusionHUD_OptQuickConfirmWorkshop", "Workshop"),
+                   Text("$FusionHUD_OptMessageBoxes_bQuickConfirmWorkshop_Help", "Scrapping, storing and repairing settlement objects. An object with items inside still asks."),
+                   true),
+        };
+        constexpr std::array messageBoxGroups{Group{Text("$FusionHUD_OptMessageBoxes", "Message Boxes"), messageBoxes},
+                                              Group{Text("$FusionHUD_OptQuickConfirm", "Quick Confirm"), quickConfirm, true}};
 
         constexpr std::array messagesMaster{
             Toggle("Notifications", "bEnabled", Text("$FusionHUD_OptFusionMessages", "Fusion Messages"), Text("$FusionHUD_OptNotifications_bEnabled_Help", "Draw HUD messages, objective popups and quest notices in the HUD's style."), true),
@@ -942,7 +1020,7 @@ namespace fusionhud::config {
         constexpr std::array healMaster{
             Toggle("Heal", "bEnabled", Text("$FusionHUD_OptHealHotkey", "Heal Hotkey"), Text("$FusionHUD_OptHeal_bEnabled_Help", "A key (H) and D-pad Right use your best healing item, as in Fallout 76."), true),
         };
-        constexpr std::array healKey{Bind("Heal", "sKey", Text("$FusionHUD_OptHealKey", "Heal Key"), Text("$FusionHUD_OptHeal_sKey_Help", "The keyboard key; a gamepad always uses D-pad Right."), "72,0")};
+        constexpr std::array healKey{Hotkey("healKey", Text("$FusionHUD_OptHealKey", "Heal Key"), Text("$FusionHUD_OptHeal_sKey_Help", "D-pad Right on a controller unless you change it."))};
         constexpr std::array healView{Toggle("Heal", "bPopup", Text("$FusionHUD_OptDPadPopup", "D-Pad Popup"), Text("$FusionHUD_OptHeal_bPopup_Help", "Using the heal key shows a D-pad with the pressed direction lit and how many of the item are left, as in Fallout 76."), true)};
         constexpr std::array aidUseMaster{
             Toggle("AidUse", "bEnabled", Text("$FusionHUD_OptAidUse", "Use Aid Items in the World"), Text("$FusionHUD_OptAidUse_bEnabled_Help", "Looking at food, a drink or another aid item, R (X on a gamepad) takes it and uses one, as R plays a holotape. E still takes it and holding E still grabs it."), true),
@@ -956,6 +1034,7 @@ namespace fusionhud::config {
             Feature{"weapon-condition", "WeaponCondition", Text("$FusionHUD_OptWeaponCondition", "Weapon Condition"), Text("$FusionHUD_OptWeaponCondition_Summary", "The equipped weapon's condition, as a bar or the weapon's own picture."), "hud", weaponConditionMaster, weaponConditionGroups},
             Feature{"xp-bar", "Experience", Text("$FusionHUD_OptXPBar", "XP Bar"), Text("$FusionHUD_OptExperience_Summary", "XP gains and level-ups in the HUD's style."), "hud", experienceMaster, {}},
             Feature{"clock", "Clock", Text("$FusionHUD_OptClock", "Day, Date & Time"), Text("$FusionHUD_OptClock_Summary", "The game's weekday, date and time in an upper corner."), "hud", clockMaster, clockGroups},
+            Feature{"death-tracker", "DeathTracker", Text("$FusionHUD_OptDeathTracker", "Death Tracker"), Text("$FusionHUD_OptDeathTracker_Summary", "How many times your character died, and was knocked down. Move or resize it with Edit HUD Layout."), "hud", {}, deathTrackerGroups},
             Feature{"advanced-compass", "Compass", Text("$FusionHUD_OptCompass", "Compass"), Text("$FusionHUD_OptCompass_Summary", "Distances, labels, height arrows, coloured dots and lootable corpses."), "compass", advancedCompassMaster, advancedCompassGroups, {}, "Compass"},
             Feature{"quest-tracker", "Status", Text("$FusionHUD_OptQuestTracker", "Quest Tracker"), Text("$FusionHUD_OptQuestTracker_Summary", "Objectives on screen, their timers and popups."), "compass", {}, questTrackerGroups},
             Feature{"world-markers", "WorldMarkers", Text("$FusionHUD_OptWorldMarkers", "World Markers"), Text("$FusionHUD_OptWorldMarkers_Summary", "Quest, location, companion and enemy markers in the world."), "compass", worldMarkers, worldMarkerGroups, {}, "World Markers"},
@@ -1020,6 +1099,7 @@ namespace fusionhud::config {
             std::pair<std::string_view, std::string_view>{"xp-bar", "experience level up"},
             std::pair<std::string_view, std::string_view>{"clock", "clock hour calendar day am pm watch"},
             std::pair<std::string_view, std::string_view>{"advanced-compass", "radar"},
+            std::pair<std::string_view, std::string_view>{"Compass/bShowDistances", "hide remove numbers metres meters range radar markers"},
             std::pair<std::string_view, std::string_view>{"quest-tracker", "objectives missions"},
             std::pair<std::string_view, std::string_view>{"world-markers", "objective waypoint floating icons"},
             std::pair<std::string_view, std::string_view>{"WorldMarkers/fQuestDistance", "objective quest marker range far"},
@@ -1028,6 +1108,7 @@ namespace fusionhud::config {
             std::pair<std::string_view, std::string_view>{"Crosshair/sHitMarker", "hitmarker"},
             std::pair<std::string_view, std::string_view>{"damage-numbers", "dmg hit numbers"},
             std::pair<std::string_view, std::string_view>{"floating-healthbars", "enemy hp bar health bar healthbar nameplate"},
+            std::pair<std::string_view, std::string_view>{"Healthbars/bOnlyAfterDamage", "damaged hurt hit combat hide hp health bar healthbar nameplate"},
             std::pair<std::string_view, std::string_view>{"target-panel", "enemy hp resistance"},
             std::pair<std::string_view, std::string_view>{"vats", "vats"},
             std::pair<std::string_view, std::string_view>{"scopes", "sniper aim"},
@@ -1044,6 +1125,7 @@ namespace fusionhud::config {
             std::pair<std::string_view, std::string_view>{"General/bCrtEffect", "crt pipboy pip-boy screen effects fx scanlines scan lines flicker glow retro"},
             std::pair<std::string_view, std::string_view>{"QuickBoy/bCrtEffect", "crt quickboy pipboy pip-boy screen effects fx scanlines scan lines flicker glow retro"},
             std::pair<std::string_view, std::string_view>{"favorites", "favourites quick weapon wheel"},
+            std::pair<std::string_view, std::string_view>{"Favorites/bHoldToSelect", "release let go press tap quick select radial weapon wheel favourites"},
             std::pair<std::string_view, std::string_view>{"dialogue", "dialog conversation"},
             std::pair<std::string_view, std::string_view>{"looks-menu", "looksmenu face appearance"},
             std::pair<std::string_view, std::string_view>{"workshop", "settlement camp build"},
@@ -1118,6 +1200,7 @@ namespace fusionhud::config {
             return out;
         }
         out.assign(hintsOnly.begin(), hintsOnly.end());
+        if (mode == Elements::Off) out.push_back({"MessageBoxes", "bQuickConfirm", false});
         if (mode == Elements::Off)
             for (const auto& feature : features)
                 for (const auto& row : feature.masters)

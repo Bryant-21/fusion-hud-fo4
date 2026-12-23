@@ -102,6 +102,7 @@ namespace fusionhud::pull {
         int shape{}, background{};
         bool border{}, shadow{}, compact{}, weapon{};
         float backgroundOpacity{1};
+        bool softBorder{}, tint{};
     };
     std::optional<TeamLook> TeamRows(void (*row)(void* context, const TeamRow& row), void* context);
     template <class Row>

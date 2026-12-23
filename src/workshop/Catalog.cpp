@@ -394,7 +394,10 @@ namespace fusionhud::workshop::engine {
         }
         *RE::Workshop::GetCurrentRow() = node->row;
         ToggleWorkshopEditMode(RE::Workshop::ContextData(player));
-        return NewItemMode() && SelectedRecipeMatches(entry);
+        // The toggle makes the ghost in hPlacementItem; Workshop::Update copies it to the current placement data only on
+        // its next pass, so SelectedRecipeMatches would still see none here.
+        const auto ghost = RE::Workshop::GetPlacementItem()->get();
+        return NewItemMode() && SelectedNodeMatches(entry) && ghost && RecipeBase(*ghost) == entry.object;
     }
 
     bool SelectRecipe(const Entry& entry, bool waive) {

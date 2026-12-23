@@ -2,10 +2,9 @@
 #include "hud/ConfigRules.h"
 #include "hud/EngineSettingsRules.h"
 #include "hud/Style.h"
+#include "hud/Keybinds.h"
 #include "hud/UiText.h"
-#include "pipboy/core/Keys.h"
 #include "fusionui/Common.h"
-#include "fusionui/Keybindings.h"
 #include "fusionui/Settings.h"
 #include "fusionui/modern/SkinWidgets.h"
 #include "fusionui/modern/Theme.h"
@@ -200,7 +199,6 @@ namespace fusionhud::settingsview {
             case config::Kind::Choice:
                 if (key.starts_with('i')) return document.GetInt(section, key, std::atoi(row.fallback.data())) != std::atoi(row.fallback.data());
                 return document.GetString(section, key, Fallback(row)) != row.fallback;
-            case config::Kind::Key:
             case config::Kind::Text:
             case config::Kind::ColorSet:
             case config::Kind::IconSource:
@@ -248,6 +246,15 @@ namespace fusionhud::settingsview {
         std::optional<enginesettings::Row> GameOff(const Host& host, const config::Feature& feature) {
             auto row = !feature.gameSwitch.empty() && host.engineRow ? host.engineRow(feature.gameSwitch) : std::nullopt;
             return row && row->selected == 0 ? std::move(row) : std::nullopt;
+        }
+
+        void EngineUnsaved(const Host& host) {
+            const auto file = host.engineUnsaved ? host.engineUnsaved() : std::string{};
+            if (file.empty()) return;
+            w::Callout(std::vformat(fusionhud::i18n::Text("$FusionHUD_OptIniNotSaved",
+                                                          "Windows did not let Fusion HUD save to {}, so your change lasts only until you quit. If that file is Read-only, clear the box in its Properties."),
+                                    std::make_format_args(file)),
+                       w::Tone::Warn);
         }
 
         // A row of the game's own Settings, edited in place: the saved value is the only state, so the two always agree.
@@ -580,6 +587,7 @@ namespace fusionhud::settingsview {
 
     void View::DrawCategory(const Host& host, const Document& document, const config::Category& category) {
         w::Title(category.title.Shown());
+        if (category.engineColors || !category.engineRows.empty()) EngineUnsaved(host);
         const bool look = std::ranges::none_of(config::Features(), [&](const auto& feature) { return feature.category == category.id; });
         if (look)
             for (const auto& row : config::Globals())
@@ -685,6 +693,7 @@ namespace fusionhud::settingsview {
             Rows(host, document, group.settings, hints);
         }
         if (!feature.engineRows.empty()) {
+            EngineUnsaved(host);
             w::Heading(fusionhud::i18n::Text("$FusionHUD_OptInGameSettings", "In the game's Settings"));
             w::Muted(fusionhud::i18n::Text("$FusionHUD_OptInGameSettingsIntro", "Also in the game's own Settings menu; both change the same setting."));
             for (const auto label : feature.engineRows) EngineRow(host, label);
@@ -853,22 +862,9 @@ namespace fusionhud::settingsview {
         case config::Kind::Highlight:
             HighlightRow(host, document, row, label);
             break;
-        case config::Kind::Key: {
-            if (!row.modifiers) {
-                // shortcut: shows the stored "<virtual key>,0" binding read-only; rebinding is BACUP's dialog or the TOML.
-                ImGui::AlignTextToFramePadding();
-                w::Muted(fusionui::keys::KeyName(fusionui::keys::FromVirtualKey(pipboy::keys::ParseChord(document.GetString(section, key, Fallback(row))).vk)));
-                break;
-            }
-            auto chord = pipboy::keys::ParseChord(document.GetString(section, key, Fallback(row)));
-            if (w::Hotkey("##chord", chord.vk)) Write(host, row, key, pipboy::keys::FormatChord(chord));
-            constexpr std::array<std::pair<int, const char*>, 3> modifiers{{{2, "Ctrl"}, {1, "Shift"}, {4, "Alt"}}};
-            for (const auto& [bit, name] : modifiers) {
-                ImGui::SameLine();
-                if (w::Switch(name, (chord.modifiers & bit) != 0)) Write(host, row, key, pipboy::keys::FormatChord({chord.vk, chord.modifiers ^ bit}));
-            }
+        case config::Kind::Key:
+            keybinds::Editors(key.c_str());
             break;
-        }
         case config::Kind::Text: {
             std::array<char, 256> buffer{};
             const auto value = document.GetString(section, key, Fallback(row));

@@ -1,4 +1,5 @@
 #include "styles/WeaponPart.h"
+#include "styles/BarDirection.h"
 #include "styles/ConditionPresentation.h"
 #include "styles/RightCondition.h"
 #include "styles/fo4/Hud.h"
@@ -128,8 +129,9 @@ namespace fusionui::styles::fo4 {
             // RadsBar_mc is right-justified over the end of the bar that radiation took.
             const float rads = Clamp01(health.rads);
             const float hp = std::clamp(Clamp01(health.hp), 0.0F, 1.0F - rads);
-            Fill(geo::MeterFill(geo::kHpX, hp), geo::kBarY, Fade(hud, health.flashOpacity.value_or(1)));
-            Fill({geo::MeterFill(geo::kHpX, hp).x1, geo::MeterFill(geo::kHpX, health.Healed()).x1}, geo::kBarY, Fade(hud, 0.5F));
+            const auto fill = Fade(HealthFillInk(colors, health), meter);
+            Fill(geo::MeterFill(geo::kHpX, hp), geo::kBarY, Fade(fill, health.flashOpacity.value_or(1)));
+            Fill({geo::MeterFill(geo::kHpX, hp).x1, geo::MeterFill(geo::kHpX, health.Healed()).x1}, geo::kBarY, Fade(fill, 0.5F));
             Fill(geo::MeterFill(geo::kHpX, rads, true), geo::kBarY, Fade(RadsInk(palette), meter * health.radsFlashOpacity.value_or(1)));
             if (health.glow > 0) {
                 const auto green = Fade(IM_COL32(142, 229, 57, 255), meter);
@@ -170,6 +172,7 @@ namespace fusionui::styles::fo4 {
                 const auto ink = Fade(ApInk(palette), alpha * fades.ap);
                 Field(1188, 644, 1220, 25, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Left);
                 const auto fill = Fade(ink, right.flashOpacity.value_or(1));
+                const bars::Mirror mirror;
                 Fill(geo::MeterFill(geo::kApX, ApAfterQueue(right), true), geo::kBarY, fill);
                 // Optional_mc, left-justified over the end of the bar that fatigue took.
                 Fill(geo::MeterFill(geo::kApX, Clamp01(right.fatigue)), geo::kBarY, Fade(RadsInk(palette), alpha * fades.ap));
@@ -190,17 +193,22 @@ namespace fusionui::styles::fo4 {
                 };
                 counter(0, *right.ammo);
                 if (right.leftAmmo) counter(-58, *right.leftAmmo);
+                float nameEnd = right.leftAmmo ? 1105.0F : 1163.0F;
                 if (!right.equippedArt.empty()) {
                     fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
-                    const float x1 = right.leftAmmo ? 1105.0F : 1163.0F, y0 = 572 - lift, y1 = 624 - lift;
-                    ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 130, y0, x1, y1), y0, x1, y1, ink);
+                    const float x1 = nameEnd, y0 = 572 - lift, y1 = 624 - lift;
+                    nameEnd = screens::hud::ArtEndingAt(right.equippedArt, x1 - 130, y0, x1, y1);
+                    ConditionArt(right.equippedArt, 1, nameEnd, y0, x1, y1, ink);
+                    nameEnd -= 8;
                 }
+                Field(nameEnd - 220, 589 - lift, nameEnd, 18, right.ammoName, ink, Align::Right, true, 0, 220);
             }
             if (right.explosives >= 0) {
                 fusionui::fo4::hud::Part grenades(fusionui::fo4::hud::LayoutId::Grenades);
                 const auto ink = Fade(palette.hud, alpha * fades.explosives);
                 ExplosiveIcon(right, 1167.5F, 534 - lift, 28.8F, ink);
                 Field(1164, 512.8F - lift, 1216, 32, std::to_string(right.explosives), ink, Align::Right);
+                Field(928, 525 - lift, 1148, 18, right.explosiveName, ink, Align::Right, true, 0, 220);
             }
             if (heat) {
                 const auto ink = Fade(palette.hud, alpha * fades.overheat);
@@ -234,6 +242,8 @@ namespace fusionui::styles::fo4 {
                 if (display.icon) Weapon(right, geo::kApX - 18, cndY + 2, 22, ink);
                 for (const auto& span : screens::hud::ConditionSpans(right, geo::kApX, geo::kApX + geo::kMeterWidth, 6)) {
                     const auto look = screens::hud::ConditionMeter(span.condition);
+                    // About the span's middle: the plain fill has no track of its own to measure.
+                    const bars::Mirror mirror(bars::WeaponReversed(true) && !span.art, At((span.x0 + span.x1) / 2, cndY).x);
                     if (span.art) {
                         ConditionArt(*span.art, span.condition, span.x0, cndY - 14, span.x1, cndY + 6, ink);
                     } else if (span.threshold > 0 && span.condition <= 1) {
@@ -254,14 +264,22 @@ namespace fusionui::styles::fo4 {
             fusionui::fo4::hud::Part needsPart(Layout::Needs);
             Anchor(Edge::Left);
             const auto needs = Fade(palette.hud, alpha * fades.needs);
-            Needs("hud.hunger", right.hunger, geo::kHungerX, geo::kNeedsY, needs);
-            Needs("hud.thirst", right.thirst, geo::kThirstX, geo::kNeedsY, needs);
+            const auto strained = [&](float value) { return Fade(StrainInk(NeedStrain(value), palette), alpha * fades.needs); };
+            Needs("hud.hunger", right.hunger, geo::kHungerX, geo::kNeedsY, strained(right.hunger));
+            Needs("hud.thirst", right.thirst, geo::kThirstX, geo::kNeedsY, strained(right.thirst));
             if (right.feral >= 0) {
                 Icon("hud.feral", geo::kHungerX, geo::kNeedsY, geo::kNeedIcon, needs);
+                const bars::Mirror mirror;
                 Meter(geo::kHungerX + 15, geo::kNeedsY - 2, geo::kFeralMeter, 4, right.feral, needs);
             }
             Needs("effect.sleep", SleepFill(right.sleep), right.feral >= 0 ? geo::kSleepAfterFeralX : geo::kSleepX, geo::kNeedsY,
                   Fade(StrainInk(SleepStrain(right.sleep), palette), alpha * fades.needs));
+            Needs("hud.hygiene", right.hygiene, geo::kHungerX, geo::kModNeedsY, needs);
+            {
+                fusionui::fo4::hud::Part readoutsPart(Layout::Readouts);
+                // In the needs meters' columns, after hygiene.
+                Readouts(right.readouts, (right.hygiene >= 0 ? geo::kThirstX : geo::kHungerX) - 9, geo::kModNeedsY, 15, needs, false, true, geo::kThirstX - geo::kHungerX);
+            }
         }
 
         // `drop` moves it down, under the target's vehicle bar.
@@ -339,7 +357,7 @@ namespace fusionui::styles::fo4 {
 
         // RolloverWidget: all centred on x 893.
         void RolloverParts(const Hold& hold, const Palette& palette, float alpha) {
-            fusionui::fo4::hud::Part part(Layout::Hold);
+            fusionhud::weaponlayout::PromptPart part(hold.progress >= 0);
             Anchor(Edge::Center);
             constexpr float centre = 893, bar = 388;
             const auto ink = Fade(hold.crime ? WarningInk(palette) : palette.hud, alpha);

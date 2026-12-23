@@ -35,6 +35,14 @@ namespace fusionhud::perks::parts {
             else layer.shades.push_back({Pixels(box), color});
         }
         void Tab(int col, Rect box) { tabs.push_back({col, {box.x, box.y, box.width, box.height}}); }
+        void TabKeys(float left, float right, float y, float size) const {
+            const auto draw = [&](float x, std::string_view key, std::uint32_t pad) {
+                if (fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD) fusionui::common::PadGlyph(kit::Canvas(), At(x, y), Px(size / 2), pad, ink);
+                else Text(x, TextTop(y - size, size * 2, size, false), size, FamilyNow() == Family::Fallout76 ? std::format("{})", key) : std::string(key), ink, Align::Center, false);
+            };
+            draw(left, "Z", FUSIONUI_PAD_LT);
+            draw(right, "C", FUSIONUI_PAD_RT);
+        }
         static std::array<float, 4> Pixels(Rect box) {
             const auto a = At(box.x, box.y), b = At(box.x + box.width, box.y + box.height);
             return {a.x, a.y, b.x, b.y};

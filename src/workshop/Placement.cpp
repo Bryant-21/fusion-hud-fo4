@@ -3,26 +3,26 @@
 #include "workshop/Workshop.h"
 #include "workshop/core/PlacementRules.h"
 #include "GameIDs.h"
+#include "core/PathText.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
-#include "pipboy/core/Keys.h"
+#include "hud/Keybinds.h"
 #include "fusionframework/Hooks.h"
 
 #include <RE/W/Workshop.h>
 
 #include <array>
 #include <atomic>
+#include <optional>
 
 namespace fusionhud::workshop::placement {
     namespace {
-        // The pad's X (GetBSButtonCode). With R, the workshop's Scrap / Store; the cycle takes them only while an object
-        // is being placed or held, when neither applies.
-        constexpr int kPadCycle = 0x14000;
         constexpr std::size_t kAddHitSlot = 3;
 
         std::atomic<Mode> g_mode{Mode::Snap};
         std::atomic_bool g_workshop{}, g_canCycle{}, g_checks{};
-        std::atomic_int g_cycleKey{};
+        // The cycled mode a read-only FusionHUD.toml could not take; it wins for the session.
+        std::optional<Mode> g_unsaved;
         RE::ObjectRefHandle g_workshopRef;
         // The failure Update's last pass waived, 0 for none.
         std::uint8_t g_waived{};
@@ -30,7 +30,6 @@ namespace fusionhud::workshop::placement {
         bool (*g_isLocationValid)(RE::TESObjectREFR*){};
         void (*g_shaderColor)(int){};
         void (*g_addHit)(void*, const void*){};
-        void (*g_menuInput)(RE::MenuControls*, const RE::InputEvent*){};
 
         std::uint8_t& InternalStatus() {
             static REL::Relocation<std::uint8_t*> status{ids::Workshop::InternalPlacementStatus};
@@ -108,27 +107,19 @@ namespace fusionhud::workshop::placement {
             *external = static_cast<std::uint8_t>(RE::Workshop::PlacementStatusValue::kUnsupported);
         }
 
-        bool TakeKey(const RE::ButtonEvent& button) {
-            const auto code = static_cast<int>(std::to_underlying(button.GetBSButtonCode()));
-            const bool keyboard = button.device == RE::INPUT_DEVICE::kKeyboard;
-            if (!g_canCycle || (keyboard ? code != g_cycleKey : code != kPadCycle)) return false;
-            if (button.QJustPressed())
-                F4SE::GetTaskInterface()->AddTask([] {
-                    if (!Placing()) return;
-                    SetMode(Next(g_mode));
-                    spdlog::info("workshop placement: {}", ModeName(g_mode));
-                });
-            return true;
+        Mode Saved(const fusionframework::config::Document& settings) {
+            return g_unsaved.value_or(ModeFromKey(settings.GetString("Workshop", "sPlacementMode", "snap")));
         }
 
-        void MenuInput(RE::MenuControls* controls, const RE::InputEvent* head) {
-            if (g_workshop && !Blocked())
-                for (auto* event = head; event; event = event->next) {
-                    const auto* button = event->As<RE::ButtonEvent>();
-                    if (button && TakeKey(*button))
-                        const_cast<RE::InputEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
-                }
-            g_menuInput(controls, head);
+        bool MenuOn(const fusionframework::config::Document& settings) { return settings.GetBool("Workshop", "bEnabled", true); }
+
+        // With our menu off FO4's own menu places by FO4's own rules, whatever mode was saved.
+        Mode Wanted(const fusionframework::config::Document& settings) { return MenuOn(settings) ? Saved(settings) : Mode::Snap; }
+
+        void Save(Mode mode) {
+            const bool saved = settings::Update([mode](fusionframework::config::Document& doc) { doc.Set("Workshop", "sPlacementMode", std::string{ModeKey(mode)}); });
+            if (!saved && !g_unsaved) spdlog::warn("workshop placement: could not save the mode to {}; it holds for this session", pathtext::Utf8(settings::Path()));
+            g_unsaved = saved ? std::nullopt : std::optional{mode};
         }
 
         class ModeWatch final : public RE::BSTEventSink<RE::Workshop::WorkshopModeEvent> {
@@ -137,22 +128,49 @@ namespace fusionhud::workshop::placement {
                 g_workshopRef = event.start && event.workshop ? event.workshop->GetHandle() : RE::ObjectRefHandle{};
                 g_workshop = event.start;
                 g_canCycle = false;
-                SetMode(Mode::Snap);
+                if (event.start) SetMode(Wanted(*settings::Effective()));
                 return RE::BSEventNotifyControl::kContinue;
             }
         } g_modeWatch;
     }
 
     void Tick() {
-        g_cycleKey = pipboy::keys::ParseKey(settings::Effective()->GetString("Workshop", "sPlacementKey", "82,0"));
-        g_canCycle = g_checks && Placing();
+        const auto effective = settings::Effective();
+        // The settings page or an edited TOML can change the mode mid-workshop.
+        if (g_checks) SetMode(Wanted(*effective));
+        g_canCycle = g_checks && MenuOn(*effective) && Placing();
     }
 
     bool Cycling() { return g_canCycle; }
 
+    std::string ModeLabel() { return g_checks && g_workshop ? ModeName(g_mode) : std::string{}; }
+
+    std::string Label() {
+        const auto mode = ModeLabel();
+        return mode.empty() ? mode : std::vformat(i18n::Text("$FusionHUD_PlacementNotice", "Placement: {}"), std::make_format_args(mode));
+    }
+
+    void Cycle() {
+        if (!g_checks || !g_workshop) return;
+        SetMode(Next(g_mode));
+        Save(g_mode);
+        spdlog::info("workshop placement: {}", ModeName(g_mode));
+        RE::SendHUDMessage::ShowHUDMessage(Label().c_str(), nullptr, false, false);
+    }
+
+    bool TakeKey(const RE::ButtonEvent& button) {
+        // With the default keys (R / X) this is the workshop's Scrap / Store, which neither applies while placing or holding.
+        if (Blocked() || !g_canCycle || !keybinds::Is(button, "placementCycleKey")) return false;
+        if (button.QJustPressed())
+            F4SE::GetTaskInterface()->AddTask([] {
+                if (Placing()) Cycle();
+            });
+        return true;
+    }
+
     std::optional<std::pair<std::uint32_t, std::string>> Hint() {
         if (!g_canCycle) return std::nullopt;
-        return std::pair{static_cast<std::uint32_t>(g_cycleKey.load()), ModeName(g_mode)};
+        return std::pair{static_cast<std::uint32_t>(keybinds::Key("placementCycleKey").first), Label()};
     }
 
     void InstallChecks() {
@@ -173,8 +191,6 @@ namespace fusionhud::workshop::placement {
     void Install() {
         if (!g_checks) return;
         RE::Workshop::RegisterForWorkshopModeEvent(&g_modeWatch);
-        if (auto* controls = RE::MenuControls::GetSingleton())
-            ArmAndWrite(REL::Relocation<std::uintptr_t>{*reinterpret_cast<std::uintptr_t*>(controls)}, 0, g_menuInput, MenuInput);
         spdlog::info("workshop placement: Snap / Collide / Free hooked");
     }
 }

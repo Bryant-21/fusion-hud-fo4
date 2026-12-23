@@ -28,6 +28,7 @@ namespace fusionhud::settingsview {
         std::function<void(const enginesettings::Choice&, bool save)> engineApply;
         std::function<std::optional<std::array<float, 3>>(const enginesettings::ColorTarget&)> engineColor;
         std::function<bool()> hudColorIgnored;
+        std::function<std::string()> engineUnsaved;  // the ini a game setting could not be saved to
     };
 
     std::vector<fusionui::SettingsEntry> SettingsIndex();

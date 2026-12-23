@@ -73,12 +73,12 @@ namespace fusionhud::inspect::workbench {
         float scale{1};
         std::vector<Box> boxes;
     };
-    // `leftward`: the cards stand on the right, so further columns go left. They shrink to fit, never grow.
-    inline CardPlaces PerkCardPlaces(Box first, Box second, int count, Box area, bool leftward) {
+    // Fills `area` down from the first card, column by column; the cards shrink to fit, never grow.
+    inline CardPlaces PerkCardPlaces(Box first, Box second, int count, Box area) {
         CardPlaces out;
         if (count <= 0 || first.w <= 0 || first.h <= 0) return out;
         const float gap = std::max(0.0F, second.y - first.y - first.h);
-        const float high = area.y + area.h - first.y, wide = leftward ? first.x + first.w - area.x : area.x + area.w - first.x;
+        const float high = area.y + area.h - first.y, wide = area.x + area.w - first.x;
         int rows = count;
         out.scale = 0;
         for (int r = count; r >= 1; --r) {
@@ -94,8 +94,34 @@ namespace fusionhud::inspect::workbench {
         const float w = first.w * out.scale, h = first.h * out.scale, step = gap * out.scale;
         for (int i = 0; i < count; ++i) {
             const auto column = static_cast<float>(i / rows), row = static_cast<float>(i % rows);
-            const float x = leftward ? first.x + first.w - w - column * (w + step) : first.x + column * (w + step);
-            out.boxes.push_back({x, first.y + row * (h + step), w, h});
+            out.boxes.push_back({first.x + column * (w + step), first.y + row * (h + step), w, h});
+        }
+        return out;
+    }
+
+    // The stock pair stays where the menu put it; the rest repeat its arrangement pair by pair above it, no higher than
+    // `top`, and shrink only when full-size pairs would not fit. `scale` is theirs.
+    inline CardPlaces PerkCardsAbove(Box first, Box second, int count, float top) {
+        CardPlaces out;
+        if (count <= 0 || first.w <= 0 || first.h <= 0) return out;
+        const float left = std::min(first.x, second.x), up = std::min(first.y, second.y);
+        const Box pair{left, up, std::max(first.x + first.w, second.x + second.w) - left, std::max(first.y + first.h, second.y + second.h) - up};
+        const float gap = std::max({0.0F, std::abs(second.x - first.x) - first.w, std::abs(second.y - first.y) - first.h});
+        const int pairs = (count - 1) / kStockPerkCards;
+        if (pairs > 0) out.scale = std::clamp((pair.y - top) / (static_cast<float>(pairs) * (pair.h + gap)), 0.0F, 1.0F);
+        const float s = out.scale;
+        for (int i = 0; i < count; ++i) {
+            if (i < kStockPerkCards) {
+                out.boxes.push_back(i == 0 ? first : second);
+                continue;
+            }
+            const int extra = i - kStockPerkCards;
+            // A pair's odd card out takes the slot nearer the stock pair.
+            const bool alone = count % 2 == 1 && i == count - 1;
+            const Box& slot = (alone ? second.y > first.y : extra % 2 == 1) ? second : first;
+            const auto above = static_cast<float>(extra / 2 + 1);
+            out.boxes.push_back({pair.x + pair.w * (1 - s) / 2 + (slot.x - pair.x) * s, pair.y - above * (pair.h + gap) * s + (slot.y - pair.y) * s,
+                                 slot.w * s, slot.h * s});
         }
         return out;
     }

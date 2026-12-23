@@ -3,6 +3,7 @@
 #include "fusionframework/Hooks.h"
 #include "fusionui/Keybindings.h"
 #include "fusionui/fo4/MenuRefs.h"
+#include "hud/Keybinds.h"
 #include "hud/InputHandlers.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
@@ -51,8 +52,12 @@ Options Current()
     if (options.readSuffix == " (Read)") options.readSuffix = " " + i18n::Text("$FusionHUD_ReadSuffix", "(Read)");
     options.markedSuffix = config->GetString("ReadTracking", "sMarkedSuffix", " (Pinned)");
     if (options.markedSuffix == " (Pinned)") options.markedSuffix = " " + i18n::Text("$FusionHUD_PinnedSuffix", "(Pinned)");
-    options.toggle = keys::ParseChord(config->GetString("ReadTracking", "sToggleKey", "78,0"));
-    options.mark = keys::ParseChord(config->GetString("ReadTracking", "sMarkKey", "78,1"));
+    const auto chord = [](const char* id) {
+        const auto [vk, modifiers] = keybinds::Key(id);
+        return keys::Chord{vk, modifiers};
+    };
+    options.toggle = chord("readToggleKey");
+    options.mark = chord("readMarkKey");
     return options;
 }
 

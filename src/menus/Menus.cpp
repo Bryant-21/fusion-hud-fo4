@@ -1164,9 +1164,11 @@ namespace fusionhud::menus {
                 return;
             }
             // MOD SETTINGS opened from the title menu draws over it: the native list steps aside (the stock one stays
-            // hidden) so the mouse over the settings window does not move the list's selection.
-            if (kind == mm::Kind::Title && (menurefs::IsOpen(RE::BSFixedString("FUSIONUI_CursorMenu")) ||
-                                            menurefs::IsOpen(RE::BSFixedString("FUSIONUI_PauseCursorMenu")))) {
+            // hidden) so the mouse over the settings window does not move the list's selection. DearModdingUI's window draws
+            // before FusionUI's overlays, so the list would cover it at the title and over the pause menu.
+            if (menurefs::IsOpen(RE::BSFixedString("DearModdingUI_Menu")) ||
+                (kind == mm::Kind::Title && (menurefs::IsOpen(RE::BSFixedString("FUSIONUI_CursorMenu")) ||
+                                             menurefs::IsOpen(RE::BSFixedString("FUSIONUI_PauseCursorMenu"))))) {
                 hovered = -1;
                 session.seenMoves = hoverMoves;
                 StepAside(kind);

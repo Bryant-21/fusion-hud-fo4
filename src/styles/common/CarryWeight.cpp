@@ -49,14 +49,16 @@ namespace fusionui::screens::hud {
     void AddCarryWeightElement(const FUSIONUI_HudElementsApi* api) {
         if (!api || element) return;
         elementsApi = api;
-        // Over each style's bottom-right meters, in 1080-line units from the screen's bottom-right corner.
+        // Beside each style's bottom-right meters, clear of its ammo, explosives and overheat rows, in 1080-line units
+        // from the screen's bottom-right corner. Fallout 4's ammo stack rises with condition and overheat, so its weight
+        // sits left of the AP bar instead.
         constexpr std::array<std::array<float, 2>, FUSIONUI_HUD_STYLE_COUNT> kPlaces{{
-            {-90, -168},   // Fallout 76
-            {-104, -168},  // Fallout 4
-            {-62, -240},   // Fallout 3 / New Vegas
-            {-110, -150},  // Skyrim
-            {-60, -232},   // Starfield
-            {-72, -140},   // Fallout 76 Minimal
+            {-82, -282},   // Fallout 76
+            {-461, -78},   // Fallout 4
+            {-62, -282},   // Fallout 3 / New Vegas
+            {-181, -165},  // Skyrim
+            {-60, -270},   // Starfield
+            {-58, -180},   // Fallout 76 Minimal
         }};
         std::array<FUSIONUI_HudBox, FUSIONUI_HUD_STYLE_COUNT> boxes{};
         for (std::size_t i = 0; i < boxes.size(); ++i)

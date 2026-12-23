@@ -7,6 +7,8 @@
 #include "fusionui/FusionUI.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/Client.h"
+#include "hud/Keybinds.h"
+#include "hud/UiText.h"
 #include "hud/ProviderApi.h"
 #include "hud/Providers.h"
 #include "messagebox/core/MessageBox.h"
@@ -106,5 +108,35 @@ void Install()
     provider.advance = Advance;
     providers::Register(&provider);
     spdlog::info("Legends of the Wasteland minigames: Caravan and casino tables registered");
+}
+}
+
+// The table games', Legends choice screens' and HUD layout editor's keys.
+namespace fusionhud::keybinds {
+void RegisterMenuKeys()
+{
+    using i18n::Text;
+    const std::vector<std::string> tables{"Table games"}, choice{"Legends"}, editor{"HUD layout editor"};
+    Add({"tableStandKey", Text("$FusionHUD_KeyTableStand", "Stand"), 'R', 0, FUSIONUI_PAD_X, tables, Text("$FusionHUD_KeyTableStandWhen", "Blackjack, a hand in play.")});
+    Add({"tableDoubleKey", Text("$FusionHUD_KeyTableDouble", "Double Down"), 'T', 0, FUSIONUI_PAD_Y, tables, Text("$FusionHUD_KeyTableDoubleWhen", "Blackjack, when the hand may double.")});
+    Add({"tableSplitKey", Text("$FusionHUD_KeyTableSplit", "Split"), 'Q', 0, FUSIONUI_PAD_LB, tables, Text("$FusionHUD_KeyTableSplitWhen", "Blackjack, when the hand may split.")});
+    Add({"tableSpinKey", Text("$FusionHUD_KeyTableSpin", "Spin"), 'R', 0, FUSIONUI_PAD_X, tables, Text("$FusionHUD_KeyTableSpinWhen", "Roulette, with a bet placed.")});
+    Add({"tableClearBetsKey", Text("$FusionHUD_KeyTableClearBets", "Clear Bets"), 'T', 0, FUSIONUI_PAD_Y, tables, Text("$FusionHUD_KeyTableClearBetsWhen", "Roulette.")});
+    Add({"tableBetDownKey", Text("$FusionHUD_KeyTableBetDown", "Lower Bet"), 'Q', 0, FUSIONUI_PAD_LB, tables, Text("$FusionHUD_KeyTableBetDownWhen", "Roulette.")});
+    Add({"tableBetUpKey", Text("$FusionHUD_KeyTableBetUp", "Raise Bet"), 'E', 0, FUSIONUI_PAD_RB, tables, Text("$FusionHUD_KeyTableBetUpWhen", "Roulette.")});
+    Add({"tablePlayKey", Text("$FusionHUD_KeyTablePlay", "Play Caravan"), 'R', 0, FUSIONUI_PAD_X, tables, Text("$FusionHUD_KeyTablePlayWhen", "Caravan, building the deck; starts the game.")});
+    Add({"tableDiscardKey", Text("$FusionHUD_KeyTableDiscard", "Discard"), 'R', 0, FUSIONUI_PAD_X, tables, Text("$FusionHUD_KeyTableDiscardWhen", "Caravan, your turn.")});
+    Add({"tableDisbandKey", Text("$FusionHUD_KeyTableDisband", "Disband"), 'T', 0, FUSIONUI_PAD_Y, tables, Text("$FusionHUD_KeyTableDisbandWhen", "Caravan, your turn.")});
+    Add({"choiceNextKey", Text("$FusionHUD_KeyChoiceNext", "Continue"), 'R', 0, FUSIONUI_PAD_X, choice, Text("$FusionHUD_KeyChoiceNextWhen", "A Legends of the Wasteland choice or allocation screen.")});
+    Add({"choiceResetKey", Text("$FusionHUD_KeyChoiceReset", "Reset"), 'T', 0, FUSIONUI_PAD_Y, choice, Text("$FusionHUD_KeyChoiceResetWhen", "A Legends of the Wasteland allocation screen.")});
+    Add({"serviceTabPrevKey", Text("$FusionHUD_KeyServicePrevTab", "Previous Tab"), 'C', 0, FUSIONUI_PAD_LB, {"Repair"}, Text("$FusionHUD_KeyServiceTabWhen", "A vendor's repair list, Fallout 76 styles.")});
+    Add({"serviceTabNextKey", Text("$FusionHUD_KeyServiceNextTab", "Next Tab"), 'V', 0, FUSIONUI_PAD_RB, {"Repair"}, Text("$FusionHUD_KeyServiceTabWhen", "A vendor's repair list, Fallout 76 styles.")});
+    Add({"layoutUndoKey", Text("$FusionHUD_KeyLayoutUndo", "Undo"), 'Z', 2, kNoPad, editor, Text("$FusionHUD_KeyLayoutWhen", "The layout editor.")});
+    Add({"layoutRedoKey", Text("$FusionHUD_KeyLayoutRedo", "Redo"), 'Y', 2, kNoPad, editor, Text("$FusionHUD_KeyLayoutWhen", "The layout editor.")});
+    Add({"layoutSaveKey", Text("$FusionHUD_KeyLayoutSave", "Save Layout"), 'S', 2, kNoPad, editor, Text("$FusionHUD_KeyLayoutSaveWhen", "The layout editor. Enter saves too.")});
+    Add({"layoutHideKey", Text("$FusionHUD_KeyLayoutHide", "Show / Hide Piece"), 'V', 0, kNoPad, editor, Text("$FusionHUD_KeyLayoutSelectedWhen", "The layout editor, with pieces selected.")});
+    Add({"layoutHideWhileEditingKey", Text("$FusionHUD_KeyLayoutHideWhileEditing", "Hide While Editing"), 'H', 0, kNoPad, editor, Text("$FusionHUD_KeyLayoutWhen", "The layout editor.")});
+    Add({"layoutResetKey", Text("$FusionHUD_KeyLayoutReset", "Reset Piece"), 'R', 0, kNoPad, editor, Text("$FusionHUD_KeyLayoutSelectedWhen", "The layout editor, with pieces selected.")});
+    Add({"layoutGridKey", Text("$FusionHUD_KeyLayoutGrid", "Grid"), 'G', 0, kNoPad, editor, Text("$FusionHUD_KeyLayoutWhen", "The layout editor.")});
 }
 }

@@ -1,5 +1,6 @@
 #pragma once
 // [WeaponCondition] sStyle = "weapon": the equipped weapon's side render as its condition meter.
+#include "styles/BarDirection.h"
 #include "fusionhud/Hud.h"
 #include "core/IconRuns.h"
 
@@ -22,14 +23,15 @@ namespace fusionhud::conditionart {
         const auto cover = fusionui::core::iconruns::Rasterize(runs, fit->x0, fit->y0, a.x + sx * (fit->left - x0), a.y + sy * (fit->top - y0),
                                                                sx * fit->unit, sy * fit->unit);
         if (lit == drained || condition >= 1) return fusionui::core::iconruns::DrawCoverage(list, cover, lit);
-        const float split = std::round(a.x + sx * (hud::ConditionSplit(fit->left, fit->right, condition) - x0));
+        const bool fromRight = fusionui::styles::bars::g_weaponEnd == conditionfill::End::Right;
+        const float split = std::round(a.x + sx * (hud::ConditionSplit(fit->left, fit->right, fromRight ? 1 - condition : condition) - x0));
         const ImVec2 top{static_cast<float>(cover.x0), static_cast<float>(cover.y0)};
         const ImVec2 bottom{static_cast<float>(cover.x0 + cover.width), static_cast<float>(cover.y0 + cover.height)};
         list->PushClipRect(top, {split, bottom.y}, true);
-        fusionui::core::iconruns::DrawCoverage(list, cover, lit);
+        fusionui::core::iconruns::DrawCoverage(list, cover, fromRight ? drained : lit);
         list->PopClipRect();
         list->PushClipRect({split, top.y}, bottom, true);
-        fusionui::core::iconruns::DrawCoverage(list, cover, drained);
+        fusionui::core::iconruns::DrawCoverage(list, cover, fromRight ? lit : drained);
         list->PopClipRect();
     }
 

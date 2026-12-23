@@ -89,8 +89,13 @@ namespace fusionhud::hintbar {
         return kNoPad;
     }
 
-    // BSButtonHintData's gamepad names ("Xenon_A", "Xenon_L2_Alt", "_DPad_Up") -> FUSIONUI_PAD_*; kNoPad otherwise.
+    // BSButtonHintData's gamepad names ("Xenon_A", "Xenon_L2_Alt", "_DPad_Up") -> FUSIONUI_PAD_*; kNoPad otherwise. A
+    // chord of two ("Xenon_L1+Xenon_R1") is a fusionui::common::PadChord.
     inline std::uint32_t NamedPad(std::string_view name) {
+        if (const auto plus = name.find('+'); plus != std::string_view::npos) {
+            const auto first = NamedPad(name.substr(0, plus)), second = NamedPad(name.substr(plus + 1));
+            return first == kNoPad || second == kNoPad ? kNoPad : (first + 1) << 8 | second;
+        }
         if (name.starts_with("_DPad_")) name.remove_prefix(1);
         else if (name.starts_with("Xenon_")) name.remove_prefix(6);
         if (const auto alt = name.find('_', name.starts_with("DPad_") ? 5 : 0); alt != std::string_view::npos) name = name.substr(0, alt);

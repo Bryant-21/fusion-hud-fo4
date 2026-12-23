@@ -1,14 +1,19 @@
 #pragma once
 #include "core/FavoritesWheel.h"
+#include "fusionui/screens/IconRun.h"
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace fusionhud::favorites {
     // The quick inventory list under a stick or mouse: mouse motion in 24-pixel steps; the stick steps once, waits 300 ms,
@@ -39,6 +44,28 @@ namespace fusionhud::favorites {
         }
     };
 
+    // A d-pad press on the ring: the neighbouring slot that moves furthest toward (dx, dy) (screen y down), so presses
+    // follow the icons on screen rather than the slot order. At the slot furthest that way it stays; pressed toward the
+    // opposite side, both neighbours tie and it goes clockwise. With nothing selected it takes the slot in that direction.
+    inline int RingStep(int slot, int dx, int dy) {
+        constexpr int kSlots = fusionui::core::wheel::kSlots;
+        if (slot < 0 || slot >= kSlots) return dx > 0 ? 2 : dx < 0 ? 8 : dy > 0 ? 5 : 11;
+        // cw::SlotAngle: slot 2 points right, clockwise in 30-degree steps.
+        const auto at = [](int s) { const double a = (s - 2) * 3.14159265358979323846 / 6; return std::pair{std::cos(a), std::sin(a)}; };
+        const auto [x, y] = at(slot);
+        int pick = slot;
+        double best = 1e-6;
+        for (const int step : {1, -1}) {
+            const int next = (slot + step + kSlots) % kSlots;
+            const auto [nx, ny] = at(next);
+            if (const double gain = (nx - x) * dx + (ny - y) * dy; gain > best + 1e-6) {
+                best = gain;
+                pick = next;
+            }
+        }
+        return pick;
+    }
+
     enum class WheelDevice { kKeyboard, kMouse, kGamepad, kOther };
 
     struct WheelButton {
@@ -64,6 +91,7 @@ namespace fusionhud::favorites {
             else if (code == 0x58) action = "Inspect";
             else if (code == 0x54) action = "Tent";
             else if (code == 0x47) action = "LeftHand";
+            else if (code == 0x50) action = "Pair";
             else if (code == 0x2E) action = "Remove";
             // The hidden stock movie assigns its own highlighted entry to a pressed number key.
             else if ((code >= 0x30 && code <= 0x39) || code == 0xBD || code == 0xBB) return {nullptr, true};
@@ -73,6 +101,7 @@ namespace fusionhud::favorites {
             else if (code == 0x80) action = "Inspect";
             else if (code == 0x8000) action = "Tent";
             else if (code == 0x40) action = "LeftHand";
+            else if (code == 0x9) action = "Pair";  // the left trigger
             else if (code == 0x20) action = "Remove";
             break;
         case WheelDevice::kOther:
@@ -94,7 +123,8 @@ namespace fusionhud::favorites {
         const bool arrow = (device == WheelDevice::kKeyboard && code >= 0x25 && code <= 0x28) ||
                            (device == WheelDevice::kGamepad && code >= 0x1 && code <= 0x8);
         if (!direction || !arrow) return {};
-        if (cross && !listOpen) {
+        // The d-pad keeps its direction on the ring too (RingStep); the arrows there still step through the slot order.
+        if ((cross || device == WheelDevice::kGamepad) && !listOpen) {
             const char* action = event == "Up" ? "Up" : event == "Down" ? "Down" : event == "Left" ? "Left" : "Right";
             return {pressed ? action : nullptr, true};
         }
@@ -102,6 +132,19 @@ namespace fusionhud::favorites {
         if (event == "Up" || (!listOpen && event == "Left")) action = "Previous";
         else if (event == "Down" || (!listOpen && event == "Right")) action = "Next";
         return {pressed ? action : nullptr, true};
+    }
+
+    // [Favorites] bHoldToSelect. FO4 opens favorites on its key's release, so a tap still opens them that way; held this
+    // long, the key opens the menu itself and its release uses the highlighted favorite.
+    inline constexpr float kHoldToSelectSecs = 0.25F;
+
+    enum class HoldKey { kPass, kOpen, kSwallow };
+    // One event of a key that opens favorites (Quickkeys, a d-pad Quickkey*), as FO4's favorites handler gets it outside
+    // menus. `opened`: this key's hold opened the menu. Until the key is pressed anew the rest of that hold is swallowed,
+    // so its release cannot open the menu again after it closed under the held key.
+    inline HoldKey ReadHoldKey(bool enabled, bool opened, bool justPressed, bool down, float heldSecs) {
+        if (opened && !justPressed) return HoldKey::kSwallow;
+        return enabled && down && heldSecs >= kHoldToSelectSecs ? HoldKey::kOpen : HoldKey::kPass;
     }
 
     enum class Extra { None, PrevWheel, NextWheel, Rename, Finish, Abort, Erase, PrevCategory, NextCategory, Sort, Change };
@@ -144,10 +187,103 @@ namespace fusionhud::favorites {
         return {};
     }
 
+    // What a wheel's slots hold, by base form (0 none): the item there now, else the one remembered for the slot while none
+    // is carried.
+    using WheelForms = std::array<std::uint32_t, fusionui::core::wheel::kSlots>;
+    inline WheelForms KeptForms(const WheelForms& live, const WheelForms& remembered, const std::set<std::uint32_t>& held) {
+        WheelForms kept = live;
+        for (std::size_t q = 0; q < kept.size(); ++q)
+            if (!kept[q] && !held.contains(remembered[q])) kept[q] = remembered[q];
+        return kept;
+    }
+
     inline int WheelCount(std::string_view setting) {
         for (const int count : {1, 6, 8})
             if (setting == std::to_string(count)) return count;
         return 4;
+    }
+
+    // A slot can hold a pair: a right-hand weapon and a left-hand item, by base form. Fusion HUD keeps it per wheel and
+    // slot, and the engine's quickkey there stays empty, so one weapon can be in several pairs. The saved names name an
+    // item that is gone (sold, dropped, or its plugin removed, which loads its form as 0).
+    struct Combo {
+        std::uint32_t right{}, left{};
+        std::string rightName, leftName;
+        bool Set() const { return left || !leftName.empty(); }
+    };
+
+    // A pair of one form needs two copies.
+    inline bool PairCarried(int count, bool sameForm) { return count >= (sameForm ? 2 : 1); }
+
+    struct ComboFacts {
+        bool rightCarried{}, leftCarried{}, rightHeld{}, leftHeld{};
+    };
+    struct ComboPress {
+        bool putAway{};  // both in hand: both come out, as a press on an equipped slot does
+        bool equipRight{};
+        bool equipLeft{};  // in the left hand once the right one is in, which can push it out
+        bool rightMissing{}, leftMissing{};
+    };
+    // One press of a pair's slot: whatever is carried goes in its hand; what is not is named, and the pair stays.
+    inline ComboPress PressCombo(const ComboFacts& facts) {
+        if (facts.rightHeld && facts.leftHeld) return {.putAway = true};
+        return {.equipRight = facts.rightCarried && !facts.rightHeld,
+                .equipLeft = facts.leftCarried,
+                .rightMissing = !facts.rightCarried,
+                .leftMissing = !facts.leftCarried};
+    }
+
+    enum class PairKey { None, Save, Clear };
+    // The pair key on the selected slot. `handsPair`: the right hand holds a weapon and the left an item a left-hand rule
+    // takes; `combo`: the slot holds a pair, `sameAsHands` the one in hand; `taken`: a rule takes the pair's left item.
+    // Without a rule there is no key: no pair could be used.
+    inline PairKey PairKeyFor(bool handsPair, bool combo, bool sameAsHands, bool taken) {
+        if (handsPair && !(combo && sameAsHands)) return PairKey::Save;
+        return combo && (handsPair || taken) ? PairKey::Clear : PairKey::None;
+    }
+
+    // "Right + Left" from the translated patterns (`pair` takes both names, `missing` one), a missing item marked.
+    inline std::string PairTitle(std::string_view pair, std::string_view missing, const std::string& right, bool rightMissing,
+                                 const std::string& left, bool leftMissing) {
+        const auto mark = [missing](const std::string& name, bool gone) { return gone ? std::vformat(missing, std::make_format_args(name)) : name; };
+        const auto shownRight = mark(right, rightMissing), shownLeft = mark(left, leftMissing);
+        return std::vformat(pair, std::make_format_args(shownRight, shownLeft));
+    }
+
+    // A pair's silhouette: the right hand's item above the left's, each grown to the larger one's size so both read as
+    // they would alone; the wheel fits the whole to its icon box. Empty when either has none.
+    using IconRun = fusionui::screens::hud::IconRun;
+    inline std::vector<IconRun> PairRuns(std::span<const IconRun> right, std::span<const IconRun> left) {
+        if (right.empty() || left.empty()) return {};
+        struct Box {
+            int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+            int Size() const { return std::max(x1 - x0, y1 - y0); }
+        };
+        const auto bounds = [](std::span<const IconRun> runs) {
+            Box box;
+            for (const auto& run : runs) {
+                box.x0 = std::min(box.x0, run.x), box.y0 = std::min(box.y0, run.y);
+                box.x1 = std::max(box.x1, run.x + run.length), box.y1 = std::max(box.y1, run.y + 1);
+            }
+            return box;
+        };
+        const std::array<std::pair<std::span<const IconRun>, Box>, 2> parts{{{right, bounds(right)}, {left, bounds(left)}}};
+        const int size = std::max(parts[0].second.Size(), parts[1].second.Size());
+        std::vector<IconRun> out;
+        int top = 0;
+        for (const auto& [runs, box] : parts) {
+            const double scale = static_cast<double>(size) / std::max(1, box.Size());
+            const int indent = static_cast<int>(std::lround((size - (box.x1 - box.x0) * scale) / 2));
+            for (const auto& run : runs) {
+                const auto from = static_cast<int>(std::floor((run.y - box.y0) * scale));
+                const auto to = std::max(from + 1, static_cast<int>(std::floor((run.y - box.y0 + 1) * scale)));
+                const int x = indent + static_cast<int>(std::lround((run.x - box.x0) * scale));
+                const int length = std::max(1, static_cast<int>(std::lround(run.length * scale)));
+                for (int y = from; y < to; ++y) out.push_back({x, top + y, length, run.alpha, run.color});
+            }
+            top += static_cast<int>(std::lround((box.y1 - box.y0) * scale)) + std::max(1, size / 8);
+        }
+        return out;
     }
 
     inline constexpr std::size_t kWheelNameBytes = 24;

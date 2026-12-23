@@ -22,4 +22,7 @@ namespace fusionhud::enginesettings {
 
     // Also persists to the ini the engine reads them from. Game thread.
     void Apply(const Choice& choice, bool save = true);
+
+    // The ini that refused a save (a read-only file), empty once it takes one. Any thread.
+    std::string UnsavedFile();
 }

@@ -31,6 +31,10 @@ void Sample(RE::PlayerCharacter* player, RE::Actor* target, Options options);
 // Game thread, every frame.
 void Track();
 void Clear();
+// Only After Damage is on. Any thread.
+bool AfterDamage();
+// A health hit on victim: may wake its bar for Only After Damage. Game thread.
+void Struck(RE::Actor& victim, RE::Actor* attacker);
 // Empty while nameplates are off or the sample is stale. Any thread.
 std::vector<Plate> Plates();
 // Any thread.

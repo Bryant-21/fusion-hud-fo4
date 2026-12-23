@@ -2,6 +2,7 @@
 #include "fusionui/FusionUI.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/UiColors.h"
+#include "hud/Keybinds.h"
 #include "hud/ButtonBar.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
@@ -142,7 +143,7 @@ std::optional<pull::Hotkey> LockHint()
 std::optional<pull::Hotkey> SearchHint()
 {
     if (!pipboylist::SearchAvailable()) return std::nullopt;
-    return pull::Hotkey{.provider = kHost, .id = "search", .key = "Ctrl+F",
+    return pull::Hotkey{.provider = kHost, .id = "search", .key = keybinds::KeyName("listSearchKey"),
                         .label = pipboylist::HasQuery() ? lists::Text("$FusionHUD_ClearSearch", "Clear Search")
                                                         : lists::Text("$FusionHUD_Search", "Search"),
                         .enabled = true};
@@ -151,10 +152,11 @@ std::optional<pull::Hotkey> SearchHint()
 std::optional<pull::Hotkey> ColumnsHint()
 {
     if (!pipboylist::HasColumnPages()) return std::nullopt;
-    return pull::Hotkey{.provider = kHost, .id = "columns", .key = "PgDn",
+    const auto key = keybinds::Key("pipboyNextColumnsKey").first;
+    if (!key) return std::nullopt;
+    return pull::Hotkey{.provider = kHost, .id = "columns", .key = keybinds::KeyName("pipboyNextColumnsKey"),
                         .label = lists::Text("$FusionHUD_NextColumns", "Next Columns"),
-                        .enabled = true, .flags = FUSIONHUD_HOTKEY_KEYBOARD,
-                        .keyboard = static_cast<std::uint32_t>(RE::BS_BUTTON_CODE::kPageDown)};
+                        .enabled = true, .flags = FUSIONHUD_HOTKEY_KEYBOARD, .keyboard = static_cast<std::uint32_t>(key)};
 }
 
 bool IsColumns(const pull::Hotkey& hotkey) { return hotkey.provider == kHost && hotkey.id == "columns"; }
@@ -294,14 +296,16 @@ hotkeypads::Pad AssignPads(std::vector<pull::Hotkey>& hotkeys, bool viewPad, boo
     if (stock.empty()) taken = {hotkeypads::kL3, hotkeypads::kR3, hotkeypads::kLB};
     std::ranges::copy(providertabs::ShownPads(), std::back_inserter(taken));
     std::vector<hotkeypads::Pad> requests;
-    if (viewPad) requests.push_back({modifier, 0});
+    // A tap of the modifier (the game's Select, View) switches the view unless the player moved it to another button.
+    const auto bound = [](const char* id) { return hotkeypads::FromGlyph(keybinds::Pad(id)); };
+    if (viewPad) requests.push_back(keybinds::Pad("quickBoyViewKey") == FUSIONUI_PAD_BACK ? hotkeypads::Pad{modifier, 0} : hotkeypads::Pad{bound("quickBoyViewKey"), 0});
     for (const auto& hotkey : hotkeys)
         if (AsksPad(hotkey, stat))
             requests.push_back(IsLock(hotkey)     ? hotkeypads::Pad{hotkeypads::kX, modifier}
                                : IsSearch(hotkey) ? hotkeypads::Pad{hotkeypads::kY, modifier}
                                : IsColumns(hotkey) ? hotkeypads::Pad{hotkeypads::kDpadRight, modifier}
-                               : IsRead(hotkey)   ? hotkeypads::Pad{hotkeypads::kLB, modifier}
-                               : IsMark(hotkey)   ? hotkeypads::Pad{hotkeypads::kRB, modifier}
+                               : IsRead(hotkey)   ? hotkeypads::Pad{bound("readToggleKey"), modifier}
+                               : IsMark(hotkey)   ? hotkeypads::Pad{bound("readMarkKey"), modifier}
                                                   : hotkeypads::Pad{hotkey.gamepad, hotkey.flags & FUSIONHUD_HOTKEY_CHORD ? modifier : 0});
     const auto pads = hotkeypads::Assign(requests, taken, modifier);
     auto pad = pads.begin();

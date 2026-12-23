@@ -4,7 +4,7 @@
 namespace fusionhud::ids {
     namespace ViewCaster {
         // ViewCasterBase::QActivatePickRef is what ActivateHandler::HandleEvent reads first.
-        inline constexpr REL::VariantID Singleton{ 1261078, 4797738 };
+        inline constexpr REL::VariantID Singleton{ 1261078, 2690449, 4797738 };
         inline constexpr REL::VariantID QActivatePickRef{ 345895, 2219544 };
     }
     namespace PlayerCharacter {
@@ -30,12 +30,12 @@ namespace fusionhud::ids {
     }
     namespace PipboyMenu {
         // s_CurrentTab[5]; OG located as s_CurrentPage+8 from PipboyMenu code.
-        inline constexpr REL::VariantID CurrentTabPerPage{ 1506721, 4804317 };
+        inline constexpr REL::VariantID CurrentTabPerPage{ 1506721, 2696945, 4804317 };
         // PipboyMenu::Call (VTABLE::PipboyMenu[0] slot 1); OG checked against an OG163 RTTI vtable dump.
-        inline constexpr REL::VariantID Call{ 160867, 4483005 };
+        inline constexpr REL::VariantID Call{ 160867, 2224186, 4483005 };
         // s_StoredSelections int[7] and s_SortModePerTab uint32[7] (OG `StoredSelections` / `StoredSortMethods`).
         inline constexpr REL::VariantID StoredSelections{ 1126732, 2663704 };
-        inline constexpr REL::VariantID SortModePerTab{ 782753, 4804267 };
+        inline constexpr REL::VariantID SortModePerTab{ 782753, 2696895, 4804267 };
         // PipboyInventoryData::PopulateComparisonInfoForSection(this, formType). OG 1.10.163 0xC0F980;
         // AE by bsim, confirmed on 1.11.240 0xB44F60 (same "%d" key and callers: Populate, equip ProcessEvent,
         // RepopulateItemCardOnSection).
@@ -121,7 +121,7 @@ namespace fusionhud::ids {
     }
     namespace Workshop {
         // Live RootNode and the stock affordability query.
-        inline constexpr REL::VariantID RootNode{ 1421138, 0, 4797365 };
+        inline constexpr REL::VariantID RootNode{ 1421138, 2690077, 4797365 };
         inline constexpr REL::VariantID GetAvailableCount{ 1583245, 2195156 };
         // OG takes a menu node plus stored-count output; AE takes a recipe, workshop, repair flag and count output.
         inline constexpr REL::VariantID BuildCount{ 1457076, 2195563 };
@@ -147,18 +147,18 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID SetWorkshopAdjustInputMode{ 1065788, 2194904 };
         // Workshop::PlacementItemTranslLS (OG 163 58DFE40, AE 240 30F76E0): the held object's offset from the camera; y is
         // the distance UpdateItemHoldDistance moves and caps at fMaxPushAwayDistance.
-        inline constexpr REL::VariantID PlacementItemTranslLS{ 401486, 0, 4797253 };
+        inline constexpr REL::VariantID PlacementItemTranslLS{ 401486, 2689965, 4797253 };
         // UpdateItemHoldDistance(const ContextData&, bool pushAway, float gain), the wheel's and the adjusting stick's step
         // (OG 163 20B290, AE 240 396DA0), and CheckFreeMovePosition(const ContextData&), which makes it and the pan and
         // height steps undo themselves under the ground or outside the build area (21AB90, 3A3B60).
         inline constexpr REL::VariantID UpdateItemHoldDistance{ 604282, 2195139 };
         inline constexpr REL::VariantID CheckFreeMovePosition{ 1340163, 2195217 };
-        inline constexpr REL::VariantID RequestStorePlacementItem{ 494312, 4477212 };
+        inline constexpr REL::VariantID RequestStorePlacementItem{ 494312, 2194967, 4477212 };
         inline constexpr REL::VariantID IsPlacementItemWire{ 1285369, 2195221 };
         // While a wire is held, Workshop::Update snaps its end to hCurrentPowerConnection (the connector in view) when it
         // differs from hFirstPowerConnection (where the wire started).
-        inline constexpr REL::VariantID CurrentPowerConnection{ 518280, 0, 4797239 };
-        inline constexpr REL::VariantID FirstPowerConnection{ 1418848, 0, 4797240 };
+        inline constexpr REL::VariantID CurrentPowerConnection{ 518280, 2689950, 4797239 };
+        inline constexpr REL::VariantID FirstPowerConnection{ 1418848, 2689951, 4797240 };
         inline constexpr REL::VariantID ItemNeedsRepair{ 773277, 2195056 };
         inline constexpr REL::VariantID ItemCanBeRepaired{ 1305012, 2225019 };
         inline constexpr REL::VariantID RequestRepairItem{ 974466, 2195196 };
@@ -186,22 +186,22 @@ namespace fusionhud::ids {
         // VALID_PLACEMENT).
         inline constexpr REL::VariantID UpdatePlacementItemTransl{ 1087215, 2195136 };
         inline constexpr REL::VariantID MakeReferenceStatic{ 641794, 2195055 };
-        inline constexpr REL::VariantID ItemZRotation{ 348358, 0, 4797155 };
-        inline constexpr REL::VariantID ExternalPlacementStatus{ 365920, 0, 4797146 };
+        inline constexpr REL::VariantID ItemZRotation{ 348358, 2689864, 4797155 };
+        inline constexpr REL::VariantID ExternalPlacementStatus{ 365920, 2689854, 4797146 };
         // The placement modes, each body read on OG 163 and AE 240. IsLocationValid(TESObjectREFR*): the cell, build area
         // and terrain / water rules, asked by Update and again by PlaceCurrentReference. The internal status byte Update
         // computes before it copies it to ExternalPlacementStatus; the `anonymous namespace'::SetVATShaderColor(VS_COLOR)
         // tint (1 valid, 3 refused), Update's last call before that copy; IsReferenceWithinBuildableArea(const
         // TESObjectREFR& workshop, const TESObjectREFR&), the whole reference.
         inline constexpr REL::VariantID IsLocationValid{ 978467, 2195129 };
-        inline constexpr REL::VariantID InternalPlacementStatus{ 140777, 0, 4797145 };
+        inline constexpr REL::VariantID InternalPlacementStatus{ 140777, 2689853, 4797145 };
         inline constexpr REL::VariantID SetVatsShaderColor{ 1565251, 2195650 };
         inline constexpr REL::VariantID IsReferenceWithinBuildableArea{ 1322808, 2194957 };
         // bAllAttachedSplinesValid (OG 163 36DBA82, AE 240 2EDEF39): the wires on the held object still fit; IsLocationValid
         // reads it beside the floating and intersecting flags. hCurrentSettledRef (58DFDA8, 30F7684): what the held object
         // rests on, which PlaceCurrentReference hands to CheckStackItem as the new object's parent.
         inline constexpr REL::VariantID AllAttachedSplinesValid{ 882411, 2661519 };
-        inline constexpr REL::VariantID CurrentSettledRef{ 980093, 0, 4797236 };
+        inline constexpr REL::VariantID CurrentSettledRef{ 980093, 2689947, 4797236 };
         // TESObjectREFR::AddLock() returns the new zeroed REFR_LOCK; RemoveLock() also marks the save change.
         inline constexpr REL::VariantID AddLock{ 1303717, 2202646 };
         inline constexpr REL::VariantID RemoveLock{ 944514, 2202647 };
@@ -214,7 +214,7 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID GiveSpareChangeToPlayer{ 1266109, 2223089 };
         inline constexpr REL::VariantID RemoveItemFromWorkshopContainers{ 804418, 2195117 };
         inline constexpr REL::VariantID RefillSharedWorkshopContainer{ 957664, 2194977 };
-        inline constexpr REL::VariantID SharedWorkshopContainer{ 1083072, 0, 4797256 };
+        inline constexpr REL::VariantID SharedWorkshopContainer{ 1083072, 2689964, 4797256 };
         // The workshop highlight, as `anonymous namespace'::SetHightlightedItem builds it:
         // VatsEffectControl::Enable(bool debug, bool depthTestMask), AddTarget(const BSTSmartPointer<VatsEffectTarget>&),
         // ClearTargets(), and VatsEffectTarget(NiAVObject*) and its destructor on a 0xA8 game-heap block. redb names AE
@@ -227,7 +227,7 @@ namespace fusionhud::ids {
         inline constexpr REL::VariantID VatsDisable{ 845361, 2194804 };
         inline constexpr REL::VariantID VatsTargetConstruct{ 820921, 2194796 };
         inline constexpr REL::VariantID VatsTargetDestroy{ 1073050, 2194797 };
-        inline constexpr REL::VariantID VatsTargets{ 385501, 0, 4797095 };
+        inline constexpr REL::VariantID VatsTargets{ 385501, 2689806, 4797095 };
     }
     // EvaluateSpeechChallengeText(TESTopicInfo* info, uint8 button, TESTopicInfo* response, TESQuest*) builds each
     // button's text and passes it to DialogueMenuUtils::SetButtonText(uint8 button, const BSStringT<char>& text,
@@ -243,9 +243,11 @@ namespace fusionhud::ids {
     namespace Book {
         inline constexpr REL::VariantID OnButtonEventRelease{ 523667, 2248506 };
         inline constexpr REL::VariantID AnimatePageFlip{ 1370308, 2248513 };
-        // BookMenu members after GameMenuBase (0xE0): spBookModel and bNote (AE AnimatePageFlip reads +0x12B).
+        // BookMenu members after GameMenuBase (0xE0): spBookModel, bNote (AE AnimatePageFlip reads +0x12B) and uiOffsetY, the
+        // BOOK record's text offset (LoadBook writes +0x134 on 1.10.163, 1.10.984 and 1.11.240).
         inline constexpr std::ptrdiff_t kBookModel = 0x118;
         inline constexpr std::ptrdiff_t kNote = 0x12B;
+        inline constexpr std::ptrdiff_t kTextOffsetY = 0x134;
     }
     // Its health model keeps the enemy meter's target through combat.
     inline constexpr REL::VariantID HUDDataModelSingleton{ 910584, 2694613, 4801904 };
@@ -320,11 +322,13 @@ namespace fusionhud::ids::LooksMenu {
     inline constexpr REL::VariantID MoveAroundBody{ 639497, 2223361 };              // (LooksMenu*, float)
     inline constexpr REL::VariantID MoveHead{ 1423371, 2223362 };                   // (LooksMenu*, float dYaw, float dPitch)
     inline constexpr REL::VariantID MoveSculptCursor{ 187054, 2223363 };            // (LooksMenu*, float x, float y), back-buffer px
-    inline constexpr REL::VariantID EditMode{ 1372328, 4803939 };          // uint32: 0 Chargen, 1 Remake, 2 Haircut, 3 BodyMod
-    inline constexpr REL::VariantID Target1{ 56248, 4803940 };             // Actor*: the edited actor
-    inline constexpr REL::VariantID Target2{ 275717, 4803941 };            // Actor*: the V111 spouse
-    inline constexpr REL::VariantID SwapTarget{ 494921, 4803942 };         // the V111 man the player's face goes to if she is chosen
-    inline constexpr REL::VariantID PickFaceType{ 1129753, 4803951 };      // uint32: 0 none, 1 hair, 2 face, 3 eyes
+    // LooksMenuUtils::ShowLooksMenu(target, mode, femaleSpouse, maleSpouse, vendor): a target that is no actor edits the player.
+    inline constexpr REL::VariantID Show{ 411372, 2223366 };
+    inline constexpr REL::VariantID EditMode{ 1372328, 2696598, 4803939 };          // uint32: 0 Chargen, 1 Remake, 2 Haircut, 3 BodyMod
+    inline constexpr REL::VariantID Target1{ 56248, 2696599, 4803940 };             // Actor*: the edited actor
+    inline constexpr REL::VariantID Target2{ 275717, 2696600, 4803941 };            // Actor*: the V111 spouse
+    inline constexpr REL::VariantID SwapTarget{ 494921, 2696601, 4803942 };         // the V111 man the player's face goes to if she is chosen
+    inline constexpr REL::VariantID PickFaceType{ 1129753, 2696610, 4803951 };      // uint32: 0 none, 1 hair, 2 face, 3 eyes
     inline constexpr REL::VariantID PickedRegionMask{ 1376745, 2663654 };  // uint32, -1 = none
     inline constexpr REL::VariantID CursorLocation{ 210316, 2663658 };     // NiPoint2, back-buffer px
 }
@@ -427,4 +431,24 @@ namespace fusionhud::ids::HealPreview {
 // 0x315610, AE 1.11.240 0x44CA40; the call sits at BGSTerminal::Activate +0x3F2 OG, +0x4BC AE 1.11.221 and 240).
 namespace fusionhud::ids::Terminal {
     inline constexpr REL::VariantID FurnitureActivate{ 37704, 2198054 };
+}
+
+// ExamineConfirmMenu's static confirm callback, which ExamineConfirmMenu::SetConfirmCallback (OG 1.10.163 0xB14EE0, AE
+// 1.11.240 0xA5BA90) stores: OG 1.10.163 0x5A67180, AE 1.11.240 0x327A520.
+namespace fusionhud::ids::ExamineConfirmMenu {
+    inline constexpr REL::VariantID ConfirmCallback{ 1493637, 2696539, 4803830 };
+}
+
+// Actor::DifficultyLevelAdjustHealthModifier(float): health damage to this actor times the difficulty's fDiffMultHPByPC*
+// (fDiffMultHPToPC* on the player). OG 1.10.163 0xD8CD20, NG 1.10.984 0xBF0FB0, AE 1.11.240 0xC76F80.
+namespace fusionhud::ids::Damage {
+    inline constexpr REL::VariantID DifficultyLevelAdjustHealthModifier{ 1269359, 2229933 };
+}
+
+// What SitWaitMenu::Call opens the wait menu with: ToggleOpenSleepWaitMenu(furniture handle, sleeping) hides the menu when it
+// is open, else asks CanPassTime(bed, show the refusal, refuse in the air) and shows it.
+// OG 1.10.163 0x12B1510 / 0xE9C1E0, NG 1.10.984 0xFF57D0 / 0xCD1A80, AE 1.11.240 0x107CC60 / 0xD57AA0.
+namespace fusionhud::ids::SleepWait {
+    inline constexpr REL::VariantID ToggleOpenSleepWaitMenu{ 846428, 2249519 };
+    inline constexpr REL::VariantID CanPassTime{ 763175, 2232915 };
 }

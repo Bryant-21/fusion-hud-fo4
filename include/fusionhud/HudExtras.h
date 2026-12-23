@@ -18,6 +18,8 @@ namespace fusionui::screens::hud {
         bool resisted = false;  // the target resisted it: smaller, dimmer
         float age = 0.0F;
         ImU32 base = 0;         // [DamageNumbers] sColor "red": the game's warning colour; 0 takes the HUD colour
+        float scale = 1.0F;     // [DamageNumbers] fScale
+        float fade = -1.0F;     // >= 0: the bounce animation's alpha (it has moved `at`); the style's own rise and fade stay off
     };
     // Expired when age > core::hud::DamageNumberLife(crit).
     void DamageNumbers(std::span<const DamageNumber> numbers, float alpha);
@@ -153,6 +155,11 @@ namespace fusionui::screens::hud {
     void CurrencyFlyout(const CurrencyUpdate& update, float alpha);
     // [Notifications] bCurrencyColors: each currency icon in its own colours instead of the HUD colour. Any thread.
     void SetCurrencyColors(bool on);
+    // [Status] bReverseBars, and Native Equipment Condition's own weapon bar flip. Any thread.
+    void SetReverseBars(bool on);
+    void SetNecWeaponBarFlipped(bool on);
+    // [WeaponCondition] sDirection: "auto", "left" or "right". Any thread.
+    void SetConditionDirection(std::string_view direction);
 
     // Progress on one challenge ("Kill a Mutant Hound  2/3").
     struct ChallengeProgress {
@@ -168,6 +175,7 @@ namespace fusionui::screens::hud {
         std::string header = "CHALLENGE COMPLETE!";
         std::string text;               // "Kill a Mutant Hound (3/3)"
         std::string rewardLabel, rewardValue;
+        std::string rewardIcon;         // icon key; drawn in place of rewardLabel
         ImTextureID rewardImage{};
         float age = 0.0F;
     };
@@ -185,6 +193,8 @@ namespace fusionui::screens::hud {
         std::vector<IconRun> weapon;  // side render of the equipped weapon; empty draws nothing
         // One icon in the row's status slot; the values are FUSIONHUD_TeamRow::status.
         enum class Status { None, Downed, Attacking, Driving, WillDrive, Riding, Holding, Busy } status = Status::None;
+        float ap = -1.0F;               // 0..1 of max, a thin bar under health; < 0 hides it
+        int stimpaks = -1, grenades = -1;  // counts under the bar; < 0 hides each
     };
     // Portrait presentation (Tales' companion options): side in stage units, shape, a tile behind the picture
     // (0: none), a border in the row colour, a drop shadow, and compact rows: the portrait alone with health
@@ -196,6 +206,8 @@ namespace fusionui::screens::hud {
         bool border = false, shadow = false, compact = false;
         bool weapon = false;  // each member's TeamMember::weapon beside the row
         float backgroundOpacity = 1.0F;  // scales `background` and the shadow tile
+        bool softBorder = false;  // the border fades outward instead of a hard line
+        bool tint = false;        // portraits multiplied by the row colour
     };
     // Rows stacked upward from the HP bar, left edge.
     void TeamRows(std::span<const TeamMember> team, const Palette& palette, float alpha, const TeamLook& look = {});
@@ -406,4 +418,12 @@ namespace fusionui::screens::hud {
     // Once is enough; it stays in the layout editor. Any thread.
     void AddCarryWeightElement(const FUSIONUI_HudElementsApi* api);
     void CarryWeightWidget(const CarryWeight& weight, const Palette& palette, float alpha);
+
+    // Times the player died and was knocked down, at the left edge: an element of fusionui/HudElements.h, as the clock is.
+    struct DeathTracker {
+        std::vector<std::string> rows;  // "Deaths: 3"
+    };
+    // Off takes it out of the layout editor. Any thread.
+    void SetDeathTrackerElement(const FUSIONUI_HudElementsApi* api, bool shown);
+    void DeathTrackerWidget(const DeathTracker& tracker, float alpha);
 }

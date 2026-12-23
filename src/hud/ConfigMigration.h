@@ -28,6 +28,33 @@ namespace fusionhud::settings {
         return doc.Remove("PipboyList", "bEnabled");
     }
 
+    // Shipped as bLocationIcons = false, so false there is no player's choice and true is the default now. False when the file
+    // had no such key.
+    inline bool MigrateLocationIcons(fusionframework::config::Document& doc) {
+        return doc.Remove("Status", "bLocationIcons");
+    }
+
+    // 3.0.0 turned [Favorites] bPause into sTime; bPause = false kept the world running. False when the file had no bPause.
+    inline bool MigrateFavoritesPause(fusionframework::config::Document& doc) {
+        constexpr auto kPause = "bPause";
+        const bool paused = doc.GetBool("Favorites", kPause, true);
+        if (!doc.Remove("Favorites", kPause)) return false;
+        if (!paused && !doc.Has("Favorites", "sTime")) doc.Set("Favorites", "sTime", "run");
+        return true;
+    }
+
+    // 3.0.0 moved the death tracker here from B21_Respawn ([Respawn] bTrackDeaths / bTrackKnockdowns): a file without
+    // [DeathTracker] takes Respawn's choices once, `respawn()` giving its file. False when the file had the table.
+    template <class LoadRespawn>
+    bool MigrateRespawnDeathTracker(fusionframework::config::Document& doc, LoadRespawn&& respawn) {
+        constexpr auto kRespawn = "Respawn";
+        if (doc.Has("DeathTracker", "bDeaths") || doc.Has("DeathTracker", "bKnockdowns")) return false;
+        const fusionframework::config::Document old = respawn();
+        doc.Set("DeathTracker", "bDeaths", old.GetBool(kRespawn, "bTrackDeaths", false));
+        doc.Set("DeathTracker", "bKnockdowns", old.GetBool(kRespawn, "bTrackKnockdowns", false));
+        return true;
+    }
+
     // Covers 1.4.0's icon switches and test builds' keys. False when the file had none of them.
     inline bool MigrateItemIcons(fusionframework::config::Document& doc) {
         using Key = std::pair<const char*, const char*>;

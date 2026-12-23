@@ -8,6 +8,7 @@
 #include "core/OverlayStyles.h"
 #include "core/FrameBacking.h"
 #include "core/IconRuns.h"
+#include "styles/BarDirection.h"
 #include "styles/ConditionArt.h"
 #include "fusionui/Icons.h"
 #include "hud/UiText.h"
@@ -94,11 +95,10 @@ namespace fusionui::styles::hudDraw {
         }
     }
 
-    // A compass marker's icon: map-marker art (fo4_* / fo76_*) is in the map pack, which the game styles' per-game
-    // icon lookup does not search; other keys draw as usual.
+    // Game styles resolve compass.* aliases. Map and provider icons live in separate atlases.
     inline void MarkerIcon(std::string_view key, float x, float y, float size, ImU32 color) {
-        if (key.starts_with("fo4_") || key.starts_with("fo76_")) icons::Draw(kit::Canvas(), key, At(x, y), Px(size), color);
-        else Icon(key, x, y, size, color);
+        if (key.starts_with("compass.")) Icon(key, x, y, size, color);
+        else icons::Draw(kit::Canvas(), key, At(x, y), Px(size), color);
     }
 
     // Health numbers and resistances on one line, top-left at (left, top): Starfield's compact enemy tag.
@@ -248,9 +248,27 @@ namespace fusionui::styles::hudDraw {
     inline void Vehicle(float x, float y, float size, ImU32 ink, VehicleArt art = VehicleArt::Wheel) {
         VehicleIcon(kit::Canvas(), [](float px, float py) { return At(px, py); }, x, y, size, ink, art);
     }
+    // The needs readouts (Right::readouts): icon and number pairs in a row from x, centred on cy, the icons a little
+    // taller than the text. A step puts each pair in a column that wide, lined up with the meters beside them; without
+    // one they follow each other. Returns the row's width; draw = false only measures it.
+    inline float Readouts(std::span<const Readout> rows, float x, float cy, float size, ImU32 ink, bool bold = false, bool draw = true,
+                          float step = 0) {
+        const float icon = size * 1.2F, x0 = x;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            if (step > 0) x = x0 + step * static_cast<float>(i);
+            else if (i > 0) x += size * 0.7F;
+            if (draw) Icon(row.icon, x + icon / 2, cy, icon, ink);
+            x += icon + size * 0.25F;
+            if (draw) Text(x, cy - size * 0.6F, size, row.text, ink, Align::Left, bold);
+            x += TextWidth(size, row.text, bold);
+        }
+        return x - x0;
+    }
     inline void Needs(std::string_view key, float value, float x, float y, ImU32 color) {
         if (value < 0) return;
         Icon(key, x, y, 20, color);
+        const bars::Mirror mirror;
         Meter(x + 15, y - 2, 43, 4, value, color);
     }
 }

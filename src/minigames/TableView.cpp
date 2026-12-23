@@ -2,6 +2,7 @@
 #include "minigames/TableKit.h"
 #include "legends/B21LegendsMinigamesAPI.h"
 #include "fusionui/fo76/Theme.h"
+#include "hud/Keybinds.h"
 #include "hud/UiText.h"
 
 #include <format>
@@ -14,6 +15,10 @@ using fusionui::fo4::Hint;
 
 namespace {
 using Json = nlohmann::json;
+namespace keybinds = fusionhud::keybinds;
+
+// A hint for a rebindable action; `key` is its key's name and must outlive the hint.
+Hint Bound(const char* id, const std::string& key, const char* label, bool enabled = true) { return {keybinds::Pad(id), key.c_str(), label, enabled}; }
 
 table::CardFace Face(const Json& card)
 {
@@ -133,18 +138,19 @@ Intent Blackjack(const Json& s, bool armed)
     }
     const auto hit = fusionhud::i18n::Text("$FusionHUD_Hit", "Hit"), stand = fusionhud::i18n::Text("$FusionHUD_Stand", "Stand");
     const auto doubleDown = fusionhud::i18n::Text("$FusionHUD_Double", "Double"), split = fusionhud::i18n::Text("$FusionHUD_Split", "Split");
+    const auto standKey = keybinds::KeyName("tableStandKey"), doubleKey = keybinds::KeyName("tableDoubleKey"), splitKey = keybinds::KeyName("tableSplitKey");
     const std::array<Hint, 5> hints{{{FUSIONUI_PAD_A, "Enter", hit.c_str()},
-                                     {FUSIONUI_PAD_X, "R", stand.c_str()},
-                                     {FUSIONUI_PAD_Y, "T", doubleDown.c_str(), s.value("canDouble", false)},
-                                     {FUSIONUI_PAD_LB, "Q", split.c_str(), s.value("canSplit", false)},
+                                     Bound("tableStandKey", standKey, stand.c_str()),
+                                     Bound("tableDoubleKey", doubleKey, doubleDown.c_str(), s.value("canDouble", false)),
+                                     Bound("tableSplitKey", splitKey, split.c_str(), s.value("canSplit", false)),
                                      {FUSIONUI_PAD_B, "Tab", leave.c_str()}}};
     const int hint = Frame(s, hints, CasinoRows(s));
     if (!armed) return {};
     if (hint == 4 || nav.cancel) return {.leave = true};
     if (hint == 0 || nav.accept) return Act(B21LOTW_MG_ACT_HIT);
-    if (hint == 1 || table::Pressed(ImGuiKey_R, ImGuiKey_GamepadFaceLeft)) return Act(B21LOTW_MG_ACT_STAND);
-    if (hint == 2 || table::Pressed(ImGuiKey_T, ImGuiKey_GamepadFaceUp)) return Act(B21LOTW_MG_ACT_DOUBLE);
-    if (hint == 3 || table::Pressed(ImGuiKey_Q, ImGuiKey_GamepadL1)) return Act(B21LOTW_MG_ACT_SPLIT);
+    if (hint == 1 || keybinds::ImPressed("tableStandKey")) return Act(B21LOTW_MG_ACT_STAND);
+    if (hint == 2 || keybinds::ImPressed("tableDoubleKey")) return Act(B21LOTW_MG_ACT_DOUBLE);
+    if (hint == 3 || keybinds::ImPressed("tableSplitKey")) return Act(B21LOTW_MG_ACT_SPLIT);
     return {};
 }
 
@@ -239,10 +245,12 @@ Intent Roulette(const Json& s, State& state, bool armed)
     const auto place = fusionhud::i18n::Text("$FusionHUD_PlaceBet", "Place Bet"), spin = fusionhud::i18n::Text("$FusionHUD_Spin", "Spin");
     const auto clear = fusionhud::i18n::Text("$FusionHUD_ClearBets", "Clear"), bet = fusionhud::i18n::Text("$FusionHUD_BetMinusPlus", "Bet - / +");
     const auto leave = fusionhud::i18n::Text("$FusionHUD_Leave", "Leave");
+    const auto spinKey = keybinds::KeyName("tableSpinKey"), clearKey = keybinds::KeyName("tableClearBetsKey");
+    const auto betKeys = std::format("{} / {}", keybinds::KeyName("tableBetDownKey"), keybinds::KeyName("tableBetUpKey"));
     const std::array<Hint, 5> hints{{{FUSIONUI_PAD_A, "Enter", place.c_str()},
-                                     {FUSIONUI_PAD_X, "R", spin.c_str(), !s.value("bets", Json::array()).empty() && !s.value("spun", false)},
-                                     {FUSIONUI_PAD_Y, "T", clear.c_str()},
-                                     {FUSIONUI_PAD_LB, "Q / E", bet.c_str()},
+                                     Bound("tableSpinKey", spinKey, spin.c_str(), !s.value("bets", Json::array()).empty() && !s.value("spun", false)),
+                                     Bound("tableClearBetsKey", clearKey, clear.c_str()),
+                                     Bound("tableBetDownKey", betKeys, bet.c_str()),
                                      {FUSIONUI_PAD_B, "Tab", leave.c_str()}}};
     const int hint = Frame(s, hints, CasinoRows(s));
     const auto nav = kit::ReadNav();
@@ -251,10 +259,10 @@ Intent Roulette(const Json& s, State& state, bool armed)
     if (hint == 4 || nav.cancel) return {.leave = true};
     const auto& spot = spots[static_cast<std::size_t>(clicked >= 0 ? clicked : state.spot)];
     if (clicked >= 0 || hint == 0 || nav.accept) return Act(B21LOTW_MG_ACT_PLACE, spot.kind, spot.number);
-    if (hint == 1 || table::Pressed(ImGuiKey_R, ImGuiKey_GamepadFaceLeft)) return Act(B21LOTW_MG_ACT_SPIN);
-    if (hint == 2 || table::Pressed(ImGuiKey_T, ImGuiKey_GamepadFaceUp)) return Act(B21LOTW_MG_ACT_CLEAR);
-    if (table::Pressed(ImGuiKey_Q, ImGuiKey_GamepadL1)) return Act(B21LOTW_MG_ACT_BET, Int(s, "bet") - 1);
-    if (table::Pressed(ImGuiKey_E, ImGuiKey_GamepadR1)) return Act(B21LOTW_MG_ACT_BET, Int(s, "bet") + 1);
+    if (hint == 1 || keybinds::ImPressed("tableSpinKey")) return Act(B21LOTW_MG_ACT_SPIN);
+    if (hint == 2 || keybinds::ImPressed("tableClearBetsKey")) return Act(B21LOTW_MG_ACT_CLEAR);
+    if (keybinds::ImPressed("tableBetDownKey")) return Act(B21LOTW_MG_ACT_BET, Int(s, "bet") - 1);
+    if (keybinds::ImPressed("tableBetUpKey")) return Act(B21LOTW_MG_ACT_BET, Int(s, "bet") + 1);
     return {};
 }
 
@@ -364,14 +372,15 @@ Intent CaravanWager(const Json& s, State& state, bool armed)
     const bool ready = Int(s, "deckSize") >= Int(s, "minDeck");
     const auto inOut = fusionhud::i18n::Text("$FusionHUD_InOut", "In / Out"), play = fusionhud::i18n::Text("$FusionHUD_Play", "Play");
     const auto wager = fusionhud::i18n::Text("$FusionHUD_WagerMinusPlus", "Wager - / +"), leave = fusionhud::i18n::Text("$FusionHUD_Leave", "Leave");
-    const std::array<Hint, 4> hints{{{FUSIONUI_PAD_A, "Enter", inOut.c_str()}, {FUSIONUI_PAD_X, "R", play.c_str(), ready}, {FUSIONUI_PAD_DPAD_LEFT, "A / D", wager.c_str()}, {FUSIONUI_PAD_B, "Tab", leave.c_str()}}};
+    const auto playKey = keybinds::KeyName("tablePlayKey");
+    const std::array<Hint, 4> hints{{{FUSIONUI_PAD_A, "Enter", inOut.c_str()}, Bound("tablePlayKey", playKey, play.c_str(), ready), {FUSIONUI_PAD_DPAD_LEFT, "A / D", wager.c_str()}, {FUSIONUI_PAD_B, "Tab", leave.c_str()}}};
     const int hint = Frame(s, hints, {{fusionhud::i18n::Text("$FusionHUD_Caps", "Caps"), std::to_string(s.value("bankroll", 0LL))}});
     if (!armed) return {};
     if (hint == 3 || nav.cancel) return {.leave = true};
     if (clicked >= 0) state.row = clicked;
     if ((clicked >= 0 || hint == 0 || nav.accept) && state.row < count)
         return Act(B21LOTW_MG_ACT_DECK, state.row, rows[static_cast<std::size_t>(state.row)].value("in", true) ? 0 : 1);
-    if ((hint == 1 || table::Pressed(ImGuiKey_R, ImGuiKey_GamepadFaceLeft)) && ready) return Act(B21LOTW_MG_ACT_DEAL);
+    if ((hint == 1 || keybinds::ImPressed("tablePlayKey")) && ready) return Act(B21LOTW_MG_ACT_DEAL);
     if (nav.dx != 0) return Act(B21LOTW_MG_ACT_BET, Int(s, "bet") + nav.dx * std::max(1, Int(s, "maxBet") / 20));
     return {};
 }
@@ -475,9 +484,10 @@ Intent CaravanGame(const Json& s, State& state, bool armed)
     const auto play = picking ? fusionhud::i18n::Text("$Place", "Place") : fusionhud::i18n::Text("$FusionHUD_Play", "Play");
     const auto discard = fusionhud::i18n::Text("$FusionHUD_CaravanDiscard", "Discard"), disband = fusionhud::i18n::Text("$FusionHUD_CaravanDisband", "Disband");
     const auto back = picking ? fusionhud::i18n::Text("$FusionHUD_Back", "Back") : fusionhud::i18n::Text("$FusionHUD_CaravanForfeit", "Forfeit");
+    const auto discardKey = keybinds::KeyName("tableDiscardKey"), disbandKey = keybinds::KeyName("tableDisbandKey");
     const std::array<Hint, 4> hints{{{FUSIONUI_PAD_A, "Enter", play.c_str(), myTurn},
-                                     {FUSIONUI_PAD_X, "R", discard.c_str(), myTurn && !picking && !opening},
-                                     {FUSIONUI_PAD_Y, "T", disband.c_str(), myTurn && !picking && !opening},
+                                     Bound("tableDiscardKey", discardKey, discard.c_str(), myTurn && !picking && !opening),
+                                     Bound("tableDisbandKey", disbandKey, disband.c_str(), myTurn && !picking && !opening),
                                      {FUSIONUI_PAD_B, "Tab", back.c_str()}}};
     const int hint = Frame(s, hints, {{fusionhud::i18n::Text("$FusionHUD_Wager", "Wager"), std::to_string(Int(s, "bet"))}, {fusionhud::i18n::Text("$FusionHUD_Caps", "Caps"), std::to_string(s.value("bankroll", 0LL))}});
     if (!armed) return {};
@@ -493,9 +503,9 @@ Intent CaravanGame(const Json& s, State& state, bool armed)
         if ((clickedHand >= 0 || hint == 0 || nav.accept) && handCount > 0) {
             state.pick = State::Pick::Play;
             state.target = 0;
-        } else if ((hint == 1 || table::Pressed(ImGuiKey_R, ImGuiKey_GamepadFaceLeft)) && handCount > 0) {
+        } else if ((hint == 1 || keybinds::ImPressed("tableDiscardKey")) && handCount > 0) {
             return Act(B21LOTW_MG_ACT_MOVE, 1, state.hand);
-        } else if (hint == 2 || table::Pressed(ImGuiKey_T, ImGuiKey_GamepadFaceUp)) {
+        } else if (hint == 2 || keybinds::ImPressed("tableDisbandKey")) {
             state.pick = State::Pick::Disband;
             state.target = 0;
         }

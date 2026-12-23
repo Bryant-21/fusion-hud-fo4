@@ -1,4 +1,5 @@
 #include "styles/WeaponPart.h"
+#include "styles/BarDirection.h"
 #include "styles/ConditionPresentation.h"
 #include "styles/RightCondition.h"
 #include "styles/fo76/Hud.h"
@@ -25,10 +26,31 @@ namespace fusionui::fo76::hud {
         using fo4::hud::Edge;
 
         using namespace draw;
+        namespace bars = styles::bars;
 
         constexpr ImU32 kBlack = IM_COL32(0, 0, 0, 255);
 
         bool Minimal() { return fo4::hud::layout::CurrentFamily() == core::hudlayout::Family::Fo76Minimal; }
+
+        // Condition and survival rows share one bar: 128 x 11, fill inset 2, icon centre 23 from the bar, rows 37 apart.
+        constexpr Inset kBar{.side = 2, .top = 2, .bottom = 2, .rim = false};
+
+        // The needs readouts (Right::readouts): icon and number pairs in a row from x, centred on cy. A step puts
+        // each pair in a column that wide. Returns the row's width; draw = false only measures it.
+        float Readouts(const Right& right, float x, float cy, float cap, ImU32 ink, float alpha, bool draw = true, float step = 0) {
+            fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Readouts);
+            const float icon = cap * 1.8F, x0 = x;
+            for (std::size_t i = 0; i < right.readouts.size(); ++i) {
+                const auto& row = right.readouts[i];
+                if (step > 0) x = x0 + step * static_cast<float>(i);
+                else if (i > 0) x += cap;
+                if (draw) Icon(row.icon, x + icon / 2, cy, icon, ink, alpha, kDrop);
+                x += icon + cap * 0.35F;
+                if (draw) Caps(x, cy - cap / 2, cap, row.text, Fade(ink, alpha), false, Align::Left, 0.0F, kDrop);
+                x += CapsWidth(cap, row.text);
+            }
+            return x - x0;
+        }
 
         void NeedIcon(const char* icon, float cx, float cy, float size, float value, const Palette& palette, float alpha) {
             const auto look = core::hud::styles::NeedIcon(value);
@@ -60,6 +82,14 @@ namespace fusionui::fo76::hud {
             }
             fo4::Canvas()->AddConcavePolyFilled(points, 10, color);
         }
+
+        // An ammo or grenade name ending at x, shrunk to stay beside its counter rather than reach across the screen.
+        void NameCaps(float x, float capTop, std::string_view name, ImU32 ink) {
+            if (name.empty()) return;
+            constexpr float kCap = 16, kFit = 300;
+            const float cap = std::min(kCap, kCap * kFit / CapsWidth(kCap, name));
+            Caps(x, capTop + (kCap - cap) / 2, cap, name, ink, false, Align::Right, 0.0F, kDrop);
+        }
     }
 
     void HealthGroup(const Health& health, const Palette& colors, float alpha, const Fades& fades) {
@@ -86,9 +116,10 @@ namespace fusionui::fo76::hud {
         } else {
             Panel(115, 999, 429, 1013, Fade(kTrack, alpha), Fade(kBlack, alpha));
         }
+        const auto fill = HealthFillInk(colors, health);
         // HUD colour at 95% (243,209,115 on the default cream).
-        if (hp > 0) Fill(kInner0, kTop, kInner0 + kWidth * hp, kBottom, Mix(palette.hud, kBlack, 0.05F), alpha * health.flashOpacity.value_or(1));
-        if (const float healed = health.Healed(); healed > hp) Fill(kInner0 + kWidth * hp, kTop, kInner0 + kWidth * healed, kBottom, palette.hud, alpha * 0.45F);
+        if (hp > 0) Fill(kInner0, kTop, kInner0 + kWidth * hp, kBottom, Mix(fill, kBlack, 0.05F), alpha * health.flashOpacity.value_or(1));
+        if (const float healed = health.Healed(); healed > hp) Fill(kInner0 + kWidth * hp, kTop, kInner0 + kWidth * healed, kBottom, fill, alpha * 0.45F);
         if (rads > 0) Fill(kInner1 - kWidth * rads, kTop, kInner1, kBottom, RadsInk(palette), alpha * health.radsFlashOpacity.value_or(1));
         if (glow > 0) {
             const float x1 = kInner0 + kWidth * glow;
@@ -160,24 +191,28 @@ namespace fusionui::fo76::hud {
             if (right.explosiveRuns.empty()) Icon(right.explosiveIcon, 1768, 865, 32, palette.hud, alpha, kDrop);
             else Runs(right.explosiveRuns, right.explosiveRunsGrid, 1768, 865, 32, palette.hud, alpha, kDrop);
             Caps(1838, 853, 24, std::to_string(right.explosives), hud, true, Align::Right, 0.0F, kDrop);
+            NameCaps(1740, 859, right.explosiveName, hud);
         }
         if (right.ammo) {
             // Two guns: at full size the line reaches over the condition row below.
             const auto line = screens::hud::AmmoLine(right, 3, " / ", " | ");
             const float cap = line.size() > 16 ? 21.0F : 26.0F;
             Caps(1838, 898, cap, line, Fade(palette.hud, base * fades.ammo), true, Align::Right, 0.0F, kDrop);
+            float nameEnd = 1838 - CapsWidth(cap, line, true) - 14;
             if (!right.equippedArt.empty()) {
                 fusionhud::weaponlayout::Part picture(fusionhud::weaponlayout::Slot::Picture);
-                const float x1 = 1838 - CapsWidth(cap, line, true) - 14;
-                ConditionArt(right.equippedArt, 1, screens::hud::ArtEndingAt(right.equippedArt, x1 - 170, 884, x1, 915), 884, x1, 915, palette.hud,
-                             base * fades.ammo, kDrop);
+                const float x1 = nameEnd;
+                nameEnd = screens::hud::ArtEndingAt(right.equippedArt, x1 - 170, 884, x1, 915);
+                ConditionArt(right.equippedArt, 1, nameEnd, 884, x1, 915, palette.hud, base * fades.ammo, kDrop);
+                nameEnd -= 14;
             }
+            // Level with the counts' cap top, or centred on the picture: pushed left by it, the name stands over the condition
+            // row's icon and needs the room.
+            NameCaps(nameEnd, right.equippedArt.empty() ? 898.0F : 891.5F, right.ammoName, Fade(palette.hud, base * fades.ammo));
         }
         alpha = base * fades.condition;
         hud = Fade(palette.hud, alpha);
         const float rowY = minimal ? 70.0F : 0.0F;
-        // Condition and survival rows share one bar: 128 x 11, fill inset 2, icon centre 23 from the bar, rows 37 apart.
-        constexpr Inset kBar{.side = 2, .top = 2, .bottom = 2, .rim = false};
         if (right.condition >= 0) {
             fusionhud::weaponlayout::Part conditionPart(fusionhud::weaponlayout::Slot::Condition);
             Shifted moved(0, rowY);
@@ -195,6 +230,7 @@ namespace fusionui::fo76::hud {
                     ConditionArt(*span.art, span.condition, span.x0, 915, span.x1 + 1, 950, palette.hud, alpha, kDrop);
                     continue;
                 }
+                const bars::Mirror mirror(bars::WeaponReversed(true));
                 if (span.threshold > 0 && span.condition <= 1) {
                     Meter(span.x0, 926, span.x1, 937, 0, palette.hud, alpha, true, kBar);
                     const auto shift = GroupShift();
@@ -217,26 +253,42 @@ namespace fusionui::fo76::hud {
         hud = Fade(palette.hud, alpha);
         auto sleepPalette = palette;
         sleepPalette.hud = StrainInk(fusionui::screens::hud::SleepStrain(right.sleep), palette);
+        const auto strained = [&](float value) {
+            auto inked = palette;
+            inked.hud = StrainInk(fusionui::screens::hud::NeedStrain(value), palette);
+            return inked;
+        };
         const auto need = [&](float x0, float x1, float iconX, float value, const char* icon) {
             if (value < 0) return;
-            Meter(x0, 963, x1, 974, value, palette.hud, alpha, false, kBar);
-            Icon(icon, iconX, 968.5F, 26, palette.hud, alpha, kDrop);
+            const auto ink = strained(value).hud;
+            {
+                const bars::Mirror mirror;
+                Meter(x0, 963, x1, 974, value, ink, alpha, false, kBar);
+            }
+            Icon(icon, iconX, 968.5F, 26, ink, alpha, kDrop);
         };
         if (minimal) {
             Shifted moved(0, rowY);
-            NeedIcon("hud.hunger", 1782, 932, 28, right.hunger, palette, alpha);
-            NeedIcon("hud.thirst", 1820, 932, 28, right.thirst, palette, alpha);
+            NeedIcon("hud.hunger", 1782, 932, 28, right.hunger, strained(right.hunger), alpha);
+            NeedIcon("hud.thirst", 1820, 932, 28, right.thirst, strained(right.thirst), alpha);
             NeedIcon("hud.feral", 1744, 932, 28, right.feral, palette, alpha);
             NeedIcon("effect.sleep", right.feral >= 0 ? 1706 : 1744, 932, 28, fusionui::screens::hud::SleepFill(right.sleep), sleepPalette, alpha);
+            NeedIcon("hud.hygiene", right.feral >= 0 ? 1668.0F : 1706.0F, 932, 28, right.hygiene, palette, alpha);
         } else {
             need(1490, 1618, 1641, right.hunger, "hud.hunger");
             need(1679, 1807, 1830, right.thirst, "hud.thirst");
             if (right.feral >= 0) {
-                Meter(1490, 963, 1807, 974, right.feral, palette.hud, alpha, false, kBar);
+                {
+                    const bars::Mirror mirror;
+                    Meter(1490, 963, 1807, 974, right.feral, palette.hud, alpha, false, kBar);
+                }
                 Icon("hud.feral", 1830, 968.5F, 26, palette.hud, alpha, kDrop);
             }
             if (right.sleep >= 0) {
-                Meter(1301, 963, 1429, 974, fusionui::screens::hud::SleepFill(right.sleep), sleepPalette.hud, alpha, false, kBar);
+                {
+                    const bars::Mirror mirror;
+                    Meter(1301, 963, 1429, 974, fusionui::screens::hud::SleepFill(right.sleep), sleepPalette.hud, alpha, false, kBar);
+                }
                 Icon("effect.sleep", 1452, 968.5F, 26, sleepPalette.hud, alpha, kDrop);
             }
         }
@@ -255,11 +307,15 @@ namespace fusionui::fo76::hud {
             if (minimal) {
                 Anchor(Edge::Left);
                 Caps(73, 1025, 17, label, hud, true, Align::Left, 0.0F, kDrop);
+                const bars::Mirror mirror;
                 Meter(115, 1028, 429, 1042, ApAfterQueue(right), Fade(ApInk(palette), right.flashOpacity.value_or(1)), alpha, false, {}, trail);
                 fatigue(115, 1028, 429, 1042);
             } else {
-                Meter(1490, 999, 1804, 1013, ApAfterQueue(right), Fade(ApInk(palette), right.flashOpacity.value_or(1)), alpha, false, {}, trail);
-                fatigue(1490, 999, 1804, 1013);
+                {
+                    const bars::Mirror mirror;
+                    Meter(1490, 999, 1804, 1013, ApAfterQueue(right), Fade(ApInk(palette), right.flashOpacity.value_or(1)), alpha, false, {}, trail);
+                    fatigue(1490, 999, 1804, 1013);
+                }
                 Caps(1816, 997, 17, label, hud, true, Align::Left, 0.0F, kDrop);
             }
         }
@@ -284,6 +340,31 @@ namespace fusionui::fo76::hud {
             }
             x -= kPitch;
         }
+    }
+
+    // Hygiene over the HP bar, its icon outside it as HP's caption is: the right side's rows hold the weapon, overheat,
+    // grenades, the fusion core and the radio. Between the team list above and the location name over the bar. The
+    // readouts go under the bar, below the vehicle and magicka bars when they show; Minimal's needs row shares a line
+    // with the condition meter, so it keeps only the readouts here, on the HP row past the value and its damage icons.
+    void ModNeedsRow(const Frame& frame, const Palette& palette, float alpha) {
+        const auto& right = frame.right;
+        fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Health);
+        Anchor(Edge::Left);
+        if (Minimal()) {
+            // Its own piece, outside the HP group's shrink: stage units beside the small HP row.
+            Readouts(right, 400, 1016, 11, palette.hud, alpha);
+            return;
+        }
+        if (right.hygiene >= 0) {
+            {
+                const bars::Mirror mirror;
+                Meter(115, 905, 243, 916, right.hygiene, palette.hud, alpha, false, kBar);
+            }
+            Icon("hud.hygiene", 92, 910.5F, 26, palette.hud, alpha, kDrop);
+        }
+        const float below = (frame.health.vehicle >= 0 ? 1045.0F : 1031.0F) + (frame.magicka ? 29.0F : 0.0F);
+        // Thirds of the bar, from HP's label.
+        Readouts(right, 79, below, 14, palette.hud, alpha, true, (429.0F - 79.0F) / 3);
     }
 
     void CompassGroup(const Compass& compass, const Palette& palette, float alpha, bool insideArea, bool powerArmor, float areaAge) {
@@ -527,7 +608,7 @@ namespace fusionui::fo76::hud {
         Caps(818, 775, 15, fusionhud::i18n::Text("$CRIT", "CRIT"), Fade(Tint(palette.header, palette), alpha), true, Align::Right, 0.0F, kDrop);
         Meter(832, 776, 1148, 790, crit.fill, Fade(palette.hud, crit.flashOpacity.value_or(1)), alpha, false, {.side = 4, .frame = 0.5F});
         for (int i = 0; i < crit.maxBanks; ++i) {
-            const float cx = 1100.5F + 22.0F * static_cast<float>(i), cy = 783;
+            const float cx = 1166.5F + 22.0F * static_cast<float>(i), cy = 783;
             Star(cx, cy, 10.0F, Fade(IM_COL32(24, 22, 16, 230), alpha));
             Star(cx, cy, 8.5F, Fade(Tint(IM_COL32(255, 219, 150, 255), palette), alpha));
             if (i >= crit.banks) Star(cx, cy + 0.5F, 5.5F, Fade(IM_COL32(32, 38, 38, 255), alpha));
@@ -586,6 +667,7 @@ namespace fusionui::fo76::hud {
     }
 
     void HoldPrompt(const Hold& hold, const Palette& palette, float alpha) {
+        fusionhud::weaponlayout::PromptPart part(hold.progress >= 0);
         // A plain rollover shows as an item: one layout beside the reticle; only a hold draws the ring.
         if (hold.progress < 0) {
             fusionui::fo76::hud::ItemHoverDetails({.name = hold.title, .key = hold.key, .action = hold.action, .crime = hold.crime, .pad = hold.pad,
@@ -594,7 +676,6 @@ namespace fusionui::fo76::hud {
                                                   palette, alpha);
             return;
         }
-        fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Hold);
         Anchor(Edge::Center);
         auto* list = fo4::Canvas();
         const auto hud = Fade(hold.crime ? WarningInk(palette) : Tint(theme::Ink, palette), alpha);
@@ -641,6 +722,7 @@ namespace fusionui::fo76::hud {
         const auto& fades = frame.fades;
         if (frame.magicka && !frame.powerArmor) fusionui::fo76::hud::MagickaBar(*frame.magicka, palette, a * fades.magicka);
         if (!frame.powerArmor) fusionui::fo76::hud::HealthGroup(frame.health, palette, a, fades);
+        if (!frame.powerArmor) ModNeedsRow(frame, palette, a * fades.needs);
         if (!frame.powerArmor) fusionui::fo76::hud::RightGroup(frame.right, palette, a, fades);
         else if (const auto [right, armored] = screens::hud::PowerArmorEffects(frame.right, fades); !right.effects.empty())
             fusionui::fo76::hud::RightGroup(right, palette, a, armored);

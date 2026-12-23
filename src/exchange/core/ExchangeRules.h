@@ -23,7 +23,7 @@ namespace fusionhud::exchange {
         const void* object{};   // RE::TESBoundObject*: icon and card
         const void* extra{};    // RE::ExtraDataList*
         const void* preview{};  // RE::TESBoundObject* whose model shows while the row is focused
-        int group{itemsorter::kNoGroup};  // [ItemSorter] category: rows sort by it first
+        int group{itemsorter::kNoGroup};  // [ItemSorter] category (lists::ByCategory)
         std::uint32_t radBadge{};
         std::vector<lists::CardRow> card;
     };
@@ -67,7 +67,7 @@ namespace fusionhud::exchange {
         return all ? "removeAll" : "remove";
     }
 
-    // Which rows a side lists under a tab and search, in order (each [ItemSorter] category together): a source row
+    // Which rows a side lists under a tab and search, in order: a source row
     // shows while it has any left (a vendor's row with an unknown count always does), the other side's while one is chosen.
     inline std::vector<std::size_t> Listed(const Frame& frame, Side side, Tab tab, std::string_view query = {},
                                            lists::Order order = {}) {
@@ -80,7 +80,7 @@ namespace fusionhud::exchange {
             if (shown) rows.push_back(i);
         }
         const auto byCategory = [&] {
-            std::ranges::stable_sort(rows, {}, [&](std::size_t at) { return frame.rows[at].group; });
+            if (lists::ByCategory(order)) std::ranges::stable_sort(rows, {}, [&](std::size_t at) { return frame.rows[at].group; });
             return rows;
         };
         if (order.sort == lists::Sort::Game) return byCategory();

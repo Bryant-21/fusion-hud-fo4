@@ -12,6 +12,7 @@
 #include "styles/common/Overlays.h"
 #include "styles/common/HudLoot.h"
 #include "styles/HudHitMarkers.h"
+#include "styles/WeaponPart.h"
 
 namespace fusionui::screens::hud {
     using detail::Fallback;
@@ -348,7 +349,7 @@ namespace fusionui::screens::hud {
 
     void ItemHoverDetails(const ItemHover& item, const Palette& palette, float alpha) {
 
-        fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::Loot);
+        fusionhud::weaponlayout::Part part(fusionhud::weaponlayout::Slot::ItemCard, fusionui::fo4::hud::Edge::Center);
         if (NativeGameStyle()) return styles::inventory::ItemHoverDetails(item, palette, alpha);
         Fallback("Item hover");
         fusionui::fo76::hud::ItemHoverDetails(item, palette, alpha);

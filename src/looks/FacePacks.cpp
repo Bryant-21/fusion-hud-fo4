@@ -56,8 +56,8 @@ namespace fusionhud::looks::face {
 
         // Texture archives are not files to the stream.
         std::optional<std::uint64_t> ArchivedInfo(const std::string& path) {
-            // BSTextureStreamer::NativeDesc is longer on AE than CommonLib's.
-            const bool og = REX::FModule::IsRuntimeOG();
+            // BSTextureStreamer::NativeDesc is longer on AE than CommonLib's; NG keeps OG's.
+            const bool og = !REX::FModule::IsRuntimeAE();
             alignas(8) std::array<std::byte, 0x88> desc{};
             *reinterpret_cast<std::uint16_t*>(&desc[og ? 0x0E : 0x10]) = og ? 24 : 32;  // where its chunks start
             const RE::BSResource::ID id(path.c_str());
@@ -167,13 +167,18 @@ namespace fusionhud::looks::face {
         }
 
         // Each face shape paints skin of its own over the face's, through a mask and without a colour. The shape itself is a morph.
+        constexpr std::size_t kLayers = 128, kStrengths = 2560 / sizeof(float);
         void HideShapeSkin(void* buffer) {
-            constexpr std::size_t kLayers = 128, kStrengths = 2560 / sizeof(float);
             constexpr std::uint32_t kMasked = 0x1, kColored = 0x10;
             const auto* flags = static_cast<const std::uint32_t*>(buffer);
             auto* strengths = static_cast<float*>(buffer) + kStrengths;
             for (std::size_t i = 0; i < kLayers; ++i)
                 if ((flags[i] & (kMasked | kColored)) == kMasked) strengths[i] = 0;
+        }
+
+        // What the character has painted stays stored for its own face. The first layer is the head's own texture.
+        void HidePaint(void* buffer, bool ownTexture) {
+            std::fill_n(static_cast<float*>(buffer) + kStrengths + ownTexture, kLayers - ownTexture, 0.0F);
         }
 
         // Brows are painted into the face.
@@ -192,6 +197,7 @@ namespace fusionhud::looks::face {
                     if (worn(tint) && fewer.size() < kMaxTints) fewer.push_back(tint);
             const bool started = g_startFace(npc, count > kMaxTints ? fewer : tints, data, buffer, priority, max);
             if (body::WearsSkinFace(npc)) HideShapeSkin(buffer);
+            if (body::WearsWholeHead(npc)) HidePaint(buffer, npc.headRelatedData && npc.headRelatedData->faceDetails);
             auto* face = npc.GetRootFaceNPC();
             const auto* lut = started && face ? LutOf(HairColorOf(*face)) : nullptr;
             if (lut && npc.formRace && TexturePath(npc.formRace->hairColorLookupTexture.textureName) == kHairLookup) {

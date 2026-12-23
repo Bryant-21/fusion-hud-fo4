@@ -17,6 +17,8 @@ namespace fusionhud::itemicons {
     // attachments.
     const fusionframework::icons::Icon* ForForm(std::uint32_t formID, bool weapons = true);
     Runs ListRuns(std::uint32_t formID, bool weapons = true);
+    // Any thread. Empty when the style's icon pack has no such art.
+    std::string ListArtKey(std::string_view art);
     // `request` queues the render the key needs. Any thread.
     std::string Key(RE::TESBoundObject& item, const RE::ExtraDataList* extra, bool request = true);
     struct Lookup {
@@ -33,6 +35,9 @@ namespace fusionhud::itemicons {
     // caller falls back.
     Lookup Thrown(RE::TESBoundObject& item);
     Runs StackRuns(RE::TESBoundObject& item, const RE::ExtraDataList* extra);
+    // `found`, or a stand-in while its render is pending, when it drew nothing, or for a form that is never rendered (a
+    // magazine): the catalog's art, else its category's.
+    Runs OrStandIn(Runs found, std::uint32_t formID, int grid = fusionframework::icons::kListIconSize);
     std::uint64_t Revision();
     // Any thread. Drops every rendered icon, so each is drawn again when next shown.
     void Rebuild();

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "hud/ButtonBar.h"
 #include "messagebox/MessageBoxMenu.h"
+#include "messagebox/QuickConfirm.h"
 #include "messagebox/core/ConfirmPanel.h"
 #include "styles/common/MessageBox.h"
 #include "fusionframework/Translations.h"
@@ -47,6 +48,7 @@ namespace fusionhud::messagebox {
         bool g_native{};
         int g_emptyFrames{};
         bool g_filled{};  // the panel showed a question this session; empty again means it is closing
+        enum class Quick { No, Waiting, Answered } g_quick{};  // [MessageBoxes] bQuickConfirm answers this confirm
         // Frames the stock movie may take to fill in while it stays hidden; one that never fills in is shown so it can be answered.
         constexpr int kFillFrames = 30;
 
@@ -236,10 +238,35 @@ namespace fusionhud::messagebox {
             g_native = false;
             g_emptyFrames = 0;
             g_filled = false;
+            g_quick = Quick::No;
             // A press left from the last confirm would answer the next one.
             std::lock_guard lock(g_mutex);
             ++g_shared.session;
             g_shared.press.reset();
+        }
+
+        // Answered once the panel has filled in, as the player's own press would be (the quantity run's quick free build
+        // does the same), and kept hidden until it closes. One that never fills in is left to the player.
+        bool AnswerQuickly(RE::IMenu& menu) {
+            if (g_quick == Quick::No) return false;
+            if (g_quick == Quick::Waiting && ++g_emptyFrames > kFillFrames) {
+                g_quick = Quick::No;
+                g_emptyFrames = 0;
+                if (g_skip) SetStockShown(menu, true);
+                return false;
+            }
+            fusionui::Close(g_box);
+            g_opener = {};
+            g_native = false;
+            buttonbar::OwnHints(RE::ExamineConfirmMenu::MENU_NAME, false);
+            SetStockShown(menu, false);
+            Value panel, question, text, code;
+            if (g_quick == Quick::Waiting && menu.menuObj.GetMember("Confirm_mc", &panel) && panel.GetMember("ConfirmQuestion_tf", &question) && question.GetMember("text", &text) &&
+                text.IsString() && *text.GetString() && menu.menuObj.GetMember("BGSCodeObj", &code) && code.IsObject() && code.Invoke("onAcceptPress")) {
+                g_quick = Quick::Answered;
+                RE::UIUtils::PlayMenuSound("UIMenuOK");
+            }
+            return true;
         }
 
         void Refresh(RE::IMenu& menu) {
@@ -258,7 +285,7 @@ namespace fusionhud::messagebox {
                 SetStockShown(menu, false);
                 return;
             }
-            if (g_skip) return;
+            if (AnswerQuickly(menu) || g_skip) return;
             std::optional<int> press;
             {
                 std::lock_guard lock(g_mutex);
@@ -313,7 +340,8 @@ namespace fusionhud::messagebox {
                 if (const auto menu = event.opening ? menurefs::Get(RE::ExamineConfirmMenu::MENU_NAME) : nullptr) {
                     g_menu = menu.get();
                     g_skip = !Enabled();
-                    if (!g_skip || inspect::quantity::Answering()) SetStockShown(*menu, false);
+                    g_quick = quick::SkipsExamineConfirm() ? Quick::Waiting : Quick::No;
+                    if (!g_skip || g_quick != Quick::No || inspect::quantity::Answering()) SetStockShown(*menu, false);
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }

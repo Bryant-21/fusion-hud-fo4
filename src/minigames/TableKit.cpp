@@ -116,9 +116,4 @@ void InfoBox(float x, float y, std::span<const InfoRow> rows, ImU32 ink)
         rowY += kPitch;
     }
 }
-
-bool Pressed(ImGuiKey key, ImGuiKey pad)
-{
-    return (key != ImGuiKey_None && ImGui::IsKeyPressed(key, false)) || (pad != ImGuiKey_None && ImGui::IsKeyPressed(pad, false));
-}
 }

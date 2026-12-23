@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "hud/Nameplates.h"
+#include "core/NameCase.h"
 #include "hud/HudRules.h"
 #include "hud/Pull.h"
 #include "lists/ItemSorter.h"
@@ -26,7 +27,7 @@ struct Entry {
     float health, distance, height, current{}, maximum{};
     int level, rank;
     bool boss, inTeam;
-    bool pet{};
+    bool pet{}, legendary{};
     std::vector<ResistanceValue> resistances;
     int encounter{};
     std::vector<std::string> dots;
@@ -43,6 +44,7 @@ struct VisibleAt { bool visible; Clock::time_point when; };
 constexpr int kPicksPerTick = 16;
 constexpr auto kVisibleFor = std::chrono::milliseconds(350);
 std::map<std::uint32_t, VisibleAt> visibility;  // Sample's thread only
+std::vector<RE::ObjectRefHandle> struck;  // Only After Damage's woken actors; Sample's thread only
 
 bool Visible(RE::PlayerCharacter& player, RE::Actor& actor)
 {
@@ -142,14 +144,31 @@ bool InTeam(RE::Actor& actor)
     return (actor.niFlags.flags & (1U << 26)) != 0 || pull::Actor(&actor).teammate != 0;
 }
 
+bool Allied(RE::Actor& actor)
+{
+    static const auto* settlers = fusionframework::forms::LookupForm<RE::TESFaction>(0x0337F3, "Fallout4.esm");
+    return InTeam(actor) || (settlers && actor.IsInFaction(settlers));
+}
+
+float MaximumHealth(RE::Actor& actor, const RE::ActorValueInfo& health)
+{
+    return actor.GetPermanentActorValue(health) + actor.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, health);
+}
+
+// The keyword FO4's own target bar shows its star by (the LegendaryNPCKeyword_DO default object).
+bool Legendary(RE::Actor& actor)
+{
+    static const auto* legendary = fusionframework::forms::LookupForm<RE::BGSKeyword>(0x1CF26C, "Fallout4.esm");
+    return legendary && actor.HasKeyword(legendary);
+}
+
 std::optional<Entry> Read(RE::Actor& actor, Standing standing, float distance, bool resistances, int playerLevel)
 {
     const auto* values = RE::ActorValue::GetSingleton();
     const auto* model = actor.Get3D();
     if (!values || !values->health || !model) return std::nullopt;
     const auto hp = actor.GetActorValue(*values->health);
-    const auto maximum = actor.GetPermanentActorValue(*values->health) +
-        actor.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, *values->health);
+    const auto maximum = MaximumHealth(actor, *values->health);
     const auto fraction = HealthFraction(hp, maximum);
     if (!fraction) return std::nullopt;
     const auto head = HeadAnchor(actor);
@@ -161,6 +180,7 @@ std::optional<Entry> Read(RE::Actor& actor, Standing standing, float distance, b
         info.stars, info.boss != 0, InTeam(actor), {}};
     row.encounter = standing == Standing::Enemy ? hudrules::EncounterLevel(row.level, playerLevel, row.boss) : 0;
     row.pet = Pet(actor, row.inTeam);
+    row.legendary = Legendary(actor);
     row.dots = Dots(actor);
     row.handle = actor.GetHandle();
     if (resistances)
@@ -214,9 +234,9 @@ hud::Nameplate Look(const Entry& entry, const Options& options, float trail)
 {
     hud::Nameplate plate;
     plate.scale = PlateScale(entry.distance);
-    plate.name = entry.name;
+    plate.name = options.uppercaseNames ? namecase::Upper(entry.name) : entry.name;
     plate.level = entry.level;
-    plate.stars = hudrules::EnemyStars(entry.rank, false);
+    plate.stars = hudrules::EnemyStars(entry.rank, entry.legendary);
     plate.legendary = plate.stars > 0;
     plate.encounter = entry.encounter > 0 ? hud::EncounterType::Skull : hud::EncounterType::None;
     plate.encounterLevel = entry.encounter;
@@ -273,8 +293,15 @@ void Sample(RE::PlayerCharacter* player, RE::Actor* target, Options options)
     }
     const auto* processes = RE::ProcessLists::GetSingleton();
     const auto* values = RE::ActorValue::GetSingleton();
+    if (!options.Enabled() || !options.onlyAfterDamage) struck.clear();
     if (options.Enabled() && player && processes && values && values->health) {
-        static const auto* settlers = fusionframework::forms::LookupForm<RE::TESFaction>(0x0337F3, "Fallout4.esm");
+        std::erase_if(struck, [&](const RE::ObjectRefHandle& handle) {
+            const auto ref = handle.get();
+            auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
+            if (!actor || actor->IsDead(false) || actor->IsDeleted() || !actor->Get3D()) return true;
+            const auto health = HealthFraction(actor->GetActorValue(*values->health), MaximumHealth(*actor, *values->health));
+            return !KeepsBar(health.value_or(1.0F), actor->IsInCombat() && actor->GetHostileToActor(player));
+        });
         struct Candidate { RE::NiPointer<RE::Actor> actor; Standing standing; float distance; };
         std::vector<Candidate> candidates;
         for (const auto& handle : processes->highActorHandles) {
@@ -285,9 +312,8 @@ void Sample(RE::PlayerCharacter* player, RE::Actor* target, Options options)
                 (actor->GetParentCell()->IsInterior() || player->GetParentCell()->IsInterior())) continue;
             const auto distance = (actor->GetPosition() - player->GetPosition()).Length();
             if (!std::isfinite(distance) || distance > 3000) continue;
-            const bool allied = InTeam(*actor) ||
-                (settlers && actor->IsInFaction(settlers));
-            const auto standing = Classify(actor->GetHostileToActor(player), allied);
+            if (options.onlyAfterDamage && std::ranges::find(struck, RE::ObjectRefHandle{handle}) == struck.end()) continue;
+            const auto standing = Classify(actor->GetHostileToActor(player), Allied(*actor));
             if (options.Shows(standing)) candidates.push_back({actor, standing, distance});
         }
         std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.distance < b.distance; });
@@ -334,6 +360,21 @@ void Clear()
     targetEntry.reset();
     sampled = {};
     trails.clear();
+    struck.clear();
+}
+
+bool AfterDamage()
+{
+    std::scoped_lock lock(mutex);
+    return current.Enabled() && current.onlyAfterDamage;
+}
+
+void Struck(RE::Actor& victim, RE::Actor* attacker)
+{
+    const auto handle = victim.GetHandle();
+    if (std::ranges::find(struck, handle) != struck.end()) return;
+    const bool byPlayerSide = attacker && (attacker == RE::PlayerCharacter::GetSingleton() || Allied(*attacker));
+    if (CountsHit(byPlayerSide, Allied(victim))) struck.push_back(handle);
 }
 
 std::vector<Plate> Plates()

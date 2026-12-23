@@ -115,6 +115,8 @@ namespace fusionhud::lists {
         bool descending{};
         bool operator==(const Order&) const = default;
     };
+    // [ItemSorter] categories come first in the game's order and by name; a number column sorts the whole list.
+    inline bool ByCategory(Order order) { return order.sort < Sort::Weight; }
     inline Order Click(Order order, Sort sort) { const bool first = sort >= Sort::Weight;
         if (order.sort != sort) return {sort, first};
         return order.descending == first ? Order{sort, !first} : Order{}; }
@@ -322,7 +324,7 @@ namespace fusionhud::lists {
         Columns columns{kAllColumns};
         ColumnNames names;
         std::size_t pageSize{kColumnsPerPage};
-        bool dividers{}, radBadge{true}, favoriteNumbers{true};
+        bool dividers{}, radBadge{true}, favoriteNumbers{true}, shownWeight{true};
         bool cardDps{true}, cardValuePerWeight{true}, cardFormId{};
         float iconScale{1};
         template <class Document>
@@ -345,7 +347,7 @@ namespace fusionhud::lists {
             out.quickLootComponents = ini.GetString("QuickLoot", "sComponents", out.quickLootComponents);
             const bool drawn = ini.GetBool("QuickLoot", "bEnabled", true);
             out.pins = {drawn && ini.GetBool("QuickLoot", "bPinQuestItems", true), drawn && ini.GetBool("QuickLoot", "bPinLegendary", true),
-                        drawn && ini.GetBool("QuickLoot", "bPinCaps", true)};
+                        drawn && ini.GetBool("QuickLoot", "bPinCaps", true), drawn && ini.GetBool("QuickLoot", "bPinAmmo", false)};
             out.descending = ini.GetBool("ItemLists", "bDescending", false);
             out.remember = ini.GetBool("ItemLists", "bRememberSort", true);
             out.sort = static_cast<Sort>(std::clamp<std::int64_t>(ini.GetInt("ItemLists", "iSort", 0), 0, static_cast<std::int64_t>(Sort::Speed)));
@@ -360,6 +362,7 @@ namespace fusionhud::lists {
             out.dividers = ini.GetBool("ItemLists", "bColumnDividers", false);
             out.radBadge = ini.GetBool("ItemLists", "bRadBadge", true);
             out.favoriteNumbers = ini.GetBool("ItemLists", "bFavoriteNumbers", true);
+            out.shownWeight = ini.GetBool("ItemLists", "bShownWeight", true);
             out.cardDps = ini.GetBool("ItemLists", "bCardDPS", true);
             out.cardValuePerWeight = ini.GetBool("ItemLists", "bCardValuePerWeight", true);
             out.cardFormId = ini.GetBool("ItemLists", "bCardFormID", false);

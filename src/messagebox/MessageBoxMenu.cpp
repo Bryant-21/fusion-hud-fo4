@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "messagebox/MessageBoxMenu.h"
+#include "messagebox/QuickConfirm.h"
 #include "styles/common/MessageBox.h"
 #include "fusionframework/Translations.h"
 #include "fusionui/FusionUI.h"
@@ -40,6 +41,8 @@ namespace fusionhud::messagebox {
         bool g_native{};
         int g_emptyFrames{};
         bool g_filled{};  // the box had buttons this session; none again means it is closing
+        const void* g_quickSeen{};  // the last message [MessageBoxes] bQuickConfirm looked at
+        bool g_quickAnswered{};     // and said yes to
         // Frames the stock movie may take to fill in while it stays hidden; one that never fills in is shown so it can be answered.
         constexpr int kFillFrames = 30;
 
@@ -141,8 +144,30 @@ namespace fusionhud::messagebox {
             g_native = false;
             g_emptyFrames = 0;
             g_filled = false;
+            g_quickSeen = nullptr;
+            g_quickAnswered = false;
             std::lock_guard lock(g_mutex);
             g_shared.pending.Next();
+        }
+
+        // Yes, through the same BGSCodeObj press as the box's own button (the engine callbacks take button 0 as yes). The
+        // movie keeps the answered message's buttons until the menu closes or shows the next, so it stays hidden till then.
+        bool AnswerQuickly(RE::IMenu& menu) {
+            const auto* message = static_cast<RE::MessageBoxMenu&>(menu).GetCurrentMessage();
+            if (g_quickAnswered && (!message || message == g_quickSeen)) return true;
+            if (!message || message == g_quickSeen) return false;
+            g_quickSeen = message;
+            Value code, yes{0};
+            g_quickAnswered = quick::SkipsMessage(menu) && menu.menuObj.GetMember("BGSCodeObj", &code) && code.IsObject();
+            if (!g_quickAnswered) return false;
+            fusionui::Close(g_box);
+            g_opener = {};
+            g_native = false;
+            SetStockShown(menu, false);
+            code.Invoke("onButtonPress", nullptr, &yes, 1);
+            RE::UIUtils::PlayMenuSound("UIMenuOK");
+            g_last = {};
+            return true;
         }
 
         void Refresh(RE::IMenu& menu) {
@@ -151,7 +176,12 @@ namespace fusionhud::messagebox {
                 g_menu = &menu;
                 g_skip = !Enabled();
             }
-            if (g_skip || !menu.menuObj.IsObject()) return;
+            if (!menu.menuObj.IsObject() || AnswerQuickly(menu)) return;
+            if (g_skip) {
+                // The stock box hid for a message answered quickly; the next one in the queue is the player's.
+                if (static_cast<RE::MessageBoxMenu&>(menu).GetCurrentMessage()) SetStockShown(menu, true);
+                return;
+            }
             std::optional<int> press;
             {
                 std::lock_guard lock(g_mutex);
@@ -207,7 +237,7 @@ namespace fusionhud::messagebox {
                 if (const auto menu = event.opening ? menurefs::Get(kMenu) : nullptr) {
                     g_menu = menu.get();
                     g_skip = !Enabled();
-                    if (!g_skip) SetStockShown(*menu, false);
+                    if (!g_skip || quick::SkipsMessage(*menu)) SetStockShown(*menu, false);
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }

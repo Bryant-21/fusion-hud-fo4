@@ -211,7 +211,7 @@ namespace fusionhud::messagebox {
     inline int Move(int selected, int delta, int count) { return count <= 0 ? 0 : std::clamp(selected + delta, 0, count - 1); }
 
     // A workbench confirm's component list (what a scrap returns, what a repair lacks), one source per line under the
-    // question: "Source (2): Steel (3), Screw".
+    // question: "Source (2): Steel (3), Screw". Without a source name each component has its own line.
     struct ConfirmSource {
         std::string name;
         std::vector<std::string> components;
@@ -224,7 +224,7 @@ namespace fusionhud::messagebox {
             for (const auto& component : source.components) {
                 const auto part = CleanBody(component);
                 if (part.empty()) continue;
-                if (!parts.empty()) parts += ", ";
+                if (!parts.empty()) parts += line.empty() ? "\n" : ", ";
                 parts += part;
             }
             if (!line.empty() && !parts.empty()) line += ": ";

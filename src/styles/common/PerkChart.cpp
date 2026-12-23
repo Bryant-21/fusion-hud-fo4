@@ -1,6 +1,8 @@
 #include "styles/common/PerkChart.h"
 #include "styles/common/PerkParts.h"
 #include "hud/UiText.h"
+#include "client/InputMap.h"
+#include "core/HintKeys.h"
 #include "fusionui/fo76/Theme.h"
 
 namespace fusionhud::perks {
@@ -63,8 +65,8 @@ namespace fusionhud::perks {
 
         // A held pad hint fires on release after `hold`, as the Pip-Boy's do.
         bool HintPressed(const ProviderHint& hint) {
-            const char letter = hint.key.size() == 1 ? hint.key[0] : '\0';
-            if (letter >= 'A' && letter <= 'Z' && ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_A + (letter - 'A')), false)) return true;
+            const auto key = fusionui::client::KeyFromVk(hint.keyboard ? hint.keyboard : hintkeys::KeyOf(hint.key));
+            if (key != ImGuiKey_None && ImGui::IsKeyPressed(key, false)) return true;
             ImGuiKey pad = ImGuiKey_None;
             switch (hint.pad) {
             case FUSIONUI_PAD_X: pad = ImGuiKey_GamepadFaceLeft; break;
@@ -92,26 +94,32 @@ namespace fusionhud::perks {
             const bool tabbed = !state.tabs.empty();
             int dy = nav.dy;
             // FO4's poster zooms with the wheel instead (Fo4Chart).
-            if (const float wheel = io.MouseWheel; wheel != 0 && FamilyNow() != Family::Fallout4) dy = wheel > 0 ? -1 : 1;
+            const float wheel = FamilyNow() != Family::Fallout4 ? io.MouseWheel : 0;
+            if (wheel != 0) dy = wheel > 0 ? -1 : 1;
             const bool sideTabs = tabbed && FamilyNow() == Family::Skyrim;
             if (nav.dx != 0 && sideTabs) SwitchTab(view.chart, state, nav.dx);
             else if (dy != 0 && sideTabs) {
                 if (const auto next = NextInColumn(view.chart, state.cursor, -dy)) state.cursor = *next;
+            } else if (tabbed && wheel != 0) {
+                // Quick notches can share a frame.
+                for (float notches = std::abs(wheel); notches > 0; --notches)
+                    if (const auto next = NextInColumn(view.chart, state.cursor, dy)) state.cursor = *next;
             } else if (nav.dx != 0 || dy != 0) {
                 if (const auto next = Step(state.slots, state.cursor, nav.dx, nav.dx != 0 ? 0 : dy)) state.cursor = *next;
-                else if (tabbed && nav.dx != 0) SwitchTab(view.chart, state, nav.dx);
             }
-            if (tabbed && Pressed({ImGuiKey_GamepadL2, ImGuiKey_Q, ImGuiKey_PageUp})) SwitchTab(view.chart, state, -1);
-            if (tabbed && Pressed({ImGuiKey_GamepadR2, ImGuiKey_E, ImGuiKey_PageDown})) SwitchTab(view.chart, state, 1);
-            if (state.cursor != before) state.steppedFrom = before;
+            if (tabbed && Pressed({ImGuiKey_GamepadL2, ImGuiKey_Z, ImGuiKey_PageUp})) SwitchTab(view.chart, state, -1);
+            if (tabbed && Pressed({ImGuiKey_GamepadR2, ImGuiKey_C, ImGuiKey_PageDown})) SwitchTab(view.chart, state, 1);
+            if (state.cursor != before) state.steppedFrom = before, state.pointerPicked = false;
             for (const auto& [col, box] : state.tabs)
                 if (hovered(box) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && col != state.cursor.col)
-                    state.cursor = Valid(view.chart, {state.cursor.row, col});
-            const bool covered = std::ranges::any_of(state.covers, hovered);
+                    state.cursor = Valid(view.chart, {state.cursor.row, col}), state.pointerPicked = false;
+            // The slots are last frame's: after a tab switch the old tab's cards must not take the selection back.
+            const bool switched = tabbed && state.cursor.col != before.col;
+            const bool covered = switched || std::ranges::any_of(state.covers, hovered);
             for (const auto& slot : state.slots) {
                 if (covered || !Hover({slot.x, slot.y, slot.width, slot.height})) continue;
-                if (moved) state.cursor = slot.cell;
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) state.cursor = slot.cell, mousePress = true;
+                if (moved) state.cursor = slot.cell, state.pointerPicked = true;
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) state.cursor = slot.cell, state.pointerPicked = mousePress = true;
             }
         }
         state.cursor = Valid(view.chart, state.cursor);

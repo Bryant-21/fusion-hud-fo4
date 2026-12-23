@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "dialogue/Journal.h"
 #include "favorites/Favorites.h"
 #include "lists/Parts.h"
 #include "looks/Body.h"
@@ -10,7 +11,8 @@
 #include <mutex>
 
 // Fusion HUD's co-save ('FHUD'): record 'NEWI' here; its callbacks also carry the favorites wheels, the item locks
-// ('ILCK', lists/Parts.h), the read items ('READ', ReadMarks.cpp) and the characters' bodies ('BODY', looks/Body.h).
+// ('ILCK', lists/Parts.h), the read items ('READ', ReadMarks.cpp), the characters' bodies ('BODY', looks/Body.h) and the
+// conversations ('CONV', dialogue/Journal.h).
 namespace fusionhud::pipboy::newitems {
 namespace {
 using Tracker = core::NewItemTracker;
@@ -54,6 +56,7 @@ void Save(const F4SE::SerializationInterface* serial)
     readmarks::Save(serial);
     fusionhud::looks::body::Save(serial);
     fusionhud::looks::body::morphs::Save(serial);
+    fusionhud::dialogue::journal::Save(serial);
 }
 
 void LoadRecords(const F4SE::SerializationInterface* serial)
@@ -62,6 +65,10 @@ void LoadRecords(const F4SE::SerializationInterface* serial)
     while (serial->GetNextRecordInfo(type, version, length)) {
         if (type == fusionhud::favorites::kWheelsRecord) {
             fusionhud::favorites::LoadWheels(serial, version, length);
+            continue;
+        }
+        if (type == fusionhud::favorites::kPairsRecord) {
+            fusionhud::favorites::LoadPairs(serial, version, length);
             continue;
         }
         if (type == fusionhud::itemlocks::kRecord) {
@@ -79,6 +86,10 @@ void LoadRecords(const F4SE::SerializationInterface* serial)
         }
         if (type == fusionhud::looks::body::morphs::kCosaveRecord) {
             fusionhud::looks::body::morphs::Load(serial, version, length);
+            continue;
+        }
+        if (type == fusionhud::dialogue::journal::kRecord) {
+            fusionhud::dialogue::journal::Load(serial, version, length);
             continue;
         }
         if (type != kRecord) continue;
@@ -114,6 +125,7 @@ void Revert(const F4SE::SerializationInterface*)
     readmarks::Revert();
     fusionhud::looks::body::Revert();
     fusionhud::looks::body::morphs::Revert();
+    fusionhud::dialogue::journal::Revert();
 }
 }
 

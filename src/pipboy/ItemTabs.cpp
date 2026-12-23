@@ -3,6 +3,7 @@
 #include "pipboy/Parts.h"
 #include "pipboy/core/DataTabOrder.h"
 #include "pipboy/core/InvTabOrder.h"
+#include "pipboy/core/ProviderTabs.h"
 
 #include <cstring>
 #include <mutex>
@@ -83,10 +84,12 @@ void InstallRotaryThunks()
     REL::Relocation<std::uintptr_t> call{ids::PipboyMenu::Call};
     REL::Relocation<std::uintptr_t> haptic{RE::ID::PlayerControls::DoAction};
     REL::Relocation<std::uintptr_t> playSound{RE::ID::UIUtils::PlayPipboySound};
-    const bool og = REX::FModule::IsRuntimeOG();
-    const auto rightSite = call.address() + (og ? 0x369 : 0x4D9);
-    const auto leftSite = call.address() + (og ? 0x37C : 0x4EC);
-    const auto soundSite = call.address() + (og ? 0x388 : 0x4F8);
+    const auto site = [](std::ptrdiff_t og, std::ptrdiff_t ng, std::ptrdiff_t ae) {
+        return REX::FModule::IsRuntimeOG() ? og : REX::FModule::IsRuntimeNG() ? ng : ae;
+    };
+    const auto rightSite = call.address() + site(0x369, 0x4E4, 0x4D9);
+    const auto leftSite = call.address() + site(0x37C, 0x4F7, 0x4EC);
+    const auto soundSite = call.address() + site(0x388, 0x503, 0x4F8);
     if (!Calls(rightSite, haptic.address()) || !Calls(leftSite, haptic.address()) ||
         !Calls(soundSite, playSound.address())) {
         if (!g_warnedRotaryMismatch) {
@@ -207,6 +210,14 @@ int DisplayTab()
     static REL::Relocation<std::uint32_t*> currentTabPerPage{ids::PipboyMenu::CurrentTabPerPage};
     const auto engineTab = currentTabPerPage.get()[core::kItemPage];
     return static_cast<int>(core::DisplayFor(&*g_state.layout, g_state.current, engineTab));
+}
+
+bool ProviderTabShown()
+{
+    const int shown = DisplayTab();
+    std::lock_guard lock(g_mutex);
+    return shown >= 0 && g_state.layout && static_cast<std::size_t>(shown) < g_state.layout->Size() &&
+           g_state.layout->ids[static_cast<std::size_t>(shown)] >= core::kInvTabFirstId;
 }
 
 bool RegisterDataLayout(const std::vector<std::uint32_t>& engineTabs)

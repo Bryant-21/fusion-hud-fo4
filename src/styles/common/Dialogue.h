@@ -1,6 +1,7 @@
 #pragma once
 #include "dialogue/core/DialogueRules.h"
 #include "dialogue/core/HistoryRules.h"
+#include "fusionui/Abi.h"
 
 #include <imgui.h>
 
@@ -33,6 +34,7 @@ namespace fusionhud::dialogue {
         int steps{};          // scrolled since the last frame, towards the older lines
         bool shown{};
         std::string toggleKey;
+        std::uint32_t togglePad = FUSIONUI_PAD_RS;
     };
     bool DrawHistory(const HistoryView& history, history::Scroll& scroll, std::optional<ImVec2> cursor);
     // Where the cursor starts for a conversation, in pixels: the screen centre carried by the player's dialogue layout.

@@ -3,6 +3,7 @@
 #include "hud/Pull.h"
 #include "hud/Overlay.h"
 #include "hud/HudLayoutMenu.h"
+#include "core/DamageNumberMotion.h"
 #include "hud/DamageNumbers.h"
 #include "hud/Nameplates.h"
 #include "hud/HudRules.h"
@@ -153,8 +154,9 @@ public:
         const auto* ui = RE::UI::GetSingleton();
         const bool menus = ui && ui->GetRuntimeData().menuSystemVisible;
         const bool vats = menus && fusionui::fo4::menurefs::IsOpen("VATSMenu");
-        // The gate counts FavoritesMenu too, but FO4's own keeps its meters up (Paint builds a frame only then).
-        const bool favorites = menus && frame && fusionui::fo4::menurefs::IsOpen("FavoritesMenu");
+        // The gate counts FavoritesMenu too, but FO4's own keeps its meters up and both keep the notices (Paint builds only
+        // what FO4 would show).
+        const bool favorites = menus && fusionui::fo4::menurefs::IsOpen("FavoritesMenu");
         // Looking away from a conversation brings the HUD back with DialogueMenu still open.
         const bool lookingAway = menus && extras && !extras->messagesOnly && fusionui::fo4::menurefs::IsOpen("DialogueMenu") &&
                                  statushud::NoticesOverMenu() && !fusionui::fo4::menurefs::IsOpen("LoadingMenu");
@@ -175,6 +177,7 @@ public:
             const fusionui::styles::fo4::GlassShadow glass(statushud::ShadowOpacity());
             if (extras && extras->clock) hud::ClockWidget(*extras->clock, extras->clockHidden ? 0 : extras->alpha);
             if (extras && extras->carryWeight) hud::CarryWeightWidget(*extras->carryWeight, palette, extras->alpha * extras->carryWeightAlpha);
+            if (extras && extras->deathTracker) hud::DeathTrackerWidget(*extras->deathTracker, extras->alpha);
             if (frame) {
                 if (frame->model.enemy) {
                     const auto& point = frame->enemyWorld;
@@ -207,9 +210,21 @@ private:
         fo4hud::Anchor(fo4hud::Edge::Left);
         std::vector<hud::DamageNumber> numbers;
         const ImU32 red = statushud::RedDamageNumbers() ? fusionui::uicolors::Color(fusionui::uicolors::Role::Enemy, fusionui::colorblind::Recolor(fusionui::colorblind::Role::Hostile, WarningColor())) : 0;
-        for (const auto& number : damage::Numbers())
-            if (const auto at = Stage({number.world.x, number.world.y, number.world.z}))
-                numbers.push_back({*at, number.value, number.bonus, number.resisted, number.age, red});
+        const float scale = statushud::DamageNumberScale();
+        const bool bounce = statushud::BounceDamageNumbers();
+        for (const auto& number : damage::Numbers()) {
+            const auto at = Stage({number.world.x, number.world.y, number.world.z});
+            if (!at) continue;
+            hud::DamageNumber drawn{*at, number.value, number.bonus, number.resisted, number.age, red, scale};
+            if (bounce) {
+                const auto pose = fusionui::core::hud::DamageNumberBounce(number.age, number.id);
+                if (pose.alpha <= 0) continue;
+                drawn.at.x += pose.dx;
+                drawn.at.y += pose.dy;
+                drawn.fade = pose.alpha;
+            }
+            numbers.push_back(drawn);
+        }
         hud::DamageNumbers(numbers, alpha);
         if (extras.damageOnly) return;
         // Over the Pip-Boy or dialogue only HUDMenu's notification group stays up; the world pieces would draw over the menu.
@@ -349,6 +364,8 @@ private:
             look.compact = shape->compact;
             look.weapon = shape->weapon;
             look.backgroundOpacity = shape->backgroundOpacity;
+            look.softBorder = shape->softBorder;
+            look.tint = shape->tint;
             const auto hudTile = [&](int a) { return (palette.hud & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a) << IM_COL32_A_SHIFT); };
             switch (shape->background) {
             case 1: look.background = IM_COL32(128, 128, 128, 90); break;

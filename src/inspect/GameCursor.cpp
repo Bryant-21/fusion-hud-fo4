@@ -41,9 +41,9 @@ namespace fusionhud::inspect::cursor {
             }
         }
 
-        void DrawArrow(const fusionui::FrameContext& frame) {
+        void DrawArrow(const fusionui::FrameContext& frame, ImU32 ink = 0) {
             fusionui::common::DrawGameCursor(ImGui::GetForegroundDrawList(), {frame.cursorX, frame.cursorY},
-                                             fusionui::fo76::theme::MenuInk(), ImGui::GetStyle().MouseCursorScale);
+                                             ink ? ink : fusionui::fo76::theme::MenuInk(), ImGui::GetStyle().MouseCursorScale);
         }
 
         class Shared final : public Client {
@@ -101,10 +101,10 @@ namespace fusionhud::inspect::cursor {
         else if (before) SetGameArrowVisible(true);
     }
 
-    void Draw(const fusionui::FrameContext& frame) {
+    void Draw(const fusionui::FrameContext& frame, std::uint32_t ink) {
         // The game shows no arrow for a controller either.
         if (frame.device != fusionui::Device::KeyboardMouse) return;
-        DrawArrow(frame);
+        DrawArrow(frame, ink);
     }
 
     void Install() {

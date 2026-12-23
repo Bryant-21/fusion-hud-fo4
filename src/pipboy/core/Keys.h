@@ -34,6 +34,13 @@ namespace fusionhud::pipboy::keys {
         return vk < 0 || modifiers < 0 ? Chord{} : Chord{vk, modifiers};
     }
 
+    // A key the player set in FusionHUD.toml before it moved to the Keybindings page: "0,0" keeps it unbound, an
+    // unreadable value takes `fallback`.
+    inline Chord CarriedChord(std::string_view value, std::string_view fallback) {
+        const auto chord = ParseChord(value);
+        return chord.vk || value == "0" || value.starts_with("0,") ? chord : ParseChord(fallback);
+    }
+
     inline std::string FormatChord(Chord chord) { return std::to_string(chord.vk) + "," + std::to_string(chord.modifiers); }
 
     // Exactly the bound modifiers are held, so N and Shift+N are two bindings.

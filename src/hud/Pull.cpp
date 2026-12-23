@@ -55,7 +55,11 @@ namespace fusionhud::pull {
                                                FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_FERAL, feral),
                                                FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_GLOW, glow),
                                                FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_NO_NEEDS, noNeeds),
-                                               FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_INSIDE_AREA, insideArea)};
+                                               FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_INSIDE_AREA, insideArea),
+                                               FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_HYGIENE, hygiene),
+                                               FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_TEMPERATURE, temperature),
+                                               FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_AMBIENT_TEMPERATURE, ambientTemperature),
+                                               FUSIONHUD_FIELD(FUSIONHUD_Status, FUSIONHUD_STATUS_WIND_SPEED, windSpeed)};
         return providers::Merge<FUSIONHUD_Status>(providers::Snapshot(), fields, [](const P& p, FUSIONHUD_Status& out) {
             if (!p.status) return false;
             p.status(p.user, &out);
@@ -534,6 +538,8 @@ namespace fusionhud::pull {
     static_assert(offsetof(FUSIONHUD_TeamRow, vehicle) >= 80);
     // A vehicle row was 88 bytes, the same way.
     static_assert(offsetof(FUSIONHUD_TeamRow, status) >= 88);
+    // A status row was 96 bytes, the same way.
+    static_assert(offsetof(FUSIONHUD_TeamRow, ap) >= 96);
 
     hud::TeamMember::Status RowStatus(const FUSIONHUD_TeamRow& row) {
         using Status = hud::TeamMember::Status;
@@ -560,7 +566,11 @@ namespace fusionhud::pull {
                                                  {.name = Copy(value->name), .subtitle = Copy(value->subtitle), .health = value->health,
                                                   .downed = value->downed != 0, .leader = value->leader != 0, .rads = value->rads,
                                                   .level = value->level, .levelUp = value->levelUp != 0, .voice = voice,
-                                                  .status = RowStatus(*value)},
+                                                  .status = RowStatus(*value),
+                                                  .ap = FUSIONHUD_HAS(FUSIONHUD_TeamRow, value, ap) && std::isfinite(value->ap)
+                                                            ? std::min(value->ap, 1.0F) : -1.0F,
+                                                  .stimpaks = FUSIONHUD_HAS(FUSIONHUD_TeamRow, value, stimpaks) ? value->stimpaks : -1,
+                                                  .grenades = FUSIONHUD_HAS(FUSIONHUD_TeamRow, value, grenades) ? value->grenades : -1},
                                                  value->rgba, value->side, value->revision};
                                     self.row(self.context, copy);
                                 },
@@ -571,7 +581,9 @@ namespace fusionhud::pull {
                                                          look->compact != 0,
                                                          FUSIONHUD_HAS(FUSIONHUD_TeamLook, look, weapon) && look->weapon != 0,
                                                          FUSIONHUD_HAS(FUSIONHUD_TeamLook, look, backgroundOpacity) && std::isfinite(look->backgroundOpacity)
-                                                             ? std::clamp(look->backgroundOpacity, 0.0F, 1.0F) : 1.0F};
+                                                             ? std::clamp(look->backgroundOpacity, 0.0F, 1.0F) : 1.0F,
+                                                         look->border == 2,
+                                                         FUSIONHUD_HAS(FUSIONHUD_TeamLook, look, tint) && look->tint != 0};
                                 }};
         for (const auto& entry : providers::Snapshot())
             providers::Call<&P::team>(entry, "team", &sink);

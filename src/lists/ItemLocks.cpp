@@ -8,7 +8,7 @@
 #include "hud/InputHandlers.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
-#include "fusionui/Keybindings.h"
+#include "hud/Keybinds.h"
 
 #include <RE/E/ExtraUniqueID.h>
 
@@ -46,13 +46,7 @@ namespace fusionhud::itemlocks {
 
         bool Enabled() { return settings::Effective()->GetBool("ItemLists", "bItemLocks", true); }
 
-        constexpr const char* kProvider = "FusionHUD";
         constexpr const char* kKeyID = "lockItemKey";
-
-        int HeldModifiers() {
-            const auto held = [](int vk) { return (::GetAsyncKeyState(vk) & 0x8000) != 0; };
-            return (held(VK_SHIFT) ? 1 : 0) | (held(VK_CONTROL) ? 2 : 0) | (held(VK_MENU) ? 4 : 0);
-        }
 
         bool Modal() {
             return !RE::UI::GetSingleton() || menurefs::IsOpen<RE::Console>() || menurefs::IsOpen<RE::PauseMenu>() ||
@@ -198,13 +192,10 @@ namespace fusionhud::itemlocks {
                 if (!event || event->disabled || !event->QJustPressed() || lists::typing::Active(lists::typing::Target::Pipboy) ||
                     lists::typing::Active(lists::typing::Target::Workbench))
                     return;
-                // The pad's lock is R3, on the Inspect screen only: no stock Inspect button takes it (InspectCard's lock hint).
-                const auto code = event->GetBSButtonCode();
-                const bool examine = menurefs::IsOpen<RE::ExamineMenu>();
-                const auto [key, modifiers] = LockKey();
-                const bool keyboard = event->device == RE::INPUT_DEVICE::kKeyboard && key && static_cast<int>(event->idCode) == key &&
-                                      (!modifiers || modifiers == HeldModifiers());
-                if (!Installed() || (!keyboard && !(code == RE::BS_BUTTON_CODE::kRStick && event->device == RE::INPUT_DEVICE::kGamepad && examine))) return;
+                // The pad's lock (R3) is on the Inspect screen only: no stock Inspect button takes R3 (InspectCard's lock hint).
+                if (!Installed() || !keybinds::Is(*event, kKeyID) ||
+                    (event->device == RE::INPUT_DEVICE::kGamepad && !menurefs::IsOpen<RE::ExamineMenu>()))
+                    return;
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 if (const auto selected = Selected(); selected && player) ToggleStack(*player, selected->object, selected->stackIndex);
             }
@@ -226,20 +217,10 @@ namespace fusionhud::itemlocks {
 
     bool Installed() { return g_installed && Enabled(); }
 
-    std::pair<int, int> LockKey() {
-        const auto [key, modifiers] = fusionui::keys::CurrentHotkey(kProvider, kKeyID);
-        // Mouse and pad binds are left to each menu's own pad button.
-        return key > 0 && key < 256 ? std::pair{key, modifiers} : std::pair{0, 0};
-    }
+    // Mouse and pad binds are left to each menu's own pad button.
+    std::pair<int, int> LockKey() { return keybinds::Key(kKeyID); }
 
-    std::string LockKeyName() {
-        const auto [key, modifiers] = LockKey();
-        if (!key) return {};
-        fusionui::keys::Binding binding;
-        binding.key = fusionui::keys::FromVirtualKey(static_cast<unsigned>(key));
-        binding.modifiers = modifiers;
-        return fusionui::keys::ChordName(binding);
-    }
+    std::string LockKeyName() { return keybinds::KeyName(kKeyID); }
 
     void ToggleStack(RE::TESObjectREFR& ownerRef, RE::TESBoundObject* object, std::uint32_t stackIndex) {
         if (!object) return;
@@ -388,13 +369,6 @@ namespace fusionhud::itemlocks {
         static REL::Relocation<Source> source{ids::ItemLocks::UniqueIDChangeSource};
         source()->RegisterSink(&g_watch);
         inputhandlers::Register(&g_watch);
-        fusionui::keys::RegisterHandledHotkey(kProvider, "Fusion HUD", {kKeyID, i18n::Text("$FusionHUD_KeyLockItem", "Lock / Unlock Item"), 'L'},
-                                              [](fusionui::keys::Binding& binding) {
-                                                  binding.trigger = "press";
-                                                  binding.contexts = {"Pip-Boy", "Inspect", "Containers", "Barter"};
-                                                  binding.conditions = i18n::Text("$FusionHUD_KeyLockItemWhen",
-                                                                                  "Item Locks on; one of your items selected in the Pip-Boy, Inspect or a trade.");
-                                              });
         g_installed = true;
         spdlog::info("item locks: installed");
     }

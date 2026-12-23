@@ -51,6 +51,8 @@ namespace fusionhud::looks::body {
     void SetSkin(RE::TESNPC& npc, const std::string& id);
     // Any thread.
     bool WearsSkinFace(const RE::TESNPC& npc);
+    // Any thread. A race's own head, with its own skin painted on: the character's makeup and face shapes are for a human one.
+    bool WearsWholeHead(const RE::TESNPC& npc);
 
     bool HasOrigins();
     std::string OriginOf(const RE::TESNPC& npc);

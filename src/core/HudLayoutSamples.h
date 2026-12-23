@@ -21,7 +21,7 @@ namespace fusionhud::layoutsamples {
         hud::Crit crit;
         hud::Encounter encounter;
         hud::Experience experience;
-        hud::Hold hold;
+        hud::Hold hold, activate;
         hud::Crosshair crosshair;
         std::vector<hud::TeamMember> team;
         hud::QuickLoot quickLoot;
@@ -49,6 +49,8 @@ namespace fusionhud::layoutsamples {
         s.right.hunger = 0.6F;
         s.right.thirst = 0.45F;
         s.right.sleep = 2;
+        s.right.hygiene = 0.7F;
+        s.right.readouts = {{"hud.temperature", "97.4\xC2\xB0" "F"}, {"hud.temperature.ambient", "28\xC2\xB0" "F"}, {"hud.wind", "12 mph"}};
         s.right.condition = 0.8F;
         s.right.conditionThreshold = 0.75F;
         s.right.ammo = {{24, 180}};
@@ -68,7 +70,9 @@ namespace fusionhud::layoutsamples {
         s.crit = {.fill = 0.64F, .banks = 2};
         s.encounter = {.name = "BOUNTY BOSS", .health = 0.44F};
         s.experience = {.level = 25, .gained = 125, .from = 0.55F, .to = 0.87F};
-        s.hold = {.title = "Workbench", .action = "Hold to open Workbench menu", .key = "V", .progress = 0.45F};
+        s.hold = {.title = "Workbench", .action = "Hold to open Workbench menu", .key = "V", .progress = 0.45F,
+                  .secondKey = "R", .secondAction = "Transfer"};
+        s.activate = {.title = "Red Rocket Truck Stop", .action = "OPEN", .key = "E", .progress = -1};
         s.team = {{.name = "Grahm", .subtitle = "Lone Wanderer", .health = 0.8F, .level = 30, .status = hud::TeamMember::Status::Driving},
                   {.name = "Sofia", .health = 0.55F, .level = 27, .status = hud::TeamMember::Status::Attacking}};
         s.quickLoot = {.title = "Footlocker",

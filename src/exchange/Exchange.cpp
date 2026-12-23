@@ -10,10 +10,12 @@
 #include "fusionui/screens/InventoryModals.h"
 #include "hud/Client.h"
 #include "hud/ItemIcons.h"
+#include "hud/Keybinds.h"
 #include "hud/Providers.h"
 #include "hud/UiText.h"
 #include "lists/ItemSorter.h"
 #include "lists/Lists.h"
+#include "messagebox/QuickConfirm.h"
 #include "transfer/Preview.h"
 
 #include <imgui.h>
@@ -99,29 +101,19 @@ namespace fusionhud::exchange {
             g_preview.Display();
         }
 
-        ImGuiKey KeyOf(std::string_view key) {
-            if (key == "Space") return ImGuiKey_Space;
-            if (key.size() == 1 && key[0] >= 'A' && key[0] <= 'Z') return static_cast<ImGuiKey>(ImGuiKey_A + (key[0] - 'A'));
-            return ImGuiKey_None;
-        }
-        ImGuiKey PadOf(std::uint32_t pad) {
-            switch (pad) {
-                case FUSIONUI_PAD_X: return ImGuiKey_GamepadFaceLeft;
-                case FUSIONUI_PAD_Y: return ImGuiKey_GamepadFaceUp;
-                case FUSIONUI_PAD_RS: return ImGuiKey_GamepadR3;
-                case FUSIONUI_PAD_BACK: return ImGuiKey_GamepadBack;
-                default: return ImGuiKey_None;
-            }
-        }
-
         enum class Command { Accept, Clear, MoveAll, Sort, Exit };
         struct HintSpec {
             Command command;
+            const char* id;  // Keybindings id; Exit is navigation
             std::uint32_t pad;
-            const char* key;
+            std::string key;
             std::string label;
             bool enabled;
         };
+
+        HintSpec Spec(Command command, const char* id, std::string label, bool enabled) {
+            return {command, id, keybinds::Pad(id), keybinds::KeyName(id), std::move(label), enabled};
+        }
 
         class Window final : public Client {
         public:
@@ -192,13 +184,13 @@ namespace fusionhud::exchange {
                 const bool busy = frame_.busy;
                 const auto confirmation = Confirm(frame_);
                 const std::array specs{
-                    HintSpec{Command::Accept, FUSIONUI_PAD_X, "R", fusionhud::i18n::Text("$ACCEPT", "ACCEPT"), !busy && confirmation.items > 0},
-                    HintSpec{Command::Clear, FUSIONUI_PAD_Y, "T", fusionhud::i18n::Text("$FusionHUD_ClearCaps", "CLEAR"), !busy && confirmation.items > 0},
-                    HintSpec{Command::MoveAll, FUSIONUI_PAD_RS, "Space", fusionhud::i18n::Text("$FusionHUD_All", "ALL"), !busy && !items[column_].empty()},
-                    HintSpec{Command::Sort, FUSIONUI_PAD_BACK, "Q", fusionhud::i18n::Text("$FusionHUD_Sort", "SORT"), tools},
-                    HintSpec{Command::Exit, FUSIONUI_PAD_B, "Tab", fusionhud::i18n::Text("$EXIT", "EXIT"), true}};
+                    Spec(Command::Accept, "exchangeAcceptKey", fusionhud::i18n::Text("$ACCEPT", "ACCEPT"), !busy && confirmation.items > 0),
+                    Spec(Command::Clear, "exchangeClearKey", fusionhud::i18n::Text("$FusionHUD_ClearCaps", "CLEAR"), !busy && confirmation.items > 0),
+                    Spec(Command::MoveAll, "exchangeAllKey", fusionhud::i18n::Text("$FusionHUD_All", "ALL"), !busy && !items[column_].empty()),
+                    Spec(Command::Sort, "exchangeSortKey", fusionhud::i18n::Text("$FusionHUD_Sort", "SORT"), tools),
+                    HintSpec{Command::Exit, nullptr, FUSIONUI_PAD_B, "Tab", fusionhud::i18n::Text("$EXIT", "EXIT"), true}};
                 std::vector<screens::Hint> hints;
-                for (const auto& spec : specs) hints.push_back({spec.pad, spec.key, spec.label.c_str(), spec.enabled});
+                for (const auto& spec : specs) hints.push_back({spec.pad, spec.key.c_str(), spec.label.c_str(), spec.enabled});
 
                 const auto total = Total(frame_);
                 const auto after = After(frame_);
@@ -216,6 +208,8 @@ namespace fusionhud::exchange {
                                         .tabs = tabNames,
                                         .tabEnabled = enabled,
                                         .tab = tab_,
+                                        .tabKeys = {keybinds::ImKey("exchangePrevTabKey"), keybinds::ImKey("exchangeNextTabKey"),
+                                                    keybinds::Pad("exchangePrevTabKey"), keybinds::Pad("exchangeNextTabKey")},
                                         .player = {.title = frame_.playerTitle, .currencyAmount = std::to_string(frame_.balance), .currency = frame_.currency},
                                         .other = {.title = frame_.otherTitle, .currencyAmount = std::to_string(after), .currency = frame_.currency},
                                         .playerItems = items[0],
@@ -251,7 +245,7 @@ namespace fusionhud::exchange {
                     if (lists.search) {
                         panel.search = &query_[side];
                         panel.searchHint = searchHint;
-                        panel.focusSearch = !confirming_ && !typing && column_ == static_cast<int>(side) && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F);
+                        panel.focusSearch = !confirming_ && !typing && column_ == static_cast<int>(side) && keybinds::KeyPressed("listSearchKey");
                     }
                 }
                 const auto result = screens::TradeMenu(view, confirming_ ? fo4::Nav{} : nav, nullptr, 0.0F);
@@ -278,7 +272,14 @@ namespace fusionhud::exchange {
                     };
                     const auto run = [&](Command command) {
                         switch (command) {
-                            case Command::Accept: confirming_ = true; confirmSelected_ = confirmation.allowed ? 0 : 1; break;
+                            case Command::Accept:
+                                if (confirmation.allowed && messagebox::quick::Skips(messagebox::quick::Prompt::Trade, messagebox::quick::Read()))
+                                    Send(owner_, frame_.revision, "accept", 0);
+                                else {
+                                    confirming_ = true;
+                                    confirmSelected_ = confirmation.allowed ? 0 : 1;
+                                }
+                                break;
                             case Command::Clear: Send(owner_, frame_.revision, "clear", 0); break;
                             case Command::MoveAll: move(column_, true); break;
                             case Command::Sort: {
@@ -301,8 +302,7 @@ namespace fusionhud::exchange {
                         else if (nav.cancel) run(Command::Exit);
                         else if (!typing)
                             for (const auto& spec : specs) {
-                                const auto key = KeyOf(spec.key), pad = PadOf(spec.pad);
-                                if (spec.enabled && ((key != ImGuiKey_None && ImGui::IsKeyPressed(key, false)) || (pad != ImGuiKey_None && ImGui::IsKeyPressed(pad, false)))) {
+                                if (spec.enabled && spec.id && keybinds::ImPressed(spec.id)) {
                                     run(spec.command);
                                     break;
                                 }

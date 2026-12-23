@@ -13,6 +13,7 @@
 #include "fusionui/modern/Theme.h"
 #include "fusionui/modern/Widgets.h"
 #include "fusionframework/Config.h"
+#include "hud/Keybinds.h"
 #include "hud/UiText.h"
 
 #include <algorithm>
@@ -28,6 +29,7 @@ namespace fusionui::screens::hudlayout {
         constexpr float kSnapPixels = 8.0F;
         constexpr float kWheelStep = 0.05F;
         constexpr float kHiddenAlpha = 0.25F;
+        constexpr std::array kTwins{le::Twins{"FusionHUD.activate_prompt", "hold"}, le::Twins{"loot", "FusionHUD.item_card"}};
         constexpr const char* kMoveGlyph = "\xEF\x82\xB2";      // f0b2 up-down-left-right
         constexpr const char* kMinimizeGlyph = "\xEF\x81\xA8";  // f068 minus
 
@@ -150,11 +152,12 @@ namespace fusionui::screens::hudlayout {
         CritMeter(s.crit, palette, 1);
         EncounterBar(s.encounter, palette, 1);
         HoldPrompt(s.hold, palette, 1);
+        HoldPrompt(s.activate, palette, 1);
         CrosshairGroup(s.crosshair, palette, 1);
         ExperienceMeter(s.experience, palette, 1);
         TeamRows(s.team, palette, 1);
-        // The world-item rollover (s.itemHover) shares the quick-loot place and never shows with it.
         QuickLootPanel(s.quickLoot, palette, 1);
+        ItemHoverDetails(s.itemHover, palette, 1);
         auto currency = s.currency;
         currency.age = 1.5F;
         CurrencyFlyout(currency, 1);
@@ -181,14 +184,14 @@ namespace fusionui::screens::hudlayout {
             if (!hl::Editable(family_, info.id)) continue;
             le::Piece piece{.key = std::string(info.key), .name = Name(info), .world = info.group == hl::Group::World, .hideable = hl::Hideable(info.id),
                             .defaults = fo4hud::layout::DefaultBox(info.id)};
-            if (!editorHidden_.contains(piece.key)) piece.box = fo4hud::layout::Box(info.id);
+            if (!undrawn_.contains(piece.key)) piece.box = fo4hud::layout::Box(info.id);
             pieces_.push_back(std::move(piece));
         }
         for (const auto& entry : wl::entries) {
             const auto& part = wl::Current().parts[static_cast<size_t>(entry.slot)];
             le::Piece piece{.key = entry.key, .name = fusionhud::i18n::Text("$FusionHUD_LayoutPart_" + std::string(entry.id), entry.label),
                             .defaults = part.defaults};
-            if (!editorHidden_.contains(piece.key)) piece.box = part.box;
+            if (!undrawn_.contains(piece.key)) piece.box = part.box;
             pieces_.push_back(std::move(piece));
         }
         for (const auto& element : core::hudelements::List()) {
@@ -207,7 +210,15 @@ namespace fusionui::screens::hudlayout {
         const float base = hl::StageScale(io.DisplaySize.x, io.DisplaySize.y, fo4::kFo76Stage.w, fo4::kFo76Stage.h);
 
         AddMissing();
-        const auto shown = le::Shown(working_, editorHidden_);
+        const auto before = std::exchange(undrawn_, editorHidden_);
+        for (const auto& twins : kTwins) {
+            if (editorHidden_.contains(twins.first) || editorHidden_.contains(twins.second)) continue;
+            const auto picked = [&](std::string_view key) { return Selected(std::string(key)) || listHovered_ == key; };
+            const auto covered = le::Covered(working_, twins, picked);
+            // One a drag uncovered stays until the release, or snapping back onto it would hide and show it every frame.
+            if (!covered.empty() && (!dragging_ || before.contains(covered))) undrawn_.emplace(covered);
+        }
+        const auto shown = le::Shown(working_, undrawn_);
         fo4hud::layout::Use(&shown, kHiddenAlpha);
         core::hudelements::SetLook(family_, palette.hud);
         fo4hud::Begin("##hud-layout-editor", fo4::kFo76Stage);
@@ -224,7 +235,7 @@ namespace fusionui::screens::hudlayout {
         for (const auto& entry : wl::entries) {
             const auto t = working_.at(entry.key);
             preview.parts[static_cast<size_t>(entry.slot)] = {.transform = t,
-                .alpha = editorHidden_.contains(entry.key) ? 0.F : t.visible ? 1.F : kHiddenAlpha};
+                .alpha = undrawn_.contains(entry.key) ? 0.F : t.visible ? 1.F : kHiddenAlpha};
         }
         DrawSamples(palette);
         preview.editing = false;
@@ -323,25 +334,26 @@ namespace fusionui::screens::hudlayout {
     void Editor::HandleKeys(Result& result) {
         const auto& io = ImGui::GetIO();
         if (io.WantTextInput) return;
-        if (io.KeyCtrl && Pressed(ImGuiKey_Z)) {
+        namespace keybinds = fusionhud::keybinds;
+        if (keybinds::ImPressed("layoutUndoKey")) {
             if (const auto* state = history_.Undo()) working_ = *state;
-        } else if (io.KeyCtrl && Pressed(ImGuiKey_Y)) {
+        } else if (keybinds::ImPressed("layoutRedoKey")) {
             if (const auto* state = history_.Redo()) working_ = *state;
-        } else if ((io.KeyCtrl && Pressed(ImGuiKey_S)) || Pressed(ImGuiKey_Enter) || Pressed(ImGuiKey_KeypadEnter)) {
+        } else if (keybinds::ImPressed("layoutSaveKey") || Pressed(ImGuiKey_Enter) || Pressed(ImGuiKey_KeypadEnter)) {
             result = Result::Saved;
         } else if (Pressed(ImGuiKey_Escape)) {
             result = Result::Cancelled;
-        } else if (!io.KeyCtrl && Pressed(ImGuiKey_V) && !selected_.empty()) {
+        } else if (!io.KeyCtrl && keybinds::ImPressed("layoutHideKey") && !selected_.empty()) {
             const bool show = std::ranges::any_of(selected_, [&](const std::string& key) { return Hideable(key) && !working_[key].visible; });
             for (const auto& key : selected_)
                 if (Hideable(key)) working_[key].visible = show;
             Commit();
-        } else if (!io.KeyCtrl && Pressed(ImGuiKey_H)) {
+        } else if (!io.KeyCtrl && keybinds::ImPressed("layoutHideWhileEditingKey")) {
             editorHidden_.insert(selected_.begin(), selected_.end());
-        } else if (!io.KeyCtrl && Pressed(ImGuiKey_R) && !selected_.empty()) {
+        } else if (!io.KeyCtrl && keybinds::ImPressed("layoutResetKey") && !selected_.empty()) {
             for (const auto& key : selected_) working_[key] = {};
             Commit();
-        } else if (!io.KeyCtrl && Pressed(ImGuiKey_G)) {
+        } else if (!io.KeyCtrl && keybinds::ImPressed("layoutGridKey")) {
             grid_ = !grid_;
         }
     }
@@ -506,10 +518,14 @@ namespace fusionui::screens::hudlayout {
 
         w::Muted(fusionhud::i18n::Text("$FusionHUD_LayoutHelpSelect", "Click select, Ctrl+click add, drag move"));
         ImGui::SameLine();
-        const auto keys = std::format("{}\n{}\n{}\n{}", fusionhud::i18n::Text("$FusionHUD_LayoutHelpKeys", "Wheel scale  V hide  R reset  G grid"),
-                                      fusionhud::i18n::Text("$FusionHUD_LayoutHelpHideWhileEditing", "H hide while editing, to reach what's under it"),
+        using fusionhud::keybinds::KeyName;
+        const auto hide = KeyName("layoutHideKey"), reset = KeyName("layoutResetKey"), grid = KeyName("layoutGridKey");
+        const auto hideWhileEditing = KeyName("layoutHideWhileEditingKey"), undo = KeyName("layoutUndoKey"), redo = KeyName("layoutRedoKey");
+        const auto keys = std::format("{}\n{}\n{}\n{}",
+                                      std::vformat(fusionhud::i18n::Text("$FusionHUD_LayoutHelpKeysBound", "Wheel scale  {} hide  {} reset  {} grid"), std::make_format_args(hide, reset, grid)),
+                                      std::vformat(fusionhud::i18n::Text("$FusionHUD_LayoutHelpHideWhileEditingBound", "{} hide while editing, to reach what's under it"), std::make_format_args(hideWhileEditing)),
                                       fusionhud::i18n::Text("$FusionHUD_LayoutHelpModifiers", "Alt no snap while held  Shift one axis"),
-                                      fusionhud::i18n::Text("$FusionHUD_LayoutHelpShortcuts", "Ctrl+Z / Y undo, redo  Enter save  Esc cancel"));
+                                      std::vformat(fusionhud::i18n::Text("$FusionHUD_LayoutHelpShortcutsBound", "{} / {} undo, redo  Enter save  Esc cancel"), std::make_format_args(undo, redo)));
         w::Icon("keys", icon::Info, keys.c_str());
         ImGui::End();
         ImGui::PopStyleColor(2);
@@ -616,7 +632,7 @@ namespace fusionui::screens::hudlayout {
         }
         if (single) {
             auto& t = working_[first];
-            const float field = (ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().ItemSpacing.x) / 3;
+            const float field = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
             ImGui::SetNextItemWidth(field);
             ImGui::DragFloat("##x", &t.x, 1, -960, 960, "X %.0f");
             if (ImGui::IsItemDeactivatedAfterEdit()) Commit();
@@ -624,22 +640,11 @@ namespace fusionui::screens::hudlayout {
             ImGui::SetNextItemWidth(field);
             ImGui::DragFloat("##y", &t.y, 1, -540, 540, "Y %.0f");
             if (ImGui::IsItemDeactivatedAfterEdit()) Commit();
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(field);
-            float percent = t.scale * 100;
-            if (ImGui::DragFloat("##scale", &percent, 1, hl::kMinScale * 100, hl::kMaxScale * 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
-                t.scale = percent / 100;
-            if (ImGui::IsItemDeactivatedAfterEdit()) Commit();
         }
-        constexpr std::array<const char*, 4> kScales{"75%", "100%", "125%", "150%"};
-        const auto scale = working_[first].scale;
-        const bool same = std::ranges::all_of(selected_, [&](const std::string& key) { return working_[key].scale == scale; });
-        const auto current = std::ranges::find_if(kScales, [&](const char* s) { return same && std::format("{:.0f}%", scale * 100) == s; });
-        if (const int picked = w::Segmented("##scales", kScales, current == kScales.end() ? -1 : static_cast<int>(current - kScales.begin()));
-            picked >= 0) {
-            for (const auto& key : selected_) working_[key].scale = 0.75F + 0.25F * static_cast<float>(picked);
-            Commit();
-        }
+        int percent = static_cast<int>(std::lround(working_[first].scale * 100));
+        if (w::SliderInt("##scale", percent, static_cast<int>(std::lround(hl::kMinScale * 100)), static_cast<int>(std::lround(hl::kMaxScale * 100)), "%d%%"))
+            for (const auto& key : selected_) working_[key].scale = static_cast<float>(percent) / 100;
+        if (ImGui::IsItemDeactivatedAfterEdit()) Commit();
         if (w::Button(fusionhud::i18n::Text("$FusionHUD_LayoutHideWhileEditing", "Hide while editing (not saved)").c_str()))
             editorHidden_.insert(selected_.begin(), selected_.end());
     }

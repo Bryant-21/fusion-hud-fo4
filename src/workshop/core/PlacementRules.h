@@ -1,13 +1,16 @@
 #pragma once
 #include <cstdint>
+#include <string_view>
 
 namespace fusionhud::workshop::placement {
     constexpr std::uint8_t kValidPlacement = 1;
 
     // While placing or holding an object: Snap keeps FO4's rules and snapping; Collide skips snapping and waives must-snap;
-    // Free skips snapping and waives where the object stands. Back to Snap when the workshop closes.
+    // Free skips snapping and waives where the object stands. Saved as [Workshop] sPlacementMode, so it holds between workshops.
     enum class Mode : std::uint8_t { Snap, Collide, Free };
     constexpr Mode Next(Mode mode) { return mode == Mode::Snap ? Mode::Collide : mode == Mode::Collide ? Mode::Free : Mode::Snap; }
+    constexpr std::string_view ModeKey(Mode mode) { return mode == Mode::Collide ? "collide" : mode == Mode::Free ? "free" : "snap"; }
+    constexpr Mode ModeFromKey(std::string_view key) { return key == "collide" ? Mode::Collide : key == "free" ? Mode::Free : Mode::Snap; }
 
     // Workshop::PlacementStatusValue: geometry only. The build area (7), wires (6, 8, 9) and the build timer (13) stay.
     constexpr bool Waivable(Mode mode, std::uint8_t status) {

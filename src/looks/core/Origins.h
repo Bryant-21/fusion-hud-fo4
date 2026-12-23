@@ -13,6 +13,11 @@ namespace fusionhud::looks::origins {
         std::string plugin;
     };
 
+    inline std::string NameOf(const std::vector<Origin>& origins, std::string_view key, std::string_view human) {
+        const auto at = std::ranges::find(origins, key, &Origin::key);
+        return key.empty() || at == origins.end() ? std::string(human) : at->name;
+    }
+
     inline Choices List(const std::vector<Origin>& origins, std::string_view current) {
         const auto first = std::ranges::find_if(origins, [](const Origin& origin) { return !origin.plugin.empty(); });
         const bool several = std::any_of(first, origins.end(), [&](const Origin& origin) { return origin.plugin != first->plugin; });

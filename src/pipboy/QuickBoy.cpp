@@ -3,11 +3,14 @@
 #include "core/PathText.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/UiColors.h"
+#include "hud/Keybinds.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
 #include "hud/Style.h"
 #include "hud/UiText.h"
 #include "lists/Typing.h"
+#include "lockterm/Stock.h"
+#include "lockterm/core/TerminalColor.h"
 #include "pipboy/Parts.h"
 #include "pipboy/Scaleform.h"
 #include "pipboy/core/QuickBoyRules.h"
@@ -34,6 +37,7 @@ namespace menurefs = fusionui::fo4::menurefs;
 namespace settings = fusionhud::settings;
 constexpr auto kBackground = "FusionHUDQuickBoyBackground";
 constexpr auto kRenderer = kFlatRenderer;
+constexpr auto kTerminal = "TerminalMenu";  // the menu, and a terminal's own screen
 constexpr auto kProjectionRenderer = "FusionHUDQuickBoyProjection";
 constexpr auto kOwnScreen = "Fusion/QuickBoyScreen.nif";
 State state;
@@ -68,9 +72,13 @@ Renderer* (*originalRenderer)(const RE::BSFixedString&){};
 void (*originalDrawModel)(Renderer*, RE::NiAVObject*, RE::ShadowSceneNode*, RE::NiCamera*, std::uint32_t, bool, bool, bool){};
 void (*originalWorldPoint)(Renderer*, RE::NiPoint3&, RE::NiPoint2&, float, bool){};
 void (*originalPostFX)(Renderer*){};
-// The flat view's CRT pass; render thread. The pass makes the picture grey and multiplies it by one color.
-bool drawingCrt{};
+// The pass makes the picture grey and multiplies it by one color; render thread: ours for the screen being drawn, if any.
+std::optional<std::uint32_t> passColor;
 std::atomic<std::uint32_t> crtColor{0xFFFFFF};
+// The open terminal's [Terminals] color with kOwnColor's bit, 0 without one, and whether the terminal is on the Pip-Boy.
+constexpr std::uint32_t kOwnColor = 1U << 24;
+std::atomic<std::uint32_t> terminalColor{};
+std::atomic<bool> terminalOnPipboy{};
 void (*originalStartCamera)(RE::PlayerCamera*, bool){};
 void (*originalStopCamera)(RE::PlayerCamera*){};
 bool (*originalAction)(RE::PlayerControls*, RE::DEFAULT_OBJECT, RE::ActionInput::ACTIONPRIORITY){};
@@ -81,6 +89,7 @@ void (*originalButton)(RE::BSInputEventUser*, const RE::ButtonEvent*){};
 void (*originalAdvance)(RE::PipboyMenu*, float, std::uint64_t){};
 void (*originalRemoved)(RE::PipboyMenu*){};
 bool (*originalScreenParams)(RE::ImageSpaceEffectPipboyScreen*, RE::ImageSpaceEffectParam*){};
+bool (*originalScreenQuads)(RE::GameMenuBase*){};
 RE::BSEventNotifyControl (*originalGraph)(Manager*, const RE::BSAnimationGraphEvent&,
     RE::BSTEventSource<RE::BSAnimationGraphEvent>*){};
 
@@ -118,6 +127,8 @@ void ReadSettings()
 {
     if (Clock::now() < settingsRead) return;
     options = Settings::FromConfig(*settings::Effective());
+    options.key = keybinds::Key("quickBoyViewKey").first;
+    options.controller = options.controller && keybinds::Pad("quickBoyViewKey") != keybinds::kNoPad;
     if (unsavedView) options.preferred = *unsavedView;
     settingsRead = Clock::now() + std::chrono::seconds(1);
 }
@@ -273,19 +284,26 @@ void ApplyCrt()
     auto* renderer = FlatRenderer();
     if (!renderer) return;
     renderer->customSwapTarget = options.crt ? 62 : -1;
+    // FO4's power armor screen runs the same pass without scanlines (EnablePipboyShader).
+    renderer->pipfx.doScanlines = !options.powerArmorLook;
     renderer->Offscreen_SetPostEffect(options.crt ? RE::Interface3D::PostEffect::kPipboy : RE::Interface3D::PostEffect::kNone);
 }
 
 // bPipboyDisableFX swaps the pass for a plain copy; that setting is the arm Pip-Boy's.
 void PostFX(Renderer* renderer)
 {
-    if (renderer->name != kRenderer) { originalPostFX(renderer); return; }
+    if (renderer->name != kRenderer) {
+        if (const auto own = terminalColor.load(); own && (terminalOnPipboy || renderer->name == kTerminal)) passColor = own & 0xFFFFFF;
+        originalPostFX(renderer);
+        passColor.reset();
+        return;
+    }
     auto* disable = RE::GetINISetting("bPipboyDisableFX:Pipboy");
     const bool disabled = disable && disable->GetBinary();
     if (disabled) disable->SetBinary(false);
-    drawingCrt = true;
+    passColor = crtColor;
     originalPostFX(renderer);
-    drawingCrt = false;
+    passColor.reset();
     if (disabled) disable->SetBinary(true);
 }
 
@@ -440,25 +458,32 @@ std::optional<RE::NiColor> SchemeColor()
     return RE::NiColor{channel(IM_COL32_R_SHIFT), channel(IM_COL32_G_SHIFT), channel(IM_COL32_B_SHIFT)};
 }
 
+// The colour FO4's Pip-Boy screen pass draws the wrist or power armor screen in (ImageSpaceEffectPipboyScreen::UpdateParams).
+RE::NiColor EffectColor(bool armor)
+{
+    const auto channel = [](const char* name) {
+        const auto* setting = RE::GetINISetting(name);
+        return setting ? setting->GetFloat() : 1.0F;
+    };
+    return armor ? RE::NiColor{channel("fPAEffectColorR:Pipboy"), channel("fPAEffectColorG:Pipboy"), channel("fPAEffectColorB:Pipboy")} :
+                   RE::NiColor{channel("fPipboyEffectColorR:Pipboy"), channel("fPipboyEffectColorG:Pipboy"),
+                       channel("fPipboyEffectColorB:Pipboy")};
+}
+
 std::uint32_t DisplayColor()
 {
-    if (options.colorMode == ColorMode::Own) return options.color;
-    // The arm Pip-Boy draws in the Pip-Boy color, the power armor one in the HUD color.
     RE::NiColor color{1.0F, 1.0F, 1.0F};
     const ImU32 main = fusionui::uicolors::Picked(fusionui::uicolors::Role::Main);
-    if (const auto scheme = SchemeColor()) {
-        color = *scheme;
-    } else if (options.colorMode == ColorMode::Pipboy && !RE::PowerArmor::PlayerInPowerArmor()) {
-        const auto channel = [](const char* name) {
-            const auto* setting = RE::GetINISetting(name);
-            return setting ? setting->GetFloat() : 1.0F;
-        };
-        color = {channel("fPipboyEffectColorR:Pipboy"), channel("fPipboyEffectColorG:Pipboy"),
-                 channel("fPipboyEffectColorB:Pipboy")};
-    } else if (main) {
+    const auto scheme = SchemeColor();
+    switch (ColorSourceFor(options.colorMode, scheme.has_value(), main != 0,
+        options.powerArmorLook || RE::PowerArmor::PlayerInPowerArmor())) {
+    case ColorSource::Own: return options.color;
+    case ColorSource::Scheme: color = *scheme; break;
+    case ColorSource::Pipboy: color = EffectColor(false); break;
+    case ColorSource::Picked:
         return (main >> IM_COL32_R_SHIFT & 0xFF) << 16 | (main >> IM_COL32_G_SHIFT & 0xFF) << 8 | (main >> IM_COL32_B_SHIFT & 0xFF);
-    } else {
-        color = RE::HUDMenuUtils::GetGameplayHUDColor();
+    case ColorSource::PowerArmor: color = EffectColor(true); break;
+    case ColorSource::Hud: color = RE::HUDMenuUtils::GetGameplayHUDColor(); break;
     }
     const auto byte = [](float value) {
         return static_cast<std::uint32_t>(std::clamp(value, 0.0F, 1.0F) * 255.0F);
@@ -466,13 +491,27 @@ std::uint32_t DisplayColor()
     return byte(color.r) << 16 | byte(color.g) << 8 | byte(color.b);
 }
 
-void Tint(RE::GameMenuBase& menu)
+RE::BSGFxShaderFXTarget& Filter(RE::GameMenuBase& menu)
 {
     if (!menu.filterHolder) {
         menu.filterHolder = std::make_unique<RE::BSGFxShaderFXTarget>(*menu.uiMovie, "root1");
         menu.shaderFXObjects.push_back(menu.filterHolder.get());
     }
-    auto color = DisplayColor();
+    return *menu.filterHolder;
+}
+
+std::optional<std::uint32_t> TerminalColor(const RE::GameMenuBase& menu)
+{
+    if (settings::MenuStandby() || (menu.menuName != kTerminal && menu.menuName != "TerminalHolotapeMenu")) return std::nullopt;
+    return lockterm::OwnColor(*settings::Effective());
+}
+
+void Tint(RE::GameMenuBase& menu)
+{
+    auto& filter = Filter(menu);
+    auto color = TerminalColor(menu).value_or(DisplayColor());
+    // The pass colours the whole flat view at once.
+    if (const auto own = terminalColor.load(); options.crt && own && terminalOnPipboy) color = own & 0xFFFFFF;
     auto brightness = menu.menuName == kBackground ? 1.0F : TintBrightness(color, options.brightness);
     if (options.crt) {
         const float lit = TintBrightness(color, options.brightness);
@@ -481,7 +520,7 @@ void Tint(RE::GameMenuBase& menu)
         color = 0xFFFFFF;
         brightness = 1.0F;
     }
-    menu.filterHolder->CreateAndSetFiltersToColor(static_cast<std::uint8_t>(color >> 16),
+    filter.CreateAndSetFiltersToColor(static_cast<std::uint8_t>(color >> 16),
         static_cast<std::uint8_t>(color >> 8), static_cast<std::uint8_t>(color),
         brightness);
 }
@@ -491,15 +530,57 @@ void TintArm(RE::PipboyMenu& menu)
     const auto* fx = RE::GetINISetting("bPipboyDisableFX:Pipboy");
     const auto tint = ArmTintFor(fx && fx->GetBinary(), RE::PowerArmor::PlayerInPowerArmor());
     if (tint == ArmTint::None || !menu.filterHolder) return;
-    const bool armor = tint == ArmTint::PowerArmor;
-    const auto channel = [](const char* name) {
-        const auto* setting = RE::GetINISetting(name);
-        return setting ? setting->GetFloat() : 1.0F;
-    };
-    menu.filterHolder->CreateAndSetFiltersToColor(
-        SchemeColor().value_or(RE::NiColor{channel(armor ? "fPAEffectColorR:Pipboy" : "fPipboyEffectColorR:Pipboy"),
-            channel(armor ? "fPAEffectColorG:Pipboy" : "fPipboyEffectColorG:Pipboy"),
-            channel(armor ? "fPAEffectColorB:Pipboy" : "fPipboyEffectColorB:Pipboy")}), 1.0F);
+    menu.filterHolder->CreateAndSetFiltersToColor(SchemeColor().value_or(EffectColor(tint == ArmTint::PowerArmor)), 1.0F);
+}
+
+// The holotape games add their pictures to the stage, beside the root clip the menu's filter is on.
+void TintStage(RE::GameMenuBase& menu, const RE::NiColor& color)
+{
+    namespace stock = lockterm::stock;
+    stock::Value root;
+    if (!menu.uiMovie->GetVariable(&root, "root1")) return;
+    stock::ForEachChild(stock::Member(root, "stage"), [&](stock::Value& child) {
+        if (stock::String(child, "name") == "root1") return;
+        auto transform = stock::Member(child, "transform"), current = stock::Member(transform, "colorTransform");
+        if (!current.IsObject()) return;
+        bool changed = false;
+        for (const auto& [name, value] : {std::pair{"redMultiplier", color.r}, std::pair{"greenMultiplier", color.g}, std::pair{"blueMultiplier", color.b}}) {
+            if (std::abs(stock::Number(current, name, 1.0) - value) < 0.01) continue;
+            current.SetMember(name, stock::Value(static_cast<double>(value)));
+            changed = true;
+        }
+        if (changed) transform.SetMember("colorTransform", current);
+    });
+}
+
+RE::NiColor Rgb(std::uint32_t color)
+{
+    const auto channel = [color](int shift) { return static_cast<float>(color >> shift & 0xFF) / 255.0F; };
+    return {channel(16), channel(8), channel(0)};
+}
+
+// Terminals and holotape programs are drawn white for the pass, on a terminal's own screen as on the Pip-Boy's, and
+// bPipboyDisableFX is every such screen's. Each frame, as the pass of a terminal's screen comes and goes with its pages.
+bool ScreenQuads(RE::GameMenuBase* menu)
+{
+    const auto own = TerminalColor(*menu);
+    if (menu->menuName == kTerminal) {
+        terminalColor = own ? *own | kOwnColor : 0;
+        terminalOnPipboy = menu->customRendererName != kTerminal;
+    }
+    // The flat view's are Reclaim's.
+    if (menu->uiMovie && menu->customRendererName != kRenderer) {
+        const auto* renderer = Renderer::GetByName(menu->customRendererName);
+        const auto* fx = RE::GetINISetting("bPipboyDisableFX:Pipboy");
+        const bool plain = !settings::MenuStandby() && renderer && renderer->postfx == RE::Interface3D::PostEffect::kPipboy && fx && fx->GetBinary();
+        const auto tint = ArmTintFor(plain, RE::PowerArmor::PlayerInPowerArmor());
+        const auto color = tint == ArmTint::None ? RE::NiColor{1.0F, 1.0F, 1.0F} :
+                           own                   ? Rgb(*own) :
+                                                   SchemeColor().value_or(EffectColor(tint == ArmTint::PowerArmor));
+        if (tint != ArmTint::None || menu->filterHolder) Filter(*menu).CreateAndSetFiltersToColor(color, 1.0F);
+        if (menu->menuName != kTerminal) TintStage(*menu, color);
+    }
+    return originalScreenQuads(menu);
 }
 
 // The wrist and power armor screens' colour: UpdateParams sets fPipboyEffectColor (fPAEffectColor) as pixel constant 3
@@ -508,11 +589,7 @@ bool ScreenParams(RE::ImageSpaceEffectPipboyScreen* effect, RE::ImageSpaceEffect
 {
     const bool result = originalScreenParams(effect, param);
     auto color = SchemeColor();
-    if (drawingCrt) {
-        const auto rgb = crtColor.load();
-        const auto channel = [rgb](int shift) { return static_cast<float>(rgb >> shift & 0xFF) / 255.0F; };
-        color = RE::NiColor{channel(16), channel(8), channel(0)};
-    }
+    if (passColor) color = Rgb(*passColor);
     if (color) {
         static REL::Relocation<void (*)(RE::ImageSpaceEffectParam*, std::int32_t, float, float, float, float)> setConstant{
             RE::ID::ImageSpaceShaderParam::SetPixelConstant};
@@ -709,6 +786,7 @@ public:
         RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
     {
         if (event.menuName == "PipboyHolotapeMenu" && !event.opening) armForTape = false;
+        if (event.menuName == kTerminal && !event.opening) terminalOnPipboy = false;
         // The flat renderer draws above the pause and loading menus (FO4 opens the pause menu on alt-tab too), so
         // Quick-Boy steps aside while either covers it, like a lowered Pip-Boy.
         if (state.quick && !state.raising && (event.menuName == "PauseMenu" || event.menuName == "LoadingMenu")) {
@@ -1101,6 +1179,9 @@ bool ToggleView()
 void InstallScreenColor()
 {
     ArmAndWrite(REL::Relocation<std::uintptr_t>{RE::VTABLE::ImageSpaceEffectPipboyScreen[0]}, 0x09, originalScreenParams, ScreenParams);
+    // GameMenuBase's CacheShaderFXQuadsForRenderer_Impl, which none of the three replaces.
+    for (const auto table : {RE::VTABLE::TerminalMenu[0], RE::VTABLE::TerminalHolotapeMenu[0], RE::VTABLE::PipboyHolotapeMenu[0]})
+        ArmAndWrite(REL::Relocation<std::uintptr_t>{table}, 0x10, originalScreenQuads, ScreenQuads);
 }
 
 void Install()

@@ -3,6 +3,7 @@
 #include "book/BookMenu.h"
 #include "death/DeathScreen.h"
 #include "dialogue/DialogueMenu.h"
+#include "dialogue/Journal.h"
 #include "exchange/Exchange.h"
 #include "repair/Repair.h"
 #include "fusionframework/Log.h"
@@ -11,7 +12,9 @@
 #include "fusionui/screens/Layout.h"
 #include "fusionframework/Translations.h"
 #include "hud/ButtonBar.h"
+#include "hud/DeathTracker.h"
 #include "hud/HintKeys.h"
+#include "hud/Keybinds.h"
 #include "hud/EngineSettings.h"
 #include "hud/CompassRelations.h"
 #include "hud/PowerArmorHud.h"
@@ -20,6 +23,7 @@
 #include "hud/HealHotkey.h"
 #include "hud/HudLayoutMenu.h"
 #include "hud/ItemIcons.h"
+#include "hud/LeoStars.h"
 #include "hud/MarkerHooks.h"
 #include "hud/Pickups.h"
 #include "hud/Settings.h"
@@ -55,6 +59,7 @@
 #include "oblivion/Progression.h"
 #include "pipboy/Pipboy.h"
 #include "sleepwait/SleepWaitMenu.h"
+#include "sleepwait/WaitKey.h"
 #include "transfer/Transfer.h"
 #include "workshop/Modify.h"
 #include "workshop/Placement.h"
@@ -79,6 +84,7 @@ namespace {
         fusionhud::repair::BeforeLoad();
         fusionhud::heal::BeforeLoad();
         fusionhud::workshop::modify::BeforeLoad();
+        fusionhud::deathtracker::BeforeLoad();
     }
 
     void OnMessage(F4SE::MessagingInterface::Message* msg) {
@@ -87,10 +93,12 @@ namespace {
         case F4SE::MessagingInterface::kPostLoad:
             // MOD SETTINGS opens from the title menu, which runs ~20 s before kGameDataReady.
             fusionhud::settingsmenu::Register();
+            fusionhud::dialogue::journal::RegisterPage();
             fusionhud::workshop::placement::InstallChecks();
             break;
         case F4SE::MessagingInterface::kGameDataReady:
             fusionframework::translations::Load("FusionHUD");
+            fusionhud::keybinds::RegisterAll();
             if (fusionhud::settings::HintsOnly())
                 spdlog::warn("Fusion HUD is in HINTS-ONLY mode ([General] sElements = \"hints\"): the HUD style, status bars, compass, "
                              "crosshair, quick loot, favorites wheel, Quick-Boy view, Pip-Boy tabs, menus and all other Fusion HUD "
@@ -112,6 +120,7 @@ namespace {
             fusionhud::statushud::Install();
             fusionhud::currency::Install();
             fusionhud::pickups::Install();
+            fusionhud::leostars::Install();
             fusionhud::markers::Install();
             fusionhud::compass::Install();
             fusionhud::hudlayoutmenu::Register();
@@ -123,6 +132,7 @@ namespace {
             fusionhud::aiduse::Install();
             fusionhud::powerarmorhud::Install();
             fusionhud::sleepwait::Install();
+            fusionhud::sleepwait::InstallWaitKey();
             fusionhud::looks::Install();
             fusionhud::special::Install();
             fusionhud::lockterm::InstallLockpicking();
@@ -147,6 +157,7 @@ namespace {
             fusionhud::workshop::Install();
             fusionhud::sendsettler::Install();
             fusionhud::death::Install();
+            fusionhud::deathtracker::Install();
             fusionhud::loading::Install();
             fusionhud::menus::Install();
             fusionhud::reputation::Install();
@@ -169,6 +180,7 @@ namespace {
             }
             fusionhud::enginesettings::AfterLoad();
             fusionhud::pipboy::AfterLoad();
+            fusionhud::favorites::AfterLoad();
             fusionhud::corpses::highlight::AfterLoad();
             fusionhud::heal::AfterLoad();
             fusionhud::looks::body::AfterLoad();
@@ -213,12 +225,14 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se) {
     if (!fusionframework::require::Check("Fusion HUD", {fusionui::screens::kRequire}).empty())
         return true;
     dllsReady = true;
+    fusionhud::deathtracker::Publish();
     fusionhud::i18n::textSource = &fusionframework::translations::Text;
     fusionhud::pipboy::Load();
     fusionhud::menus::InstallEarly();
     if (const auto* papyrus = F4SE::GetPapyrusInterface(); !papyrus || !papyrus->Register(&fusionhud::looks::body::morphs::RegisterScript))
         spdlog::error("looks menu: could not register script functions");
     fusionhud::looks::overlayscript::Register();
+    fusionhud::statushud::RegisterScript();
     if (auto* msg = F4SE::GetMessagingInterface()) {
         if (!msg->RegisterListener(OnMessage)) spdlog::error("RegisterListener failed");
     } else {

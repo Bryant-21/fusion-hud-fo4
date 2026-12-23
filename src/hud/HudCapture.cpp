@@ -444,10 +444,11 @@ Extras ReadExtras(Value& root, Found& found)
         std::vector<Explosive> rows;
         bool complete = true;
         for (std::uint32_t i = 0, count = Children(threats); i < count && complete; ++i) {
-            Value warning, grenade, mine, car;
+            Value warning, arrow, mine, car;
             if (!ChildAt(threats, i, warning) || !Boolean(warning, "visible")) continue;
-            complete = Member(warning, "GrenadeIcon_mc", grenade) && Member(warning, "MineIcon_mc", mine) && Member(warning, "CarIcon_mc", car);
-            if (complete) rows.push_back({Number(warning, "rotation"), Boolean(mine, "visible"), Boolean(car, "visible")});
+            complete = Member(warning, "Arrow_mc", arrow) && Member(warning, "MineIcon_mc", mine) && Member(warning, "CarIcon_mc", car);
+            // FO4 picks the icon by alpha alone; all three stay visible.
+            if (complete) rows.push_back({Number(arrow, "rotation"), Number(mine, "alpha") > 0, Number(car, "alpha") > 0});
         }
         if (complete) extras.explosives = std::move(rows);
         else Missing("explosive warning");

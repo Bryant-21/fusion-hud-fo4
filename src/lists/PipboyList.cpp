@@ -1,11 +1,16 @@
 #include "pch.h"
+#include "core/ConditionFill.h"
 #include "lists/Lists.h"
 #include "lists/Parts.h"
 #include "lists/Typing.h"
 #include "lists/ItemSorter.h"
+#include "lists/RowIcon.h"
 #include "core/FolderRules.h"
+#include "core/IconOutlines.h"
 #include "core/InventoryRows.h"
+#include "core/HoverCardRules.h"
 #include "fusionui/fo4/MenuRefs.h"
+#include "hud/Keybinds.h"
 #include "hud/ItemIcons.h"
 #include "hud/ItemTint.h"
 #include "hud/LeftHand.h"
@@ -69,8 +74,11 @@ namespace fusionhud::pipboylist {
             const auto provided = pull::ItemRowOf(subject);
             if (options.icons) {
                 // No render request here: rows are read for the whole list; listIcon asks for the rows on screen.
-                const auto tagIcon = provided.art.empty() ? itemsorter::IconKey(object, sorted) : std::string{};
-                const auto key = !tagIcon.empty() ? tagIcon : provided.art.empty() ? itemicons::Key(*object, extra, false) : provided.art;
+                auto key = lists::PreferredRowIcon(*object, sorted, provided);
+                if (key.empty()) key = itemicons::Key(*object, extra, false);
+                // No catalog art and never rendered: the category's art from the style's icon pack, else its glyph.
+                if (key.empty()) key = itemicons::ListArtKey(hovercard::GlyphIcon(itemsorter::GlyphOf(object, sorted)));
+                if (key.empty()) key = itemicons::GlyphKey(itemsorter::ClassArt(itemsorter::GlyphOf(object, sorted)));
                 row.SetMember("icon", Value(key.c_str()));
                 row.SetMember("iconForm", Value(object->formID));
                 // [General] sIconColors: the category colour as 0xRRGGBB; none keeps the row's ink.
@@ -87,7 +95,7 @@ namespace fusionhud::pipboylist {
             row.SetMember("unique", Value(provided.unique));
             row.SetMember("quest", Value(const_cast<RE::BGSInventoryItem*>(item)->IsQuestObject(stackIndex)));
             row.SetMember("readMark", Value(pipboy::readmarks::StateOf(object->formID)));
-            // [ItemSorter]: the FIS category the list sorts by first; the movie strips the tag from the shown name itself,
+            // [ItemSorter]: the FIS category (lists::ByCategory); the movie strips the tag from the shown name itself,
             // only when it is one of FIS's tags (`tagged`).
             row.SetMember("group", Value(sorted.group));
             row.SetMember("tagged", Value(!itemsorter::NameTag(shown ? shown : "").empty()));
@@ -163,6 +171,10 @@ namespace fusionhud::pipboylist {
                 out.SetMember("descending", Value(order.descending));
                 out.SetMember("folders", Value(options.folders));
                 out.SetMember("foldersLast", Value(options.foldersLast));
+                out.SetMember("conditionNumbers", Value(settings::Effective()->GetBool("PipboyList", "bConditionNumbers", false)));
+                out.SetMember("reverseBars", Value(fusionhud::conditionfill::Reversed(
+                    fusionhud::conditionfill::Parse(settings::Effective()->GetString("PipboyList", "sConditionDirection", "auto")), true,
+                    settings::Effective()->GetBool("Status", "bReverseBars", false))));
                 out.SetMember("keyring", Value(!stock && options.enabled && options.keyring));
                 // Read tracking: rows carry readMark (1 read, 2 marked); a read row draws at readAlpha.
                 const auto read = pipboy::readmarks::CurrentLook();
@@ -186,6 +198,7 @@ namespace fusionhud::pipboylist {
                 out.SetMember("columns", columns);
                 out.SetMember("names", names);
                 out.SetMember("dividers", Value(options.dividers));
+                out.SetMember("shownWeight", Value(options.shownWeight));
                 out.SetMember("iconScale", Value(static_cast<double>(options.iconScale)));
                 // Only the icons still waiting are asked again when this moves (a render finished), never every row.
                 out.SetMember("iconRevision", Value(static_cast<double>(itemicons::Revision())));
@@ -198,41 +211,51 @@ namespace fusionhud::pipboylist {
         }
 
         void RequestIcon(double nodeID) {
-            if (nodeID < 0) return;
+            if (!(nodeID >= 0 && nodeID <= UINT32_MAX)) return;
             if (const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(nodeID)); row.stack)
                 itemicons::Key(*row.item->object, row.stack->extra.get());
         }
 
-        // listIcon(key, form, node): [x, y, length, alpha, color, ...] on the 64 grid (color 0xFFRRGGBB, 0 the row's
-        // ink). One value past the last whole run marks a stand-in: the movie asks again when a render finishes.
+        // listIcon(key, form, node): [made, then per fill: color, alpha, loops, then per loop: corners, x, y, ...] on the
+        // 64 grid (color 0xFFRRGGBB, 0 the row's ink). `made` false is a stand-in: the movie asks again when a render finishes.
         class IconHandler : public Scaleform::GFx::FunctionHandler {
             void Call(const Params& params) override {
                 if (!params.retVal || !params.movie) return;
                 *params.retVal = Value();
                 if (params.argCount < 1 || !params.args[0].IsString()) return;
-                auto found = itemicons::Find(params.args[0].GetString(), 64);
-                if (!found.known) return;
-                if (found.pending) {
-                    // An icon library still converting needs no render of the item.
-                    if (const std::string_view key = params.args[0].GetString(); params.argCount > 2 && !key.starts_with("fhl:") && !key.starts_with("fil:"))
-                        RequestIcon(NumberOf(params.args[2]));
-                    const double id = params.argCount > 1 ? NumberOf(params.args[1]) : -1;
-                    if (id > 0) found.runs = itemicons::ListRuns(static_cast<std::uint32_t>(id), true);
-                    if (found.runs.empty()) return;
+                const std::string_view key = params.args[0].GetString();
+                const double id = params.argCount > 1 ? NumberOf(params.args[1]) : -1;
+                const auto form = id > 0 && id <= UINT32_MAX ? static_cast<std::uint32_t>(id) : 0u;
+                auto found = itemicons::Find(key, 64);
+                if (!found.known && !key.empty()) {
+                    if (auto art = pull::IconFor(std::string(key)); art && (art->grid == 64 || art->pending))
+                        found = {true, art->pending, std::move(art->runs)};
                 }
-                // The movie opens one Scaleform fill per stretch of equal colour and alpha.
-                std::ranges::stable_sort(found.runs, {}, [](const auto& run) { return std::pair{run.color, run.alpha}; });
-                Value runs;
-                params.movie->CreateArray(&runs);
-                for (const auto& run : found.runs) {
-                    runs.PushBack(Value(run.x));
-                    runs.PushBack(Value(run.y));
-                    runs.PushBack(Value(run.length));
-                    runs.PushBack(Value(run.alpha));
-                    runs.PushBack(Value(run.color));
+                if (!found.known && !form) return;
+                // An icon library or a provider's art still converting needs no render of the item.
+                if (found.pending && params.argCount > 2 && key.starts_with("fhr:")) RequestIcon(NumberOf(params.args[2]));
+                if (form) found.runs = itemicons::OrStandIn(std::move(found.runs), form);
+                if (found.runs.empty()) {
+                    static std::atomic_uint empty{};
+                    if (empty.fetch_add(1) < 8) spdlog::warn("Pip-Boy list: empty icon {} pending={}", key, found.pending);
+                    return;
                 }
-                if (found.pending) runs.PushBack(Value(0.0));
-                *params.retVal = runs;
+                Value fills;
+                params.movie->CreateArray(&fills);
+                fills.PushBack(Value(!found.pending));
+                for (const auto& fill : iconoutlines::Outlines(found.runs, 64)) {
+                    fills.PushBack(Value(fill.color));
+                    fills.PushBack(Value(static_cast<double>(fill.alpha)));
+                    fills.PushBack(Value(static_cast<std::uint32_t>(fill.loops.size())));
+                    for (const auto& loop : fill.loops) {
+                        fills.PushBack(Value(static_cast<std::uint32_t>(loop.size())));
+                        for (const auto& [x, y] : loop) {
+                            fills.PushBack(Value(x));
+                            fills.PushBack(Value(y));
+                        }
+                    }
+                }
+                *params.retVal = fills;
             }
         } g_icon;
 
@@ -355,12 +378,13 @@ namespace fusionhud::pipboylist {
         class Keys : public RE::BSInputEventUser, public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
             bool ShouldHandleEvent(const RE::InputEvent* event) override { return event && event->eventType == RE::INPUT_EVENT_TYPE::kButton; }
             void OnButtonEvent(const RE::ButtonEvent* event) override {
-                if (!event || event->disabled || !event->QJustPressed() || event->device != RE::INPUT_DEVICE::kKeyboard) return;
-                if (const auto code = event->GetBSButtonCode(); code == RE::BS_BUTTON_CODE::kHome || code == RE::BS_BUTTON_CODE::kEnd) {
+                if (!event || event->disabled || !event->QJustPressed()) return;
+                if (const auto code = event->GetBSButtonCode(); event->device == RE::INPUT_DEVICE::kKeyboard &&
+                                                                (code == RE::BS_BUTTON_CODE::kHome || code == RE::BS_BUTTON_CODE::kEnd)) {
                     if (Jump(code == RE::BS_BUTTON_CODE::kEnd)) const_cast<RE::ButtonEvent*>(event)->disabled = true;
                     return;
                 }
-                if (event->GetBSButtonCode() != RE::BS_BUTTON_CODE::kQ) return;
+                if (!keybinds::Is(*event, "pipboyNextSortKey")) return;
                 if (lists::typing::Active(lists::typing::Target::Pipboy) || !Enabled(lists::Settings()) || !InventoryFocused()) return;
                 Invoke("listNextSort");
                 const_cast<RE::ButtonEvent*>(event)->disabled = true;

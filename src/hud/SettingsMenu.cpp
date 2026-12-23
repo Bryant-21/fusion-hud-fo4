@@ -32,6 +32,7 @@ namespace fusionhud::settingsmenu {
                 },
                 .engineColor = [](const enginesettings::ColorTarget& target) { return enginesettings::Color(target); },
                 .hudColorIgnored = [] { return style::Starfield() || fusionui::uicolors::Picked(fusionui::uicolors::Role::Main) || style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76; },
+                .engineUnsaved = [] { return enginesettings::UnsavedFile(); },
             };
             return host;
         }

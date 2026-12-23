@@ -1,6 +1,7 @@
 #include "styles/common/SkyrimProgression.h"
 #include "skyrim/ConstellationRules.h"
 #include "styles/common/PerkParts.h"
+#include "hud/Keybinds.h"
 #include "hud/UiText.h"
 #include "fusionui/fo76/Theme.h"
 
@@ -17,7 +18,6 @@ using perks::parts::StarGlyph;
 constexpr ImU32 kStarLight = IM_COL32(214, 228, 255, 255);
 
 bool MouseMoved() { return ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0; }
-bool Next() { return ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false); }
 float Progress(float experience, float threshold) { return threshold > 0 ? std::clamp(experience / threshold, 0.0F, 1.0F) : 1.0F; }
 
 Intent LevelUp(const Data& data, State& state, bool armed, bool busy)
@@ -206,6 +206,7 @@ Intent Tree(const Data& data, State& state, bool armed, bool busy)
 
     const auto yes = fusionhud::i18n::Text("$FusionHUD_Yes", "Yes"), no = fusionhud::i18n::Text("$FusionHUD_No", "No"), takePerk = fusionhud::i18n::Text("$FusionHUD_TakePerk", "Take Perk"),
                makeLegendary = fusionhud::i18n::Text("$FusionHUD_MakeLegendary", "Make Legendary"), back = fusionhud::i18n::Text("$FusionHUD_Back", "Back");
+    const auto legendaryKey = fusionhud::keybinds::KeyName("makeLegendaryKey");
     std::vector<Hint> hints;
     enum Action { Take, Legendary, Back, Yes, No };
     std::vector<Action> actions;
@@ -215,7 +216,7 @@ Intent Tree(const Data& data, State& state, bool armed, bool busy)
         add({FUSIONUI_PAD_B, "Tab", no.c_str()}, No);
     } else {
         add({FUSIONUI_PAD_A, "Enter", takePerk.c_str(), canTake}, Take);
-        if (skill.canMakeLegendary) add({FUSIONUI_PAD_X, "R", makeLegendary.c_str(), canLegendary}, Legendary);
+        if (skill.canMakeLegendary) add({fusionhud::keybinds::Pad("makeLegendaryKey"), legendaryKey.c_str(), makeLegendary.c_str(), canLegendary}, Legendary);
         add({FUSIONUI_PAD_B, "Tab", back.c_str()}, Back);
     }
     const int clicked = ScreenHints(hints, ink);
@@ -226,7 +227,7 @@ Intent Tree(const Data& data, State& state, bool armed, bool busy)
         switch (action) {
         case Take:
         case Yes: return nav.accept;
-        case Legendary: return Next();
+        case Legendary: return fusionhud::keybinds::ImPressed("makeLegendaryKey");
         default: return nav.cancel;
         }
     };

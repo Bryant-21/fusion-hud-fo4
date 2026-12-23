@@ -3,6 +3,7 @@
 #include "lists/AreaLoot.h"
 #include "lists/InventoryEntry.h"
 #include "lists/ItemSorter.h"
+#include "lists/RowIcon.h"
 #include "lists/Parts.h"
 #include "lists/Typing.h"
 #include "GameIDs.h"
@@ -167,7 +168,7 @@ namespace fusionhud::quickloot {
                                                         : quicklootrules::PinRank(options.pins,
                                                                                   options.pins.quest && const_cast<RE::BGSInventoryItem*>(item)->IsQuestObject(index),
                                                                                   options.pins.legendary && fusionframework::items::ReadLegendary(item->object, stack->extra.get()) > 0,
-                                                                                  item->object->formID == kCapsFormID);
+                                                                                  item->object->formID == kCapsFormID, item->object->Is(RE::ENUM_FORM_ID::kAMMO));
                 rows.push_back({entry, lists::NameKey(sorted.name), stats, enhanced ? sorted.group : itemsorter::kNoGroup, pin});
             }
             if (order.sort == lists::Sort::Name)
@@ -176,7 +177,7 @@ namespace fusionhud::quickloot {
                 std::stable_sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) {
                     return lists::Before(lists::Key(a.stats, order.sort), lists::Key(b.stats, order.sort), order.descending);
                 });
-            std::ranges::stable_sort(rows, {}, &Arranged::group);
+            if (lists::ByCategory(order)) std::ranges::stable_sort(rows, {}, &Arranged::group);
             std::ranges::stable_sort(rows, {}, &Arranged::pin);
             Entries(inventory).clear();
             std::vector<RowKey> keys;
@@ -206,9 +207,9 @@ namespace fusionhud::quickloot {
                 std::lock_guard lock(g_mutex);
                 revision = g_queryRevision;
             }
-            const auto signature = std::format("{}:{}:{}:{}:{}:{}:{}{}{}", options.enabled, options.quickLoot, options.search,
+            const auto signature = std::format("{}:{}:{}:{}:{}:{}:{}{}{}{}", options.enabled, options.quickLoot, options.search,
                                                static_cast<unsigned>(order.sort), order.descending, revision, options.pins.quest,
-                                               options.pins.legendary, options.pins.caps);
+                                               options.pins.legendary, options.pins.caps, options.pins.ammo);
             if (std::exchange(g_signature, signature) != signature) inventory.entriesInvalid = true;
             // A finished render needs no rebuild: the HUD draws each row's icon from its key every frame.
             if (const auto icons = itemicons::Revision(); std::exchange(g_iconRevision, icons) != icons) {
@@ -298,10 +299,11 @@ namespace fusionhud::quickloot {
             row.ammo = card.ammo;
             row.ammoCount = card.ammoCount;
             if (enhanced && options.icons) {
-                const auto tag = provided.art.empty() ? itemsorter::IconKey(item.object, sorted) : std::string{};
-                row.iconKey = !tag.empty() ? tag : provided.art.empty() ? itemicons::Key(*item.object, extra) : provided.art;
-                if (provided.art.empty() && tag.empty())
+                row.iconKey = lists::PreferredRowIcon(*item.object, sorted, provided);
+                if (row.iconKey.empty()) {
+                    row.iconKey = itemicons::Key(*item.object, extra);
                     shown.push_back({item.object, RE::BSTSmartPointer<RE::ExtraDataList>{const_cast<RE::ExtraDataList*>(extra)}});
+                }
                 row.glyph = itemsorter::GlyphOf(item.object, sorted);
             }
             if (options.favoriteNumbers) row.favoriteKey = lists::FavoriteKey(extra);

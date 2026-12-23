@@ -10,6 +10,7 @@ struct Number {
     bool bonus;
     bool resisted;
     float age;
+    std::uint32_t id;
 };
 
 void Install();

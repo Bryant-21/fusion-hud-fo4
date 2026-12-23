@@ -74,6 +74,9 @@ namespace fusionhud::transfer {
     // ContainerMenuMode as the engine passes it to SetContainerInfo.
     enum class Mode { Loot, Steal, Pickpocket, Teammate, PowerArmor, JunkJet, Workbench };
 
+    // Loot, Teammate and Workbench take the player's stacks; stealing and power armor do not.
+    constexpr bool BulkMode(Mode mode) { return mode == Mode::Loot || mode == Mode::Teammate || mode == Mode::Workbench; }
+
     // One entry of the movie's playerListArray / containerListArray, which the engine fills and splices in step with
     // its own list, so `index` is also the C++ list index transferItem and show3D take.
     struct Entry {
@@ -106,7 +109,7 @@ namespace fusionhud::transfer {
         int iconKind{-1};                             // iconclass::Glyph for icontint::Color; below 0 keeps the row colour
         bool unusedAmmo{};                            // ammo no weapon the player carries fires (TRANSFER UNUSED)
         bool spareAid{};                              // aid other than stimpaks (TRANSFER AID)
-        int group{itemsorter::kNoGroup};              // [ItemSorter] category: rows sort by it first
+        int group{itemsorter::kNoGroup};              // [ItemSorter] category (lists::ByCategory)
         std::string favoriteKey;
         std::uint32_t radBadge{};
     };
@@ -163,7 +166,7 @@ namespace fusionhud::transfer {
                 return Before(Key(entries[a].stats, sort), Key(entries[b].stats, sort), descending);
             });
         }
-        std::ranges::stable_sort(rows, {}, [&](std::size_t at) { return entries[at].group; });
+        if (ByCategory(how.order)) std::ranges::stable_sort(rows, {}, [&](std::size_t at) { return entries[at].group; });
         std::ranges::stable_sort(rows, {}, [&](std::size_t at) { return !entries[at].offered; });
         if (!how.keyring) return rows;
         std::vector<std::size_t> keys;
@@ -256,6 +259,8 @@ namespace fusionhud::transfer {
         if (key == "$TRANSFERUNUSED") return fusionhud::i18n::Text("$FusionHUD_TransferUnused", "Transfer Unused");
         if (key == "$TRANSFERAID") return fusionhud::i18n::Text("$FusionHUD_TransferAid", "Transfer Non-Quick Heal Aid");
         if (key == "$Container_ConfirmTakeAll") return fusionhud::i18n::Text("$FusionHUD_ConfirmTakeAll", "Take all items?");
+        if (key == "$STOREALL") return fusionhud::i18n::Text("$FusionHUD_StoreAll", "Store All");
+        if (key == "$ConfirmStoreAll") return fusionhud::i18n::Text("$FusionHUD_ConfirmStoreAll", "Store all shown items?");
         return {};
     }
 
@@ -312,16 +317,35 @@ namespace fusionhud::transfer {
         bool quantity{};
         bool confirm{};
     };
-    inline Press OnPress(const Entry& entry, bool barter, bool fromPlayer = false, bool offers = false) {
+    // Shift held moves the whole stack and Ctrl one item, never through the quantity modal; a barter still asks the price.
+    // A row FO4 flags suppressQuantityMenu keeps the game's own count.
+    enum class Amount { Ask, Stack, One };
+    inline Amount HeldAmount(bool shift, bool ctrl) { return shift ? Amount::Stack : ctrl ? Amount::One : Amount::Ask; }
+    inline Press OnPress(const Entry& entry, bool barter, bool fromPlayer = false, bool offers = false, Amount amount = Amount::Ask) {
         const int available = DisplayCount(entry);
         if (available <= 0 || (fromPlayer && entry.locked)) return {};
-        if (barter && !offers) return available == 1 ? Press{1, false, true} : Press{0, true, true};
         if (!barter && entry.suppressQuantity) return {entry.count, false, false};
+        const bool confirm = barter && !offers;
+        if (amount != Amount::Ask) return {amount == Amount::One ? 1 : available, false, confirm};
+        if (confirm) return available == 1 ? Press{1, false, true} : Press{0, true, true};
         if (available <= kMaxBeforeQuantity) return {1, false, false};
         return {0, true, false};
     }
 
     using Quantity = fusionui::core::inventory::Quantity;
+
+    // Digits typed into the quantity box. The first digit after the box opens, or after the slider moved the value, starts
+    // a new number; Backspace drops the last digit. The value stays within 1..maximum.
+    struct TypedQuantity {
+        long long digits{-1};  // the number typed so far, capped at the maximum; -1 before the first digit
+        // `digit` is 0-9, or -1 for Backspace.
+        void Key(Quantity& quantity, int digit) {
+            const bool typing = digits >= 0 && quantity.value == std::clamp<long long>(digits, 1, quantity.maximum);
+            const long long base = typing ? digits : digit < 0 ? quantity.value : 0;
+            digits = digit < 0 ? base / 10 : std::min<long long>(base * 10 + digit, quantity.maximum);
+            quantity.value = static_cast<int>(std::clamp<long long>(digits, 1, quantity.maximum));
+        }
+    };
 
     // FO4 barter caps the payment at the vendor caps, so a sale worth more warns that the vendor pays only what it has.
     struct Deal {
@@ -363,7 +387,7 @@ namespace fusionhud::transfer {
         return field >= 0 && field < static_cast<int>(keys.size()) ? keys[static_cast<std::size_t>(field)] : keys[0];
     }
 
-    enum class Action { None, Transfer, TakeAll, EquipOrStore, Lock, Sort, Inspect, Exit, TransferUnused, TransferAid, ToPlayer, ToContainer, Invest, AcceptTrade, ResetTrade, ModButton, Repair };
+    enum class Action { None, Transfer, TakeAll, EquipOrStore, Lock, Sort, Inspect, Exit, TransferUnused, TransferAid, ToPlayer, ToContainer, Invest, AcceptTrade, ResetTrade, ModButton, Repair, StoreAll };
 
     struct HintSpec {
         std::uint32_t pad;
@@ -374,7 +398,7 @@ namespace fusionhud::transfer {
     };
 
     // Words the windows show, as {translation key, English used when the game has no translation}.
-    inline constexpr std::array<std::pair<std::string_view, std::string_view>, 46> kTexts{{
+    inline constexpr std::array<std::pair<std::string_view, std::string_view>, 48> kTexts{{
         {"$TransferPlayerLabel", "Player"}, {"$INVEST", "Invest"},
         {"$STORE", "Store"}, {"$TAKE", "Take"}, {"$STEAL", "Steal"}, {"$PLACE", "Place"}, {"$LOAD", "Load"},
         {"$UNLOAD", "Unload"}, {"$TAKE ALL", "Take All"}, {"$UNLOAD ALL", "Unload All"}, {"$EQUIP", "Equip"},
@@ -388,7 +412,8 @@ namespace fusionhud::transfer {
         {"$TRANSFERUNUSED", "Transfer Unused"}, {"$TRANSFERAID", "Transfer Non-Quick Heal Aid"},
         {"$Container_ConfirmTakeAll", "Take all items?"}, {"$TAKEBACK", "Take Back"}, {"$RESET", "Reset"},
         {"$YOUPAY", "You pay"}, {"$VENDORPAYS", "Vendor pays"}, {"$EVENTRADE", "Even trade"},
-        {"$ConfirmTrade", "Accept this trade?"}, {"$CancelTradeInProgress", "Cancel the trade in progress?"}}};
+        {"$ConfirmTrade", "Accept this trade?"}, {"$CancelTradeInProgress", "Cancel the trade in progress?"},
+        {"$STOREALL", "Store All"}, {"$ConfirmStoreAll", "Store all shown items?"}}};
 
     inline std::string HintLabel(std::string_view key, const Translate& translate) {
         auto text = translate(key);
@@ -412,6 +437,7 @@ namespace fusionhud::transfer {
         std::size_t tab{kInventoryTab};
         bool canTransferUnused{};
         bool canTransferAid{};
+        bool canStoreAll{};
         bool gamepad{};
         bool otherListEmpty{};
         bool containerEmpty{};  // whatever the tab or the search shows
@@ -428,7 +454,8 @@ namespace fusionhud::transfer {
     }
 
     // ContainerMenu.PopulateButtonBar's order with its keys: [LT / RT], Transfer, Take All, [Equip / Store All Junk],
-    // Inspect, Exit, Sort (cycling label). Fusion HUD's Transfer Unused / Aid and Lock go before Exit.
+    // Inspect, Exit, Sort (cycling label). Fusion HUD's Store All follows Take All; Transfer Unused / Aid and Lock go
+    // before Exit.
     inline std::vector<HintSpec> ContainerHints(const ContainerState& s) {
         const bool junkJet = s.mode == Mode::JunkJet;
         const bool stealing = s.mode == Mode::Pickpocket || s.mode == Mode::Steal;
@@ -440,6 +467,7 @@ namespace fusionhud::transfer {
         if (s.gamepad) SideHints(hints, false, s.containerFocused, s.otherListEmpty, s.containerName);
         hints.push_back({FUSIONUI_PAD_A, s.acceptKey, transfer, !s.listEmpty && !lockedRow, Action::Transfer});
         hints.push_back({FUSIONUI_PAD_X, "R", junkJet ? "$UNLOAD ALL" : "$TAKE ALL", s.containerFocused ? !s.listEmpty : !s.containerEmpty, Action::TakeAll});
+        if (BulkMode(s.mode)) hints.push_back({FUSIONUI_PAD_START, "Q", "$STOREALL", s.canStoreAll, Action::StoreAll});
         if (s.mode == Mode::Teammate && s.containerFocused && s.equippable)
             hints.push_back({FUSIONUI_PAD_Y, "T", s.equipped ? "$UNEQUIP" : "$EQUIP", true, Action::EquipOrStore});
         else if (s.mode == Mode::Workbench)
@@ -515,15 +543,42 @@ namespace fusionhud::transfer {
         return value;
     }
 
-    // Loot, Teammate and Workbench take the player's stacks; stealing and power armor do not.
-    constexpr bool BulkMode(Mode mode) { return mode == Mode::Loot || mode == Mode::Teammate || mode == Mode::Workbench; }
-
-    inline std::optional<std::size_t> NextBulk(std::span<const Entry> player, Action preset) {
-        for (std::size_t i = 0; i < player.size(); ++i) {
-            const auto& e = player[i];
-            const bool wanted = preset == Action::TransferUnused ? e.unusedAmmo : preset == Action::TransferAid && e.spareAid;
-            if (wanted && DisplayCount(e) > 0 && !e.quest && !e.equipped && !e.favorite && !e.locked) return i;
+    // A bulk move never takes what is worn, favourited, a quest item or locked. Store All takes the rows the tab and the
+    // search show, less keys, which the keyring keeps.
+    struct BulkFilter {
+        Action preset{};
+        std::size_t tab{kInventoryTab};
+        std::string_view query;
+    };
+    inline bool Bulks(const Entry& e, const BulkFilter& filter) {
+        if (DisplayCount(e) <= 0 || e.quest || e.equipped || e.favorite || e.locked) return false;
+        switch (filter.preset) {
+            case Action::TransferUnused: return e.unusedAmmo;
+            case Action::TransferAid: return e.spareAid;
+            case Action::StoreAll: return !e.key && Matches(e, filter.tab, false) && (filter.query.empty() || Matches(e.name, filter.query));
+            default: return false;
         }
-        return std::nullopt;
+    }
+    inline std::vector<std::size_t> BulkRows(std::span<const Entry> player, const BulkFilter& filter) {
+        std::vector<std::size_t> rows;
+        for (std::size_t i = 0; i < player.size(); ++i)
+            if (Bulks(player[i], filter)) rows.push_back(i);
+        return rows;
+    }
+
+    // A bulk run moves one row per step. The engine refused the last one when it is still there with its count and no
+    // other row has gone; the run skips it and goes on.
+    struct BulkRun {
+        std::size_t skip{};  // refused rows at the front of `rows`
+        std::size_t rows{};  // rows there were at the last step
+        std::string last;    // the row the last step moved, as name:count
+    };
+    inline std::optional<std::size_t> NextBulk(std::span<const Entry> player, std::span<const std::size_t> rows, BulkRun& run) {
+        const auto id = [&](std::size_t n) { return std::format("{}:{}", player[rows[n]].name, player[rows[n]].count); };
+        if (run.skip < rows.size() && rows.size() == run.rows && id(run.skip) == run.last) ++run.skip;
+        if (run.skip >= rows.size()) return std::nullopt;
+        run.rows = rows.size();
+        run.last = id(run.skip);
+        return rows[run.skip];
     }
 }

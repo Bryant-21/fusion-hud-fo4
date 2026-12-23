@@ -11,11 +11,11 @@
 #include "workshop/core/HistoryRules.h"
 #include "workshop/core/WorkshopRules.h"
 #include "GameIDs.h"
+#include "hud/Keybinds.h"
 #include "hud/Providers.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
 #include "lists/Typing.h"
-#include "pipboy/core/Keys.h"
 #include "fusionframework/Translations.h"
 #include "fusionframework/WorkshopJournal.h"
 #include "fusionframework/WorkshopLayers.h"
@@ -199,12 +199,15 @@ std::string GameSetting(std::string_view name)
 
 std::string KeyName(std::uint32_t vk) { return vk ? fusionui::keys::KeyName(fusionui::keys::FromVirtualKey(vk)) : "?"; }
 
+std::uint32_t HotkeyVk(const char* id) { return static_cast<std::uint32_t>(keybinds::Key(id).first); }
+
 std::array<std::string, 2> CameraHelp(bool gamepad)
 {
     if (gamepad) {
         using fusionui::padtext::Token;
-        const auto move = Token(FUSIONUI_PAD_LS, "LS"), look = Token(FUSIONUI_PAD_RS, "RS"), up = Token(FUSIONUI_PAD_DPAD_UP, "D-pad Up"),
-                   down = Token(FUSIONUI_PAD_DPAD_DOWN, "Down"), speed = Token(FUSIONUI_PAD_DPAD_RIGHT, "D-pad Right");
+        const auto bound = [](const char* id, std::string_view text) { return Token(keybinds::Pad(id), text); };
+        const auto move = Token(FUSIONUI_PAD_LS, "LS"), look = Token(FUSIONUI_PAD_RS, "RS"), up = bound("buildCameraRiseKey", "D-pad Up"),
+                   down = bound("buildCameraFallKey", "Down"), speed = bound("buildCameraFastKey", "D-pad Right");
         return {std::vformat(fusionhud::i18n::Text("$FusionHUD_CameraMoveLook", "MOVE: {}   LOOK: {}"), std::make_format_args(move, look)),
             std::vformat(fusionhud::i18n::Text("$FusionHUD_CameraRiseFallSpeed", "RISE / FALL: {} / {}   SPEED: {}"), std::make_format_args(up, down, speed))};
     }
@@ -214,7 +217,7 @@ std::array<std::string, 2> CameraHelp(bool gamepad)
         return KeyName(code == RE::ControlMap::kInvalid ? 0 : code);
     };
     const auto forward = key("Forward"), back = key("Back"), left = key("StrafeLeft"), right = key("StrafeRight"), sprint = key("Sprint");
-    const auto rise = KeyName(VK_LMENU), fall = KeyName(VK_LCONTROL);
+    const auto rise = KeyName(HotkeyVk("buildCameraRiseKey")), fall = KeyName(HotkeyVk("buildCameraFallKey"));
     return {std::vformat(fusionhud::i18n::Text("$FusionHUD_CameraMoveKeys", "MOVE: {} / {} / {} / {}"), std::make_format_args(forward, back, left, right)),
         std::vformat(fusionhud::i18n::Text("$FusionHUD_CameraRiseFallSpeed", "RISE / FALL: {} / {}   SPEED: {}"), std::make_format_args(rise, fall, sprint))};
 }
@@ -429,12 +432,13 @@ void AdvanceClone()
     cloning.reset();
 }
 
-// The workshop-mode conveniences the player turned on, each off by default.
+// The workshop-mode conveniences the player turned on, each off by default; none with our menu off.
 std::uint32_t SessionEffects()
 {
     namespace session = fusionframework::workshop::session;
     const auto config = settings::Effective();
     std::uint32_t effects{};
+    if (!config->GetBool("Workshop", "bEnabled", true)) return effects;
     for (const auto& [key, effect] : std::array<std::pair<const char*, std::uint32_t>, 6>{{{"bInvisible", session::kInvisible},
              {"bNoFallDamage", session::kNoFallDamage}, {"bUnlimitedCarry", session::kUnlimitedCarry}, {"bClearWeather", session::kClearWeather},
              {"bFreezeTime", session::kFreezeTime}, {"bFreeBuild", session::kFreeBuild}}})
@@ -442,15 +446,10 @@ std::uint32_t SessionEffects()
     return effects;
 }
 
-std::uint32_t KeySetting(const char* key, const char* fallback)
-{
-    return static_cast<std::uint32_t>(pipboy::keys::ParseKey(settings::Effective()->GetString("Workshop", key, fallback)));
-}
-
 void Begin()
 {
     open = true;
-    journal::SetLimit(settings::Effective()->GetBool("Workshop", "bUndo", false) ? kUndoSteps : 0);
+    RecordUndo();
     fusionframework::workshop::session::Set(SessionEffects());
     catalog = {};
     Forget();
@@ -776,7 +775,8 @@ void Frame(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopFrame*
         const bool joins = looking && blueprint::Refusal(*ref, catalog).empty();
         hint("toggle", "Accept", 0, nullptr, selected ? fusionhud::i18n::Text("$FusionHUD_Deselect", "Deselect") : Text("$SELECT", "Select"), looking && (selected || joins));
         hint("structure", "XButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_SelectStructure", "Select Structure"), joins);
-        hint("grow", nullptr, 'T', "RB", fusionhud::i18n::Text("$FusionHUD_GrowSelection", "Grow Selection"), count > 0);
+        hint("grow", nullptr, HotkeyVk("workshopGrowSelectionKey"), PadHintName(keybinds::Pad("workshopGrowSelectionKey")),
+             fusionhud::i18n::Text("$FusionHUD_GrowSelection", "Grow Selection"), count > 0);
         hint("create", "YButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_CreateBlueprint", "Create Blueprint"), count > 0);
         if (count) hint("clear", "Cancel", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_Clear", "Clear"));
     } else if (state->modify && Open(*state) == "layers") {
@@ -789,19 +789,25 @@ void Frame(void*, const FUSIONHUD_WorkshopState* state, FUSIONHUD_WorkshopFrame*
         hint("bpname", "XButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_LayerRename", "Rename"));
         hint("delete", "YButton", 0, nullptr, fusionhud::i18n::Text("$FusionHUD_DeleteBlueprint", "Delete Blueprint"));
     }
+    // shortcut: the menu matches a hint's key without its modifiers; a Ctrl+Z bind also fires on Z.
+    const auto shortcut = [&](const char* id, const char* keyId, const std::string& label) {
+        const auto key = HotkeyVk(keyId);
+        const auto* pad = PadHintName(keybinds::Pad(keyId));
+        if (key || pad) hint(id, nullptr, key, pad, label);
+    };
     if (settings::Effective()->GetBool("Workshop", "bUndo", false) && !state->holding && !blueprint::Placing() && !replace::Active()) {
-        if (const auto key = KeySetting("sUndoKey", "90,0"); key && journal::UndoCount())
-            hint("undo", nullptr, key, nullptr, fusionhud::i18n::Text("$FusionHUD_Undo", "Undo"));
-        if (const auto key = KeySetting("sRedoKey", "89,0"); key && journal::RedoCount())
-            hint("redo", nullptr, key, nullptr, fusionhud::i18n::Text("$FusionHUD_Redo", "Redo"));
+        if (journal::UndoCount()) shortcut("undo", "workshopUndoKey", fusionhud::i18n::Text("$FusionHUD_Undo", "Undo"));
+        if (journal::RedoCount()) shortcut("redo", "workshopRedoKey", fusionhud::i18n::Text("$FusionHUD_Redo", "Redo"));
     }
-    if (const auto key = KeySetting("sCloneKey", "67,0"); key && settings::Effective()->GetBool("Workshop", "bClone", false) && !grouping && !blueprint::Placing() && !replace::Active() && CloneSource(*state))
-        hint("clone", nullptr, key, nullptr, fusionhud::i18n::Text("$FusionHUD_Clone", "Clone"));
+    if (settings::Effective()->GetBool("Workshop", "bClone", false) && !grouping && !blueprint::Placing() && !replace::Active() && CloneSource(*state))
+        shortcut("clone", "workshopCloneKey", fusionhud::i18n::Text("$FusionHUD_Clone", "Clone"));
     if (settings::Effective()->GetBool("Workshop", "bBuildCamera", true)) {
-        hint("camera", nullptr, 'V', "Back", fusionhud::i18n::Text("$FusionHUD_ToggleCamera", "Toggle Camera"));
+        const auto toggle = HotkeyVk("buildCameraAltKey");
+        hint("camera", nullptr, toggle ? toggle : HotkeyVk("buildCameraKey"), PadHintName(keybinds::Pad("buildCameraKey")),
+             fusionhud::i18n::Text("$FusionHUD_ToggleCamera", "Toggle Camera"));
         if (camera)
-            hint("controls", nullptr, static_cast<std::uint32_t>(pipboy::keys::ParseKey(settings::Effective()->GetString("Workshop", "sBuildCameraControlsKey", "121,0"))),
-                "LS", cameraKeys ? fusionhud::i18n::Text("$FusionHUD_MenuControls", "Menu Controls") : fusionhud::i18n::Text("$FusionHUD_CameraControls", "Camera Controls"));
+            hint("controls", nullptr, HotkeyVk("buildCameraControlsKey"), PadHintName(keybinds::Pad("buildCameraControlsKey")),
+                 cameraKeys ? fusionhud::i18n::Text("$FusionHUD_MenuControls", "Menu Controls") : fusionhud::i18n::Text("$FusionHUD_CameraControls", "Camera Controls"));
     }
 }
 
@@ -836,12 +842,16 @@ int32_t Action(void*, const FUSIONHUD_WorkshopState* state, int32_t action, cons
 
 bool Placing() { return replace::Active() || blueprint::Placing(); }
 
+void RecordUndo() { journal::SetLimit(settings::Effective()->GetBool("Workshop", "bUndo", false) ? kUndoSteps : 0); }
+
+void SyncSessionEffects() { fusionframework::workshop::session::Set(SessionEffects()); }
+
 void Install()
 {
     lock::Install();
     journal::SetPlacer(PlacePieces);
     if (LayersOn()) layers::List(nullptr, 0);
-    journal::SetLimit(settings::Effective()->GetBool("Workshop", "bUndo", false) ? kUndoSteps : 0);
+    RecordUndo();
     fusionframework::workshop::session::Set(SessionEffects());
     if (!camera::Install()) spdlog::error("workshop: the build camera could not hook in");
     FUSIONHUD_Provider provider{};

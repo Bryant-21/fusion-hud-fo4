@@ -9,6 +9,7 @@
 #include "fusionui/fo4/Style.h"
 #include "fnvui/FnvUi.h"
 #include "hud/Client.h"
+#include "hud/Keybinds.h"
 #include "hud/ProviderApi.h"
 #include "hud/UiText.h"
 #include "hud/Providers.h"
@@ -284,9 +285,10 @@ private:
             screen.description = fusionhud::i18n::Text("$FusionHUD_NoPerkAtLevel", "No perk is available at this level.");
         const auto select = fusionhud::i18n::Text("$SelectL", "Select"), done = fusionhud::i18n::Text("$FusionHUD_Done", "Done"),
                    back = points ? fusionhud::i18n::Text("$FusionHUD_Back", "Back") : fusionhud::i18n::Text("$FusionHUD_Close", "Close");
+        const auto nextKey = keybinds::KeyName("choiceNextKey");
         const std::array<Hint, 3> hints{{
             {FUSIONUI_PAD_A, "Enter", select.c_str(), current && current->eligible},
-            {FUSIONUI_PAD_X, "R", done.c_str(), s_.marked != 0 && !s_.busy},
+            {keybinds::Pad("choiceNextKey"), nextKey.c_str(), done.c_str(), s_.marked != 0 && !s_.busy},
             {FUSIONUI_PAD_B, "Tab", back.c_str()},
         }};
         const auto input = view::DrawChoice(screen, s_.selected, hints, s_.armed);
@@ -406,9 +408,10 @@ private:
         const bool valid = TagsValid(s_.tags, data.tagCount, used);
         const auto tag = fusionhud::i18n::Text("$FusionHUD_TagHint", "Tag"),
                    next = hasTraits ? fusionhud::i18n::Text("$FusionHUD_Next", "Next") : fusionhud::i18n::Text("$FusionHUD_Done", "Done");
+        const auto nextKey = keybinds::KeyName("choiceNextKey");
         const std::array<Hint, 2> hints{{
             {FUSIONUI_PAD_A, "Enter", tag.c_str()},
-            {FUSIONUI_PAD_X, "R", next.c_str(), valid && !s_.submitted},
+            {keybinds::Pad("choiceNextKey"), nextKey.c_str(), next.c_str(), valid && !s_.submitted},
         }};
         const auto input = view::DrawChoice(screen, s_.selected, hints, s_.armed);
         if (input.accept && !slots.empty())
@@ -437,9 +440,10 @@ private:
         screen.description = at().description;
         screen.icon = Icon(at().icon);
         const auto choose = fusionhud::i18n::Text("$FusionHUD_Choose", "Choose"), done = fusionhud::i18n::Text("$FusionHUD_Done", "Done"), back = fusionhud::i18n::Text("$FusionHUD_Back", "Back");
+        const auto nextKey = keybinds::KeyName("choiceNextKey");
         const std::array<Hint, 3> hints{{
             {FUSIONUI_PAD_A, "Enter", choose.c_str()},
-            {FUSIONUI_PAD_X, "R", done.c_str(), !s_.submitted},
+            {keybinds::Pad("choiceNextKey"), nextKey.c_str(), done.c_str(), !s_.submitted},
             {FUSIONUI_PAD_B, "Tab", back.c_str()},
         }};
         const auto input = view::DrawChoice(screen, s_.selected, hints, s_.armed);
@@ -570,8 +574,9 @@ void Hotkeys(void*, FUSIONHUD_PipboyHotkeySink* sink)
     if (g_api->ruleset() == B21LOTW_RULESET_NONE) return;
     const auto label = Pending() ? fusionhud::i18n::Text("$FusionHUD_SkillsPerksLevelUp", "Skills & Perks (Level Up)")
                                  : fusionhud::i18n::Text("$FusionHUD_SkillsPerks", "Skills & Perks");
-    const FUSIONHUD_PipboyHotkey hotkey{sizeof(hotkey), kHotkey, "K", label.c_str(), 1,
-                                        FUSIONHUD_HOTKEY_STAT | FUSIONHUD_HOTKEY_AFTER_CLOSE, static_cast<std::uint32_t>(RE::BS_BUTTON_CODE::kK)};
+    const auto key = keybinds::KeyName("skillsPerksKey");
+    const FUSIONHUD_PipboyHotkey hotkey{sizeof(hotkey), kHotkey, key.c_str(), label.c_str(), 1, FUSIONHUD_HOTKEY_STAT | FUSIONHUD_HOTKEY_AFTER_CLOSE,
+                                        static_cast<std::uint32_t>(keybinds::Key("skillsPerksKey").first)};
     sink->add(sink->host, &hotkey);
 }
 

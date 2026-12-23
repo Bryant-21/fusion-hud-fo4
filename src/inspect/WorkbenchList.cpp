@@ -5,6 +5,7 @@
 #include "inspect/GameCursor.h"
 #include "inspect/Workbenches.h"
 #include "messagebox/MessageBoxMenu.h"
+#include "inspect/core/Card.h"
 #include "inspect/core/WorkbenchRows.h"
 #include "inspect/core/WorkbenchRules.h"
 #include "inspect/core/ModEffects.h"
@@ -16,6 +17,7 @@
 #include "hud/ButtonBar.h"
 #include "hud/Client.h"
 #include "hud/InputHandlers.h"
+#include "hud/Keybinds.h"
 #include "hud/ItemTint.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
@@ -45,6 +47,8 @@ namespace fusionhud::inspect {
         // ExamineMenu's stage is 1280 x 720; the overlay draws on the 1920 x 1080 one. shortcut: assumes the movie
         // fills a 16:9 screen, as the stats card's placement does; read the movie's viewport for other aspects.
         constexpr float kStageScale = 1.5F;
+        // The top of ExamineMenu's item name: the bench's own top margin, which the extra perk cards keep too.
+        constexpr float kPerkCardsTop = 90.0F;
 
         struct View {
             std::uint64_t revision{};
@@ -67,6 +71,15 @@ namespace fusionhud::inspect {
         std::mutex g_mutex;
         View g_view;
         bool g_hidden{}, g_rightHidden{};
+
+        // The repair confirm stands alone over the bench: the inventory and mod panels step aside until it closes.
+        constexpr std::array<const char*, 11> kRepairCovered{"InventoryBase_mc", "InventoryList_mc", "InventoryBracketBase_mc",
+                                                             "ModSlotBase_mc", "ModSlotBracketBase_mc", "ModBracketBase_mc",
+                                                             "CurrentModsBase_mc", "ItemCardList_mc", "ComponentsBracketBase_mc",
+                                                             "ItemSelectBracketBase_mc", "ModDescriptionBase_mc"};
+        std::array<double, kRepairCovered.size()> g_repairAlpha{};
+        bool g_repairCovered{};
+        bool g_repairInput{true};  // the bench's own inputEventHandlingEnabled before the repair window took it
 
         // The fo76 style draws its own bench screen (screens::WorkbenchLayout) round the stock lists, which move
         // into its panels; the stock frames, title and description step aside for it.
@@ -190,8 +203,8 @@ namespace fusionhud::inspect {
                     std::lock_guard lock(g_mutex);
                     if (g_view.revision != local_.revision) local_ = g_view;
                 }
-                if (local_.rows.empty() && !local_.layout && local_.rightRows.empty() && local_.notice.empty() && !local_.searchShown &&
-                    local_.perkCards.empty())
+                if (fusionhud::repair::Showing() || (local_.rows.empty() && !local_.layout && local_.rightRows.empty() && local_.notice.empty() && !local_.searchShown &&
+                    local_.perkCards.empty()))
                     return cursor::Draw(frame);
                 fusionui::fo4::BeginMenu("##fusionhud-workbench-list", 0.0F, fusionui::fo4::kFo76Stage);
                 g_ink = fusionui::fo76::theme::MenuInk() | IM_COL32_A_MASK;
@@ -448,7 +461,7 @@ namespace fusionhud::inspect {
         BenchOptions ReadOptions() {
             const auto config = settings::Effective();
             return {config->GetBool("Workbench", "bSearch", true), config->GetBool("Workbench", "bCraftableOnly", false),
-                    config->GetBool("Workbench", "bModSubtitles", true), static_cast<int>(config->GetInt("Workbench", "iPerkCards", 4))};
+                    config->GetBool("Workbench", "bModSubtitles", true), static_cast<int>(config->GetInt("Workbench", "iPerkCards", 6))};
         }
 
         using Target = lists::typing::Target;
@@ -495,7 +508,8 @@ namespace fusionhud::inspect {
             if (g_modsMode) g_craftableToggle = g_craftableShown ? 0 : 1;
         }
 
-        // Ctrl+F and Q on the keyboard; the left stick and View on a pad, which the bench leaves free outside inspect.
+        // Search's keyboard key is the typing shortcut's (lists/Typing.cpp); its pad button (L3) and Craftable Only (View) are
+        // free on the bench outside inspect.
         class Keys final : public RE::BSInputEventUser {
             bool ShouldHandleEvent(const RE::InputEvent* event) override { return event && event->eventType == RE::INPUT_EVENT_TYPE::kButton; }
             void OnButtonEvent(const RE::ButtonEvent* event) override {
@@ -509,8 +523,8 @@ namespace fusionhud::inspect {
                     return;
                 }
                 if (event->disabled || !event->QJustPressed() || lists::typing::Active(Target::Workbench)) return;
-                bool handled = key == Key::kLStick && StartSearch(true);
-                if (!handled && (key == Key::kQ || key == Key::kBack) && g_modsMode) {
+                bool handled = event->device == RE::INPUT_DEVICE::kGamepad && keybinds::Is(*event, "listSearchKey") && StartSearch(true);
+                if (!handled && keybinds::Is(*event, "workbenchCraftableKey") && g_modsMode) {
                     ToggleCraftable();
                     handled = true;
                 }
@@ -522,10 +536,10 @@ namespace fusionhud::inspect {
         void SetHints(bool searchable, bool mods, bool craftable) {
             std::vector<hintbar::ExtraHint> hints;
             if (searchable && !lists::typing::Active(Target::Workbench))
-                hints.push_back({"Ctrl+F", lists::Text("$FusionHUD_Search", "Search"), FUSIONUI_PAD_LS, true, 0});
+                hints.push_back({keybinds::KeyName("listSearchKey"), lists::Text("$FusionHUD_Search", "Search"), keybinds::Pad("listSearchKey"), true, 0});
             if (mods)
-                hints.push_back({"Q", craftable ? lists::Text("$FusionHUD_LayoutShowAll", "Show all") : lists::Text("$FusionHUD_CraftableOnly", "Craftable Only"),
-                                 FUSIONUI_PAD_BACK, true, 1});
+                hints.push_back({keybinds::KeyName("workbenchCraftableKey"), craftable ? lists::Text("$FusionHUD_LayoutShowAll", "Show all") : lists::Text("$FusionHUD_CraftableOnly", "Craftable Only"),
+                                 keybinds::Pad("workbenchCraftableKey"), true, 1});
             constexpr auto press = +[](int index) {
                 if (index == 0) StartSearch(false);
                 else ToggleCraftable();
@@ -754,8 +768,8 @@ namespace fusionhud::inspect {
                 two.y = one.y + one.h + 10.0F;
             }
             const int placed = std::max(count, workbench::kStockPerkCards);
-            const auto area = fo76 ? workbench::Box{1625.0F, 519.7F, 285.0F, 480.0F} : workbench::Box{0.0F, 0.0F, 1920.0F, std::max(1000.0F, two.y + two.h)};
-            const auto places = workbench::PerkCardPlaces(one, two, placed, area, !fo76 && one.x + one.w / 2 > 960.0F);
+            const auto places = fo76 ? workbench::PerkCardPlaces(one, two, placed, {1625.0F, 519.7F, 285.0F, 480.0F})
+                                     : workbench::PerkCardsAbove(one, two, placed, kPerkCardsTop);
             if (places.boxes.size() != static_cast<std::size_t>(placed)) return {};
             const double scale = Number(first, "scaleX", 1) * places.scale;
             const auto origin = [&](const workbench::Box& box, const Box& bounds) {
@@ -970,6 +984,24 @@ namespace fusionhud::inspect {
             return out;
         }
 
+        void AddUnlistedEffects(RE::ExamineMenu& menu, ListRows& list) {
+            auto& rows = list.rows;
+            if (rows.empty()) return;
+            std::vector<std::string> names;
+            for (std::uint32_t i = 0; i < list.entries.GetArraySize(); ++i)
+                if (Value entry; list.entries.GetElement(i, &entry)) names.push_back(Text(entry, "text"));
+            std::vector<Effect> effects;
+            for (auto& effect : pull::InspectItemOf(Subject(menu)).effects) effects.push_back({std::move(effect.name), {}, effect.stars});
+            const float pitch = rows.size() > 1 ? rows[1].top - rows[0].top : rows[0].height + 1.6F;
+            for (auto& line : UnlistedEffects(names, effects)) {
+                screens::WorkbenchRow row{.top = rows.back().top + pitch, .height = rows.back().height};
+                if (row.top + row.height > screens::kWorkbenchRightRows.y1) break;
+                row.item.name = std::move(line.text);
+                row.item.legendaryStars = line.stars;
+                rows.push_back(std::move(row));
+            }
+        }
+
         std::string Trimmed(std::string text) {
             while (!text.empty() && (text.back() == ':' || std::isspace(static_cast<unsigned char>(text.back())))) text.pop_back();
             return text;
@@ -1092,7 +1124,27 @@ namespace fusionhud::inspect {
             return columns;
         }
 
+        void CoverForRepair(RE::ExamineMenu& menu) {
+            const bool cover = fusionhud::repair::Showing() && !menu.inspectMode && menu.menuObj.IsObject();
+            const bool changed = cover != g_repairCovered;
+            if (!cover && !changed) return;
+            g_repairCovered = cover;
+            // The window reads keys itself; the bench would also move its selection on the arrows under it.
+            if (changed) {
+                if (cover) g_repairInput = menu.inputEventHandlingEnabled;
+                else menu.inputEventHandlingEnabled = g_repairInput;
+            }
+            if (cover) menu.inputEventHandlingEnabled = false;
+            // Every frame while covered: the fo76 layout's decor pass and the stock mode code set these alphas too.
+            for (std::size_t i = 0; i < kRepairCovered.size(); ++i)
+                if (auto clip = Member(menu.menuObj, kRepairCovered[i]); clip.IsDisplayObject()) {
+                    if (cover && changed) g_repairAlpha[i] = Number(clip, "alpha", 1.0);
+                    clip.SetMember("alpha", Value{cover ? 0.0 : g_repairAlpha[i]});
+                }
+        }
+
         void Refresh(RE::ExamineMenu& menu) {
+            CoverForRepair(menu);
             // A confirm sits over the lists: a row the mouse crosses on the way to its buttons would roll the selection
             // over, and the bench builds or scraps whatever is selected when it is answered.
             if (menu.menuObj.IsObject())
@@ -1149,6 +1201,7 @@ namespace fusionhud::inspect {
             // The right list is read-only at every bench: FO4 turns its selection off, but not at the recipe benches.
             if (rightRows)
                 for (auto& row : rightRows->rows) row.selected = false;
+            if (inventory && rightRows && workbenches::IsExamineMenu(menu)) AddUnlistedEffects(menu, *rightRows);
             if (fo76) view.layout = Layout(menu, *read, inventory, mode == ListMode::Mods, rightRows);
             else if (rightRows && !rightRows->rows.empty()) {
                 Level(rightRows->rows, read->rows, static_cast<std::size_t>(Number(list, "numListItems")));
@@ -1243,6 +1296,7 @@ namespace fusionhud::inspect {
                     lists::typing::Stop(Target::Workbench);
                     SetQuery({});
                     g_lastMode = ListMode::Other;
+                    g_repairCovered = false;
                     g_hiddenEntries.clear();
                     DropExtraCards();
                     g_searchable = g_modsMode = false;

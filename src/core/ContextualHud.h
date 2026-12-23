@@ -54,7 +54,7 @@ namespace fusionhud::contextual {
         return current >= available - std::max(1.0F, available * 0.01F);
     }
 
-    // Hunger and thirst past this (0..1 of the bar left) stay up; rads past this share of maximum health do too.
+    // Hunger, thirst, hygiene and temperature past this (0..1 of the bar left) stay up; rads past this share of maximum health do too.
     inline constexpr float kNeedWarning = 0.3F, kRadsWarning = 0.25F;
 
     constexpr std::uint64_t Mix(std::uint64_t seed, std::string_view text) {
@@ -74,7 +74,7 @@ namespace fusionhud::contextual {
         std::optional<std::pair<int, int>> leftAmmo;
         float leftCondition = -1;
         int grenades = -1;
-        float hunger = -1, thirst = -1, feral = -1;
+        float hunger = -1, thirst = -1, feral = -1, hygiene = -1, temperature = -1;
         int sleep = -1;
         bool tired = false;    // sleep has reached a warning level
         int carried = -1;      // whole carry weight units
@@ -105,7 +105,9 @@ namespace fusionhud::contextual {
         const bool fired = before.weapon == now.weapon && (spent(before.ammo, now.ammo) || spent(before.leftAmmo, now.leftAmmo));
         const bool thrown = before.weapon == now.weapon && before.grenades > 0 && now.grenades >= 0 && now.grenades < before.grenades;
         wake.all = damaged;
-        if (fired || thrown || now.reloading || now.attacking || now.inCombat)
+        // FO4 sets the gun and melee attack states on its weapon graph's state enter and clears them on the exit, so one
+        // whose exit never came stays set with the weapon away (and in the save): they count only while it is drawn.
+        if (fired || thrown || (now.weaponDrawn && (now.reloading || now.attacking)) || now.inCombat)
             for (std::size_t i = 0; i < kElements; ++i)
                 if (const auto element = static_cast<Element>(i); element != Element::Health && element != Element::Rads) set(element, true);
 
@@ -126,6 +128,8 @@ namespace fusionhud::contextual {
         const auto low = [](float value) { return value >= 0 && value < kNeedWarning; };
         set(Element::Needs, step(now.hunger, 100) != step(before.hunger, 100) || step(now.thirst, 100) != step(before.thirst, 100) ||
                                 step(now.feral, 100) != step(before.feral, 100) || low(now.hunger) || low(now.thirst) ||
+                                step(now.hygiene, 100) != step(before.hygiene, 100) || low(now.hygiene) ||
+                                step(now.temperature, 100) != step(before.temperature, 100) || low(now.temperature) ||
                                 now.sleep != before.sleep || now.tired);
         set(Element::CarryWeight, now.carried >= 0 && (now.carried != before.carried || now.heavy));
         set(Element::Effects, now.effects != before.effects);

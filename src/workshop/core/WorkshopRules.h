@@ -330,6 +330,13 @@ namespace fusionhud::workshop {
         std::string group;
     };
 
+    // A grouped tile stands for all of its variants: with the first one's state it showed missing materials while another
+    // variant could be built, from storage or at a cost of its own.
+    inline camp::TileState GroupState(std::span<const Tile> variants) {
+        const bool buildable = std::ranges::any_of(variants, [](const Tile& tile) { return tile.state == camp::TileState::Buildable; });
+        return buildable ? camp::TileState::Buildable : variants.front().state;
+    }
+
     struct Hint {
         std::string provider, id, event, key, gamepad, label;
         std::uint32_t keyboard{};
@@ -395,25 +402,33 @@ namespace fusionhud::workshop {
 
     // Who answers a stock button's event. The stock menu does what its bar shows, except Exit, Build's A / B / RB
     // (Fusion HUD places, backs out and tags the same way, through its own catalog) and Modify's own buttons (below).
-    // Modify buttons only FO4 has: settler Command / Move / Assign / Go, Supply Line and Connect Input / Output. The rest
-    // of Modify is Fusion HUD's bar (Q Build, E move, R store / scrap, Y wire, TAB cancel).
+    // Buttons only FO4 has, in Build as in Modify: settler Command / Move / Assign / Go, Supply Line and Connect
+    // Input / Output. The rest of Modify is Fusion HUD's bar (Q Build, E move, R store / scrap, Y wire, TAB cancel).
     inline bool StockOnly(std::string_view label) {
         static constexpr std::string_view kLabels[]{"$WNPC_Command", "$WNPC_Move", "$WNPC_Caravan", "$Assign", "$Go",
                                                     "$CONNECT INPUT", "$CONNECT OUTPUT"};
         return std::ranges::find(kLabels, label) != std::end(kLabels);
     }
-    enum class Route { Ours, Stock, Swallow };
-    // `editing`: anywhere in Modify (Edit and the providers' Lock / Blueprint / Replace), where only the stock-only
-    // buttons are the stock menu's; in Build the stock X / Y (Scrap, Connect) are.
-    inline Route RouteOf(std::span<const StockButton> stock, bool editing, Slot slot) {
-        const auto button = std::ranges::find(stock, slot, &StockButton::slot);
-        if (button == stock.end() || slot == Slot::Exit || (!editing && slot != Slot::X && slot != Slot::Y) ||
-            (editing && !StockOnly(button->label))) return Route::Ours;
-        return button->enabled ? Route::Stock : Route::Swallow;
-    }
     inline const StockButton* StockOnlyButton(std::span<const StockButton> stock, Slot slot) {
         const auto button = std::ranges::find(stock, slot, &StockButton::slot);
         return button != stock.end() && StockOnly(button->label) ? &*button : nullptr;
+    }
+    // A settler is under command: the stock A is Assign or Go, whatever is in view.
+    inline bool Commanding(std::span<const StockButton> stock) {
+        const auto* accept = StockOnlyButton(stock, Slot::A);
+        return accept && (accept->label == "$Assign" || accept->label == "$Go");
+    }
+    enum class Route { Ours, Stock, Swallow };
+    // `editing`: anywhere in Modify (Edit and the providers' Lock / Blueprint / Replace), where only the stock-only
+    // buttons are the stock menu's; in Build the stock X / Y (Scrap, Connect) are too. B is the stock menu's only to end
+    // a command, which ours would leave the workshop over.
+    inline Route RouteOf(std::span<const StockButton> stock, bool editing, Slot slot) {
+        const auto button = std::ranges::find(stock, slot, &StockButton::slot);
+        if (button == stock.end() || slot == Slot::Exit) return Route::Ours;
+        const bool stockOwns = StockOnly(button->label) || (slot == Slot::B && Commanding(stock)) ||
+                               (!editing && (slot == Slot::X || slot == Slot::Y));
+        if (!stockOwns) return Route::Ours;
+        return button->enabled ? Route::Stock : Route::Swallow;
     }
 
     struct Settlement {
@@ -435,7 +450,9 @@ namespace fusionhud::workshop {
         std::string message;
         bool canBuild{};
         bool target{}, holding{}, wire{}, canWire{}, canRepair{};
+        std::uint32_t scenery{};
         bool cyclesPlacement{};  // R / X switch the placement mode of the held object, not Scrap
+        std::string placement;   // the placement mode's name; empty without the placement modes
         std::string targetName;
         Filter filter{Filter::All};
         bool passInput{}, cameraDot{}, hostHints{true};
@@ -445,14 +462,25 @@ namespace fusionhud::workshop {
         std::string listTitle;
         std::vector<std::string> list;
         bool gamepad{};
+        bool modifyOnQ{};  // [Workshop] bModifyOnQ: on the keyboard Q switches Build / Modify and the mode key tags
         Keys keys = DefaultKeys(false);
         std::unordered_map<std::string, std::string> labels;
+        // Clean Workshop: offered in Options at a settlement while nothing is out; its question while it waits for an answer.
+        bool canClean{};
+        std::string cleanQuestion;
 
         std::string Label(std::string_view key, std::string_view english) const {
             const auto found = labels.find(std::string(key));
             return found != labels.end() && !found->second.empty() && found->second != key ? found->second : std::string(english);
         }
         bool Editing() const { return modify && open.kind == CategoryKey::Kind::Edit; }
+        // Q / RB switches Build / Modify in Modify, and in Build with modifyOnQ, unless a settler's Supply Line holds it.
+        bool ModeOnTagKey() const { return (Editing() || (modifyOnQ && !gamepad)) && !StockOnlyButton(stock, Slot::RB); }
+        bool CanScrapScenery() const {
+            return scenery && Editing() && !target && !holding && !wire && !passInput && hostHints && list.empty() &&
+                   std::ranges::find(stock, Slot::X, &StockButton::slot) == stock.end() &&
+                   std::ranges::none_of(hints, [](const Hint& hint) { return hint.event == "XButton"; });
+        }
         // The stock Modify bar offers STORE only for what can be stored; settlement clutter (ruined houses, debris) is
         // scrap-only there.
         bool CanStore() const { return std::ranges::find(stock, std::string_view{"$STORE"}, &StockButton::label) != stock.end(); }
@@ -473,7 +501,9 @@ namespace fusionhud::workshop {
         enum class Act {
             Exit, Mode, Category, Select, Place, Activate, Filter, Tag, ListAccept, ListCancel,
             // ModifyScrap comes only from the scrap confirm panel (FO4 asks before it scraps).
-            ModifyAccept, ModifyRepair, ModifyWire, ModifyStore, ModifyScrap, ModifyCancel
+            ModifyAccept, ModifyRepair, ModifyWire, ModifyStore, ModifyScrap, ModifyCancel, Placement,
+            // CleanStart comes only from the clean's own question, whose first answer is No.
+            CleanAsk, CleanStart, ScrapScenery
         } act{};
         CategoryKey category;
         TileKey tile;
@@ -482,11 +512,12 @@ namespace fusionhud::workshop {
     };
     using Act = Request::Act;
 
-    enum class Panel { None, Options, StoreScrap };
+    enum class Panel { None, Options, StoreScrap, Clean };
 
     struct UiState {
         camp::NavState nav;
         Panel panel{Panel::None};
+        std::uint32_t scenery{};
         int panelRow{}, listRow{};
         bool variantsMinimized{};
         bool cardExpanded{};
@@ -497,7 +528,7 @@ namespace fusionhud::workshop {
 
     struct Option {
         std::string label;
-        enum class Kind { Filter, ToggleVariants, ExpandCard, Scrap, Store, Close } kind{};
+        enum class Kind { Filter, ToggleVariants, ExpandCard, Scrap, Store, Close, Placement, Clean, CleanConfirm } kind{};
         std::uint32_t value{};
         bool enabled{true};
     };
@@ -581,23 +612,38 @@ namespace fusionhud::workshop {
         // One store / scrap question; picking Scrap is the confirmation FO4 asks for. Asked in the workshop's own
         // panel: a MessageBoxMenu over WorkshopMenu made the stock menu take over.
         if (panel == Panel::StoreScrap) {
-            if (!data.Editing() || !data.target || data.wire) return {};
+            if (ui.scenery) {
+                if (data.scenery != ui.scenery || !data.CanScrapScenery()) return {};
+            } else if (!data.Editing() || !data.target || data.wire) return {};
             const auto scrap = data.Label("$SCRAP", "Scrap");
             std::vector<Option> options{{data.targetName.empty() ? scrap : std::format("{} {}", scrap, data.targetName), Option::Kind::Scrap}};
-            if (data.CanStore()) options.push_back({data.Label("$STORE", "Store"), Option::Kind::Store});
+            if (!ui.scenery && data.CanStore()) options.push_back({data.Label("$STORE", "Store"), Option::Kind::Store});
             options.push_back({data.Label("$CANCEL", "Cancel"), Option::Kind::Close});
             return options;
         }
+        if (panel == Panel::Clean) {
+            if (data.cleanQuestion.empty()) return {};
+            return {{fusionhud::i18n::Text("$FusionHUD_No", "No"), Option::Kind::Close}, {fusionhud::i18n::Text("$FusionHUD_Yes", "Yes"), Option::Kind::CleanConfirm}};
+        }
         if (panel != Panel::Options) return {};
+        const Option clean{fusionhud::i18n::Text("$FusionHUD_CleanWorkshop", "Clean Workshop"), Option::Kind::Clean};
         const Option expand{fusionhud::i18n::Text("$FusionHUD_ExpandInfoCard", "Expand Info Card"), Option::Kind::ExpandCard, 0, !data.card.name.empty() && data.cardExpandable};
-        // Modify has no recipes to filter; OPTIONS stays for the card.
-        if (data.modify) return {expand};
+        std::vector<Option> options;
+        if (!data.placement.empty())
+            options.push_back({std::vformat(fusionhud::i18n::Text("$FusionHUD_PlacementNotice", "Placement: {}"), std::make_format_args(data.placement)),
+                               Option::Kind::Placement});
+        // Modify has no recipes to filter; OPTIONS stays for the card and the placement mode.
+        if (data.modify) {
+            options.push_back(expand);
+            if (data.canClean) options.push_back(clean);
+            return options;
+        }
         const auto filter = [&](Filter value, std::string label, std::string offLabel) {
             const bool on = data.filter == value;
             return Option{on ? std::move(offLabel) : std::move(label), Option::Kind::Filter,
                           static_cast<std::uint32_t>(on ? Filter::All : value)};
         };
-        return {filter(Filter::Buildable, fusionhud::i18n::Text("$FusionHUD_FilterBuildable", "Filter Buildable"),
+        options.insert(options.end(), {filter(Filter::Buildable, fusionhud::i18n::Text("$FusionHUD_FilterBuildable", "Filter Buildable"),
                        fusionhud::i18n::Text("$FusionHUD_FilterBuildableOff", "Disable Filter Buildable")),
                 filter(Filter::Unknown, fusionhud::i18n::Text("$FusionHUD_FilterUnlockable", "Filter Unlockable"),
                        fusionhud::i18n::Text("$FusionHUD_FilterUnlockableOff", "Disable Filter Unlockable")),
@@ -606,7 +652,9 @@ namespace fusionhud::workshop {
                 {ui.variantsMinimized ? fusionhud::i18n::Text("$FusionHUD_MaximizeVariants", "Maximize Variants")
                                       : fusionhud::i18n::Text("$FusionHUD_MinimizeVariants", "Minimize Variants"),
                  Option::Kind::ToggleVariants},
-                expand};
+                expand});
+        if (data.canClean) options.push_back(clean);
+        return options;
     }
 
     inline void Sync(UiState& ui, const MenuData& data) {
@@ -670,6 +718,8 @@ namespace fusionhud::workshop {
             const auto& option = options[static_cast<std::size_t>(ui.panelRow)];
             // An option that can't act (Expand Info Card on a card that fits) stays listed and does nothing.
             if (!option.enabled) return {};
+            // The panel stays open so the mode can be stepped on to the one wanted.
+            if (option.kind == Option::Kind::Placement) return {{.act = Act::Placement}};
             ui.panel = Panel::None;
             switch (option.kind) {
                 case Option::Kind::ToggleVariants:
@@ -681,15 +731,30 @@ namespace fusionhud::workshop {
                     ui.cardScroll = 0;
                     return {};
                 case Option::Kind::Filter: return {{.act = Act::Filter, .value = option.value}};
-                case Option::Kind::Scrap: return {{.act = Act::ModifyScrap}};
+                case Option::Kind::Scrap:
+                    if (ui.scenery) return {{.act = Act::ScrapScenery, .value = ui.scenery}};
+                    return {{.act = Act::ModifyScrap}};
                 case Option::Kind::Close: return {};
                 case Option::Kind::Store: return {{.act = Act::ModifyStore}};
+                case Option::Kind::Placement: return {};
+                case Option::Kind::Clean: return {{.act = Act::CleanAsk}};
+                case Option::Kind::CleanConfirm: return {{.act = Act::CleanStart}};
             }
             return {};
         }
         if (key == Key::Close) return {{.act = Act::Exit}};
-        // Build's B backs out of the item bar first, which fly mode can't reach.
-        if (data.passInput && !data.modify && key == Key::Cancel) return {{.act = Act::Exit}};
+        if (key == Key::X && data.CanScrapScenery()) {
+            ui.scenery = data.scenery;
+            ui.panel = Panel::StoreScrap;
+            ui.panelRow = 0;
+            return {};
+        }
+        // Fly mode can't reach Build's strips: B puts a ghost away (back to the categories), then exits.
+        if (data.passInput && !data.modify && key == Key::Cancel) {
+            if (ui.nav.focus == camp::Focus::Categories) return {{.act = Act::Exit}};
+            ui.nav.focus = camp::Focus::Categories;
+            return {};
+        }
         if (ui.cardExpanded && (key == Key::Up || key == Key::Down)) {
             // The expanded card takes the arrows for its scrollbar.
             ui.cardScroll = std::clamp(ui.cardScroll + (key == Key::Up ? -25.0F : 25.0F), 0.0F, std::max(0.0F, ui.cardScrollLimit));
@@ -712,6 +777,7 @@ namespace fusionhud::workshop {
                     if (data.wire) return {{.act = Act::ModifyAccept}};
                     return data.canWire ? std::vector<Request>{{.act = Act::ModifyWire}} : std::vector<Request>{};
                 case Key::X:
+                    ui.scenery = 0;
                     if (!PanelOptions(data, ui, Panel::StoreScrap).empty()) {
                         ui.panel = Panel::StoreScrap;
                         ui.panelRow = 0;
@@ -741,8 +807,9 @@ namespace fusionhud::workshop {
             if (!tile && data.selected.entry == kNoEntry) return {};
             return {{.act = Act::Tag}};
         }
-        // Y only arrives here from a pad (SPACE is Jump), and only while the stock bar has no Y.
-        if (key == Key::X || key == Key::Y || key == Key::Options) {
+        // Y only arrives here from a pad (SPACE is Jump), and only while the stock bar has no Y. The keyboard's X (R) is the
+        // placement mode key, never Options; a pad's X still reaches Options when the stock bar holds Y.
+        if ((key == Key::X && data.gamepad) || key == Key::Y || key == Key::Options) {
             if (!PanelOptions(data, ui, Panel::Options).empty()) {
                 ui.panel = Panel::Options;
                 ui.panelRow = 0;
@@ -764,13 +831,20 @@ namespace fusionhud::workshop {
         return nullptr;
     }
 
+    inline constexpr std::pair<std::string_view, std::uint32_t> kPadButtons[]{
+        {"A", FUSIONUI_PAD_A},   {"B", FUSIONUI_PAD_B},   {"X", FUSIONUI_PAD_X},       {"Y", FUSIONUI_PAD_Y},
+        {"LB", FUSIONUI_PAD_LB}, {"RB", FUSIONUI_PAD_RB}, {"LT", FUSIONUI_PAD_LT},     {"RT", FUSIONUI_PAD_RT},
+        {"Back", FUSIONUI_PAD_BACK}, {"Start", FUSIONUI_PAD_START}, {"LS", FUSIONUI_PAD_LS}, {"RS", FUSIONUI_PAD_RS}};
+
     inline std::uint32_t PadButton(std::string_view name) {
-        static constexpr std::pair<std::string_view, std::uint32_t> kButtons[]{
-            {"A", FUSIONUI_PAD_A},   {"B", FUSIONUI_PAD_B},   {"X", FUSIONUI_PAD_X},       {"Y", FUSIONUI_PAD_Y},
-            {"LB", FUSIONUI_PAD_LB}, {"RB", FUSIONUI_PAD_RB}, {"LT", FUSIONUI_PAD_LT},     {"RT", FUSIONUI_PAD_RT},
-            {"Back", FUSIONUI_PAD_BACK}, {"Start", FUSIONUI_PAD_START}, {"LS", FUSIONUI_PAD_LS}, {"RS", FUSIONUI_PAD_RS}};
-        const auto found = std::ranges::find(kButtons, name, &std::pair<std::string_view, std::uint32_t>::first);
-        return found != std::end(kButtons) ? found->second : camp::kNoPad;
+        const auto found = std::ranges::find(kPadButtons, name, &std::pair<std::string_view, std::uint32_t>::first);
+        return found != std::end(kPadButtons) ? found->second : camp::kNoPad;
+    }
+
+    // A hint's gamepad name for a FUSIONUI_PAD_*; nullptr for none or a button the workshop menu does not route (D-pad).
+    inline const char* PadHintName(std::uint32_t pad) {
+        const auto found = std::ranges::find(kPadButtons, pad, &std::pair<std::string_view, std::uint32_t>::second);
+        return found != std::end(kPadButtons) ? found->first.data() : nullptr;
     }
 
     // FO4's settlement bar: PEOPLE, FOOD, WATER, POWER, DEFENSE, BEDS, HAPPINESS (trend toward its target), SIZE (the
@@ -834,8 +908,9 @@ namespace fusionhud::workshop {
         model.modify = data.modify;
         model.buildLabel = data.Label("$BUILD", "BUILD");
         model.modifyLabel = data.Label("$MODIFY", "MODIFY");
-        model.modeKey = data.keys.mode + ")";
-        model.modePad = PadButton(data.keys.mode);
+        const auto& modeKey = data.ModeOnTagKey() ? data.keys.tag : data.keys.mode;
+        model.modeKey = modeKey + ")";
+        model.modePad = PadButton(modeKey);
         model.gamepad = data.gamepad;
         model.keepExpanded = data.modify;
         for (const auto& category : data.categories) {
@@ -866,7 +941,7 @@ namespace fusionhud::workshop {
         model.variantCount = fusionhud::i18n::Text("$FusionHUD_VariantCount", "Variants: {1}/{2}");
         model.variantNone = data.modify ? std::string{} : fusionhud::i18n::Text("$FusionHUD_VariantNone", "Variants: None");
         model.none = data.Label("$None", "None");
-        model.message = data.message;
+        model.message = ui.panel == Panel::Clean && !data.cleanQuestion.empty() ? data.cleanQuestion : data.message;
         model.stats = SettlementStats(data);
         model.card = data.card;
         model.card.builtLabel = fusionhud::i18n::Text("$FusionHUD_BuiltColon", "BUILT:");
@@ -877,7 +952,7 @@ namespace fusionhud::workshop {
         if (ui.panel != Panel::None)
             for (const auto& option : PanelOptions(data, ui, ui.panel)) model.quickMenu.options.push_back({option.label, option.enabled});
         model.quickMenu.selected = ui.panelRow;
-        model.quickMenu.question = ui.panel == Panel::StoreScrap;
+        model.quickMenu.question = ui.panel == Panel::StoreScrap || ui.panel == Panel::Clean;
         if (!data.list.empty()) {
             model.blueprints.title = data.listTitle;
             model.blueprints.rows = data.list;
@@ -885,14 +960,16 @@ namespace fusionhud::workshop {
         }
 
         const auto& k = data.keys;
-        const auto hint = [&](const std::string& key, std::string label, bool enabled = true, std::string_view pad = {}) {
-            model.hints.push_back({key + ")", std::move(label), enabled, data.gamepad ? PadButton(pad.empty() ? key : pad) : camp::kNoPad});
+        const auto hint = [&](const std::string& key, std::string label, bool enabled = true) {
+            model.hints.push_back({key + ")", std::move(label), enabled, data.gamepad ? PadButton(key) : camp::kNoPad});
         };
-        // In Modify, Build is Q / RB, unless a settler's Supply Line holds that slot.
-        const bool modifyMode = data.Editing() && !StockOnlyButton(data.stock, Slot::RB);
-        hint(modifyMode ? k.tag : k.mode, data.modify ? data.Label("$BUILD", "Build") : data.Label("$MODIFY", "Modify"), true,
-             modifyMode ? std::string_view{"RB"} : std::string_view{});
+        hint(modeKey, data.modify ? data.Label("$BUILD", "Build") : data.Label("$MODIFY", "Modify"));
         const auto* tile = detail::Focused(data, ui);
+        const auto stockOnly = [&](Slot slot) {
+            const auto* button = StockOnlyButton(data.stock, slot);
+            if (button) hint(data.gamepad ? std::string(PadName(slot)) : button->key, data.Label(button->label, button->label.substr(1)), button->enabled);
+            return button != nullptr;
+        };
         const auto stockBar = [&](auto&& ours, auto&& before) {
             bool exit{};
             for (const auto& button : data.stock) {
@@ -903,9 +980,20 @@ namespace fusionhud::workshop {
             }
             if (!exit) before();
         };
+        // Build's B / TAB: Cancel while it puts a ghost away or backs out of a strip, else Exit. A pad shows no other
+        // Exit, View being the build camera's.
+        const bool commanding = Commanding(data.stock);
+        const bool backs = commanding || ui.nav.focus != camp::Focus::Categories || (ui.nav.sub >= 0 && !data.passInput);
+        const auto cancel = [&] {
+            if (backs || data.gamepad) hint(k.cancel, backs ? data.Label("$CANCEL", "Cancel") : data.Label("$EXIT", "Exit"));
+            if (!data.gamepad) hint(k.exit, data.Label("$EXIT", "Exit"));
+        };
         if (!data.hostHints) {
         } else if (data.passInput && !data.Editing()) {
-            if (!data.modify) hint(k.exit, data.Label("$EXIT", "Exit"));
+            if (!data.modify) {
+                for (const auto slot : {Slot::A, Slot::X, Slot::RB}) stockOnly(slot);
+                cancel();
+            }
         } else if (!data.list.empty()) {
             hint(k.accept, data.Label("$SELECT", "Select"));
             hint(k.navigate, fusionhud::i18n::Text("$FusionHUD_Navigate", "Navigate"));
@@ -913,19 +1001,15 @@ namespace fusionhud::workshop {
         } else if (data.Editing()) {
             // Modify's actions grey out without a target instead of disappearing. The stock buttons only FO4
             // has take their slot with the game's label and key.
-            const auto stock = [&](Slot slot) {
-                const auto* button = StockOnlyButton(data.stock, slot);
-                if (button) hint(data.gamepad ? std::string(PadName(slot)) : button->key, data.Label(button->label, button->label.substr(1)), button->enabled);
-                return button != nullptr;
-            };
-            if (!stock(Slot::A))
+            if (!stockOnly(Slot::A))
                 hint(k.accept, data.canRepair ? data.Label("$REPAIR", "Repair") : data.wire ? data.Label("$ATTACH WIRE", "Attach Wire")
                              : data.holding ? data.Label("$PLACE", "Place") : data.Label("$MOVE", "Move"),
                      data.target);
-            if (!stock(Slot::X) && !(data.holding && data.cyclesPlacement)) hint(k.x, data.CanStore() ? fusionhud::i18n::Text("$FusionHUD_StoreScrap", "Store/Scrap") : data.Label("$SCRAP", "Scrap"), data.target && !data.wire);
-            if (!stock(Slot::Y) && data.canWire) hint(k.y, data.Label("$ATTACH WIRE", "Attach Wire"));
-            stock(Slot::RB);
-            hint(k.cancel, data.holding || data.target ? data.Label("$CANCEL", "Cancel") : data.Label("$EXIT", "Exit"), data.holding || !data.target);
+            if (!stockOnly(Slot::X) && !(data.holding && data.cyclesPlacement)) hint(k.x, data.CanStore() ? fusionhud::i18n::Text("$FusionHUD_StoreScrap", "Store/Scrap") : data.Label("$SCRAP", "Scrap"), (data.target && !data.wire) || data.CanScrapScenery());
+            if (!stockOnly(Slot::Y) && data.canWire) hint(k.y, data.Label("$ATTACH WIRE", "Attach Wire"));
+            stockOnly(Slot::RB);
+            hint(k.cancel, commanding || data.holding || data.target ? data.Label("$CANCEL", "Cancel") : data.Label("$EXIT", "Exit"),
+                 commanding || data.holding || !data.target);
             if (!data.passInput) hint(k.categories, data.Label("$CATEGORIES", "Categories"), !data.holding);
             if (!data.gamepad) {
                 hint("T", data.Label("$TAG FOR SEARCH", "Tag for Search"), data.target && !data.wire);
@@ -947,13 +1031,14 @@ namespace fusionhud::workshop {
                      tile && (provider ? tile->state == camp::TileState::Buildable : data.canBuild));
             };
             const auto tag = [&] {
-                if (data.selected.entry != kNoEntry) hint(k.tag, data.Label("$TAG FOR SEARCH", "Tag for Search"));
+                if (data.selected.entry != kNoEntry) hint(data.ModeOnTagKey() ? k.mode : k.tag, data.Label("$TAG FOR SEARCH", "Tag for Search"));
             };
             const auto own = [&] {
                 hint(k.navigate, fusionhud::i18n::Text("$FusionHUD_Navigate", "Navigate"));
                 hint(k.categories, data.Label("$CATEGORIES", "Categories"));
                 if (!data.gamepad || std::ranges::find(data.stock, Slot::Y, &StockButton::slot) == data.stock.end())
                     hint(k.options, data.Label("$OPTIONS", "Options"));
+                cancel();
             };
             if (data.stock.empty()) {
                 build();
@@ -961,15 +1046,16 @@ namespace fusionhud::workshop {
                 hint(k.categories, data.Label("$CATEGORIES", "Categories"));
                 tag();
                 hint(k.options, data.Label("$OPTIONS", "Options"));
-                hint(k.exit, data.Label("$EXIT", "Exit"));
+                cancel();
             } else {
+                // The settler's actions lead, as in Modify.
+                for (const auto slot : {Slot::A, Slot::X, Slot::RB}) stockOnly(slot);
                 stockBar(
                     [&](Slot slot) {
+                        if (slot != Slot::Y && StockOnlyButton(data.stock, slot)) return true;
                         if (slot == Slot::A) build();
                         if (slot == Slot::RB) tag();
-                        const bool padExit = slot == Slot::Exit && data.gamepad;
-                        if (padExit) hint(k.exit, data.Label("$EXIT", "Exit"));
-                        return slot == Slot::A || slot == Slot::RB || padExit;
+                        return slot == Slot::A || slot == Slot::RB || slot == Slot::B || slot == Slot::Exit;
                     },
                     own);
             }
@@ -1009,7 +1095,7 @@ namespace fusionhud::workshop {
     // Where the 3D preview of the selection goes, as fractions of the screen (left, top, right, bottom): under the card,
     // on fusionui's 1920 x 1080 stage fitted and centred. Nothing when it isn't shown or doesn't fit.
     inline std::optional<std::array<float, 4>> PreviewArea(const MenuData& data, const UiState& ui, float width, float height, const CardGeometry& card) {
-        if (data.modify || data.passInput || ui.nav.focus == camp::Focus::Categories || data.card.name.empty() || ui.cardExpanded ||
+        if (data.modify || data.target || data.passInput || ui.nav.focus == camp::Focus::Categories || data.card.name.empty() || ui.cardExpanded ||
             width <= 0 || height <= 0 || card.right <= card.left)
             return std::nullopt;
         constexpr float kStageWidth = 1920, kStageHeight = 1080;

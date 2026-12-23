@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "reputation/Reputation.h"
-#include "reputation/B21KarmaReputationAPI.h"
+#include "fusionframework/ReputationAPI.h"
 #include "hud/Providers.h"
 #include "hud/UiText.h"
 
@@ -13,7 +13,7 @@
 
 namespace fusionhud::reputation {
 namespace {
-const B21KarmaReputationAPI* g_api{};
+const FusionReputationAPI* g_api{};
 std::uint64_t g_lastChange{};
 std::string g_text[4];
 std::vector<std::string> g_groups;  // header row text, kept alive while the tab draws
@@ -29,16 +29,16 @@ float Fraction(float value, float minimum, float maximum)
 
 bool Karma(float& value) { return g_api->karma(&value) != 0; }
 
-// The Karma API's strings can be null (a faction without a title); std::format and std::string read them as text.
+// The reputation API's strings can be null (a faction without a title); std::format and std::string read them as text.
 const char* Str(const char* text) { return text ? text : ""; }
 
 const char* KarmaLabel(float karma)
 {
-    const char* title = B21KR_HAS(g_api, karmaTitle) ? g_api->karmaTitle() : nullptr;
+    const char* title = FUSIONREP_HAS(g_api, karmaTitle) ? g_api->karmaTitle() : nullptr;
     return title && *title ? title : g_api->alignment(karma);
 }
 
-bool Faction(std::uint32_t index, B21KR_Faction& out)
+bool Faction(std::uint32_t index, FusionReputationFaction& out)
 {
     out = {};
     out.size = sizeof(out);
@@ -72,7 +72,7 @@ void Tab(void*, const char* tab, std::uint32_t selected, FUSIONHUD_PipboyTabSink
         sink->row(sink->host, &row);
     }
     std::vector<std::pair<std::string, std::vector<std::uint32_t>>> groups;
-    B21KR_Faction faction{};
+    FusionReputationFaction faction{};
     for (std::uint32_t index = 0; index < g_api->count(); ++index) {
         if (!Faction(index, faction) || faction.hidden) continue;
         const std::string group = faction.group ? faction.group : "";
@@ -99,7 +99,7 @@ void Tab(void*, const char* tab, std::uint32_t selected, FUSIONHUD_PipboyTabSink
     } else if (selected > 0 && selected < kGroupRow && Faction(selected - 1, faction)) {
         g_text[1] = Str(faction.title);
         Line(sink, g_text[1]);
-        if (faction.model == B21KR_MODEL_TIERS) {
+        if (faction.model == FUSIONREP_MODEL_TIERS) {
             g_text[2] = std::vformat(fusionhud::i18n::Text("$FusionHUD_FactionStanding", "Standing {:.0f} ({:.0f} to {:.0f})"),
                                      std::make_format_args(faction.value, faction.min, faction.max));
             Line(sink, g_text[2], Fraction(faction.value, faction.min, faction.max), Fraction(0.0F, faction.min, faction.max));
@@ -115,7 +115,7 @@ void Tab(void*, const char* tab, std::uint32_t selected, FUSIONHUD_PipboyTabSink
 // A catalog's `"display": {"hud_messages": false}`: the faction's own mod shows its changes (REPUTATION.esm).
 bool OwnerAnnounces(std::uint32_t index)
 {
-    const char* display = B21KR_HAS(g_api, getDisplay) ? g_api->getDisplay(index) : nullptr;
+    const char* display = FUSIONREP_HAS(g_api, getDisplay) ? g_api->getDisplay(index) : nullptr;
     if (!display || !*display) return false;
     const auto json = nlohmann::json::parse(display, nullptr, false);
     if (!json.is_object()) return false;
@@ -123,10 +123,10 @@ bool OwnerAnnounces(std::uint32_t index)
     return found != json.end() && found->is_boolean() && !found->get<bool>();
 }
 
-std::string ChangeText(const B21KR_Change& change)
+std::string ChangeText(const FusionReputationChange& change)
 {
     const float delta = change.after - change.before;
-    if (change.kind == B21KR_CHANGE_KARMA) {
+    if (change.kind == FUSIONREP_CHANGE_KARMA) {
         auto text = std::vformat(delta > 0 ? fusionhud::i18n::Text("$FusionHUD_GainedKarma", "Gained karma ({:+.0f})")
                                            : fusionhud::i18n::Text("$FusionHUD_LostKarma", "Lost karma ({:+.0f})"),
                                  std::make_format_args(delta));
@@ -134,13 +134,13 @@ std::string ChangeText(const B21KR_Change& change)
         if (change.rankChanged && change.title) text += std::format(": {}", change.title);
         return text;
     }
-    B21KR_Faction faction{};
+    FusionReputationFaction faction{};
     if (!Faction(change.index, faction) || faction.hidden) return {};
     // shortcut: Tales draws its own reputation meter for its "Fallout 76" factions; a second message would repeat it.
     if (faction.group && std::string_view(faction.group) == "Fallout 76") return {};
     if (OwnerAnnounces(change.index)) return {};
     std::string text;
-    if (faction.model == B21KR_MODEL_FAME_INFAMY)
+    if (faction.model == FUSIONREP_MODEL_FAME_INFAMY)
         text = change.fame ? (delta > 0 ? fusionhud::i18n::Text("$FusionHUD_GainedFameWith", "Gained fame with {}")
                                         : fusionhud::i18n::Text("$FusionHUD_LostFameWith", "Lost fame with {}"))
                            : (delta > 0 ? fusionhud::i18n::Text("$FusionHUD_GainedInfamyWith", "Gained infamy with {}")
@@ -157,7 +157,7 @@ std::string ChangeText(const B21KR_Change& change)
 void Advance(void*, const FUSIONHUD_Tick* tick, FUSIONHUD_Overlays*)
 {
     if (!tick || !tick->gameplay) return;
-    B21KR_Change change{};
+    FusionReputationChange change{};
     change.size = sizeof(change);
     while (g_api->nextChange(g_lastChange, &change)) {
         g_lastChange = change.sequence;
@@ -177,7 +177,7 @@ Standing StandingOf(std::uint32_t fameValue)
     const std::string_view plugin = file ? file->filename : "";
     // Catalog keys are "<plugin>/<id>"; the converter names each faction after its REPU's FULL, as the fame value.
     for (std::uint32_t i = 0; g_api && i < g_api->count(); ++i) {
-        B21KR_Faction faction{};
+        FusionReputationFaction faction{};
         if (!Faction(i, faction) || !faction.name || standing.faction != faction.name) continue;
         const std::string_view key = faction.key ? faction.key : "";
         if (!plugin.empty() && key.substr(0, key.find('/')) != plugin) continue;
@@ -189,12 +189,11 @@ Standing StandingOf(std::uint32_t fameValue)
 
 void Install()
 {
-    const auto module = ::GetModuleHandleW(L"B21_KarmaReputation.dll");
-    const auto get = module ? reinterpret_cast<B21KarmaReputation_GetAPI_t>(::GetProcAddress(module, "B21KarmaReputation_GetAPI")) : nullptr;
+    const auto module = ::GetModuleHandleW(L"FusionFramework.dll");
+    const auto get = module ? reinterpret_cast<FusionFramework_GetReputationAPI_t>(::GetProcAddress(module, "FusionFramework_GetReputationAPI")) : nullptr;
     g_api = get ? get() : nullptr;
-    if (!B21KR_HAS(g_api, nextChange)) {
-        if (module) spdlog::warn("B21_KarmaReputation.dll: {}: the REPUTATION tab stays off until the mod is updated",
-                                 g_api ? "API older than Fusion HUD's (no nextChange)" : "no B21KarmaReputation_GetAPI");
+    if (!FUSIONREP_HAS(g_api, nextChange)) {
+        spdlog::warn("FusionFramework.dll has no reputation API; the REPUTATION tab stays off until Fusion Framework is updated");
         g_api = nullptr;
         return;
     }

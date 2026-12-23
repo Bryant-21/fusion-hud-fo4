@@ -226,7 +226,9 @@ namespace fusionhud::inspect::quantity {
             if (QuickFree() || (Enabled() && name == kCooking)) Wrap(menu, "StartBuildConfirm", kNativeBuild, g_build);
             if (Enabled() && name == RE::ExamineMenu::MENU_NAME) Wrap(menu, "ScrapItem", kNativeScrap, g_scrap);
             if (!g_run.steps.Active() || name != g_run.bench) return;
-            const bool open = menurefs::IsOpen(RE::ExamineConfirmMenu::MENU_NAME);
+            // A closed confirm stays in the menu table until its render shutdown ends, and a show before then re-runs kShow on
+            // it: that frees its filterHolder but leaves it in shaderFXObjects (a crash in AppendShaderFXInfos). Wait it out.
+            const bool open = static_cast<bool>(menurefs::Get(RE::ExamineConfirmMenu::MENU_NAME));
             if (g_run.steps.Frame(open, Runner::Clock::now(), [] { return StillValid(g_run); })) Call(menu, g_run.scrap ? kNativeScrap : kNativeBuild);
             if (!g_run.steps.Active()) spdlog::info("workbench quantity: run ended");
         }

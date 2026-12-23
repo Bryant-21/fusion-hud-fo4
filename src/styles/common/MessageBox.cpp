@@ -1,6 +1,7 @@
 #include "styles/common/MessageBox.h"
 #include "styles/common/MenuParts.h"
 #include "styles/starfield/Palette.h"
+#include "hud/Keybinds.h"
 #include "hud/UiText.h"
 #include "lockterm/core/LockTerm.h"
 
@@ -129,7 +130,8 @@ namespace fusionhud::messagebox {
         const ImGuiKey kAnswerKeys[]{ImGuiKey_Enter, ImGuiKey_KeypadEnter, fusionui::fo4::AcceptKey(), ImGuiKey_Space, ImGuiKey_R, ImGuiKey_T,
                                          ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceUp,
                                          ImGuiKey_Escape, ImGuiKey_Tab, ImGuiKey_GamepadFaceRight, ImGuiKey_MouseLeft};
-        return std::ranges::any_of(kAnswerKeys, [](ImGuiKey key) { return ImGui::IsKeyDown(key); });
+        // Fusion HUD's own keys raise messages too (Scrap All Junk), wherever the player put them.
+        return std::ranges::any_of(kAnswerKeys, [](ImGuiKey key) { return ImGui::IsKeyDown(key); }) || fusionhud::keybinds::AnyHeld();
     }
 
     int Draw(const View& view, int& selected, bool armed, int cancel, int* hovered) {

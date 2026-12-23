@@ -12,6 +12,8 @@
 #include "styles/common/Looks.h"
 #include "GameIDs.h"
 #include "fusionframework/AlternateStart.h"
+#include "fusionframework/Api.h"
+#include "fusionframework/contracts/FusionHUDLooks.h"
 #include "fusionframework/Origins.h"
 #include "fusionframework/Translations.h"
 #include "fusionui/FusionUI.h"
@@ -1261,7 +1263,7 @@ namespace fusionhud::looks {
             if (auto* chargen = Chargen(); chargen && chargen->targetNPC) {
                 auto* npc = chargen->targetNPC;
                 view.female = npc->GetSex() == RE::SEX::kFemale;
-                if (const auto* race = npc->GetFormRace()) view.race = RE::TESFullName::GetFullName(*race);
+                if (const auto* race = npc->GetFormRace()) view.race = origins::NameOf(g_origins, OriginOf(*npc), RE::TESFullName::GetFullName(*race));
                 using Fn = bool (*)(RE::NiPoint2*, const RE::NiPoint3*);
                 REL::Relocation<Fn> convert{ids::ChargenUtils::ConvertWeightToTriangleCoord};
                 RE::NiPoint2 point;
@@ -1532,9 +1534,29 @@ namespace fusionhud::looks {
             g_advance(menu, delta, time);
             Refresh(*menu);
         }
+
+        bool CanEditActor(RE::Actor* actor) {
+            constexpr std::uint32_t kHumanRace = 0x13746, kGhoulRace = 0xEAFB6;
+            if (!actor || actor == RE::PlayerCharacter::GetSingleton() || actor->IsDead(true) || !actor->race) return false;
+            const auto race = actor->race->GetFormID();
+            return race == kHumanRace || race == kGhoulRace;
+        }
+
+        // Remake: the whole face and body, without the new character's change of sex and naming.
+        bool EditActor(RE::Actor* actor) {
+            auto* ui = RE::UI::GetSingleton();
+            if (!CanEditActor(actor) || !ui || ui->GetMenuOpen(kMenu)) return false;
+            using Fn = void (*)(RE::TESObjectREFR*, std::uint32_t, RE::TESObjectREFR*, RE::TESObjectREFR*, RE::TESObjectREFR*);
+            REL::Relocation<Fn> show{ids::LooksMenu::Show};
+            show(actor, static_cast<std::uint32_t>(EditMode::Remake), nullptr, nullptr, nullptr);
+            return true;
+        }
+
+        constexpr FusionHUDLooks_Api kApi{sizeof(FusionHUDLooks_Api), CanEditActor, EditActor};
     }
 
     void Install() {
+        fusionframework::api::Publish(kFusionHUDLooksApi, &kApi);
         auto* ui = RE::UI::GetSingleton();
         if (!ui) return;
         body::Install();

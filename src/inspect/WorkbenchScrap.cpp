@@ -3,10 +3,10 @@
 #include "inspect/Workbenches.h"
 #include "GameIDs.h"
 #include "fusionframework/Hooks.h"
-#include "fusionui/Keybindings.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "hud/ButtonBar.h"
 #include "hud/InputHandlers.h"
+#include "hud/Keybinds.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
 #include "lists/Parts.h"
@@ -28,7 +28,6 @@ namespace fusionhud::inspect {
         using Value = Scaleform::GFx::Value;
         using Params = Scaleform::GFx::FunctionHandler::Params;
         namespace menurefs = fusionui::fo4::menurefs;
-        constexpr const char* kProvider = "FusionHUD";
         constexpr const char* kModeKeyID = "scrapItemsKey";
         constexpr const char* kAllKeyID = "scrapAllJunkKey";
         constexpr int kHintSlot = 2;
@@ -238,15 +237,6 @@ namespace fusionhud::inspect {
             g_scrap(menu, index);
         }
 
-        std::string KeyName(const char* id) {
-            const auto [key, modifiers] = fusionui::keys::CurrentHotkey(kProvider, id);
-            if (key <= 0 || key >= 256) return {};
-            fusionui::keys::Binding binding;
-            binding.key = fusionui::keys::FromVirtualKey(static_cast<unsigned>(key));
-            binding.modifiers = modifiers;
-            return fusionui::keys::ChordName(binding);
-        }
-
         void Refresh(RE::ExamineMenu& menu) {
             if (!workbenches::IsExamineMenu(menu)) return;
             const bool available = Enabled() && ItemList(menu);
@@ -255,10 +245,10 @@ namespace fusionhud::inspect {
             if (available) {
                 std::vector<hintbar::ExtraHint> hints;
                 if (g_scrapMode) {
-                    hints.push_back({KeyName(kModeKeyID), i18n::Text("$FusionHUD_ModifyItems", "Modify Items"), FUSIONUI_PAD_BACK, true, 0});
-                    hints.push_back({KeyName(kAllKeyID), i18n::Text("$FusionHUD_ScrapAllJunk", "Scrap All Junk"), FUSIONUI_PAD_Y, true, 1});
+                    hints.push_back({keybinds::KeyName(kModeKeyID), i18n::Text("$FusionHUD_ModifyItems", "Modify Items"), keybinds::Pad(kModeKeyID), true, 0});
+                    hints.push_back({keybinds::KeyName(kAllKeyID), i18n::Text("$FusionHUD_ScrapAllJunk", "Scrap All Junk"), keybinds::Pad(kAllKeyID), true, 1});
                 } else {
-                    hints.push_back({KeyName(kModeKeyID), i18n::Text("$FusionHUD_ScrapItems", "Scrap Items"), FUSIONUI_PAD_BACK, true, 0});
+                    hints.push_back({keybinds::KeyName(kModeKeyID), i18n::Text("$FusionHUD_ScrapItems", "Scrap Items"), keybinds::Pad(kModeKeyID), true, 0});
                 }
                 buttonbar::SetExtraHints(std::move(hints), [](int index) { index == 0 ? ToggleMode() : AskScrapAll(); }, kHintSlot);
                 g_hintsShown = true;
@@ -266,18 +256,6 @@ namespace fusionhud::inspect {
                 buttonbar::SetExtraHints({}, nullptr, kHintSlot);
             }
             g_available = available;
-        }
-
-        int HeldModifiers() {
-            const auto held = [](int vk) { return (::GetAsyncKeyState(vk) & 0x8000) != 0; };
-            return (held(VK_SHIFT) ? 1 : 0) | (held(VK_CONTROL) ? 2 : 0) | (held(VK_MENU) ? 4 : 0);
-        }
-
-        bool Pressed(const RE::ButtonEvent& event, const char* id, RE::BS_BUTTON_CODE pad) {
-            const auto [key, modifiers] = fusionui::keys::CurrentHotkey(kProvider, id);
-            if (event.device == RE::INPUT_DEVICE::kGamepad) return event.GetBSButtonCode() == pad;
-            return event.device == RE::INPUT_DEVICE::kKeyboard && key > 0 && key < 256 && static_cast<int>(event.idCode) == key &&
-                   (!modifiers || modifiers == HeldModifiers());
         }
 
         // View on a pad is free on the item list (the workbench list takes it on a mod list); Y is Rename, which the
@@ -288,8 +266,8 @@ namespace fusionhud::inspect {
                 if (!event || event->disabled || !event->QJustPressed() || !g_available || lists::typing::Active(lists::typing::Target::Workbench))
                     return;
                 void (*action)() = nullptr;
-                if (Pressed(*event, kModeKeyID, RE::BS_BUTTON_CODE::kBack)) action = [] { ToggleMode(); };
-                else if (g_scrapMode && Pressed(*event, kAllKeyID, RE::BS_BUTTON_CODE::kYButton)) action = [] { AskScrapAll(); };
+                if (keybinds::Is(*event, kModeKeyID)) action = [] { ToggleMode(); };
+                else if (g_scrapMode && keybinds::Is(*event, kAllKeyID)) action = [] { AskScrapAll(); };
                 if (!action) return;
                 const_cast<RE::ButtonEvent*>(event)->disabled = true;
                 F4SE::GetTaskInterface()->AddUITask(action);
@@ -307,14 +285,6 @@ namespace fusionhud::inspect {
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
-
-        void RegisterKey(const char* id, std::string label, int key, std::string when) {
-            fusionui::keys::RegisterHandledHotkey(kProvider, "Fusion HUD", {id, std::move(label), key}, [when = std::move(when)](fusionui::keys::Binding& binding) {
-                binding.trigger = "press";
-                binding.contexts = {"Workbench"};
-                binding.conditions = when;
-            });
-        }
     }
 
     void InstallWorkbenchScrap() {
@@ -331,10 +301,6 @@ namespace fusionhud::inspect {
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         workbenches::HookAdvance<Refresh>();
         inputhandlers::Register(&g_keys);
-        RegisterKey(kModeKeyID, i18n::Text("$FusionHUD_KeyScrapItems", "Scrap Items"), 'Z',
-                    i18n::Text("$FusionHUD_KeyScrapItemsWhen", "[Workbench] bScrapItems on; a weapons or armor bench's item list. Switches it to your junk and back."));
-        RegisterKey(kAllKeyID, i18n::Text("$FusionHUD_KeyScrapAllJunk", "Scrap All Junk"), 'T',
-                    i18n::Text("$FusionHUD_KeyScrapAllJunkWhen", "[Workbench] bScrapItems on; a bench's junk list (Scrap Items)."));
         spdlog::info("workbench scrap: Scrap Items (Z / View) and Scrap All Junk (T / Y) installed ([Workbench] bScrapItems)");
     }
 }

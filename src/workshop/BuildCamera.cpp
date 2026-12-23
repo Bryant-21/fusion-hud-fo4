@@ -6,7 +6,7 @@
 #include "workshop/core/CameraRules.h"
 #include "workshop/core/WorkshopRules.h"
 #include "hud/Settings.h"
-#include "pipboy/core/Keys.h"
+#include "hud/Keybinds.h"
 #include "fusionui/fo4/MenuRefs.h"
 
 #include <RE/B/BGSPrimitive.h>
@@ -60,7 +60,8 @@ CameraSession session;
 std::atomic<std::uint64_t> generation{};
 std::atomic<std::uint32_t> workshopID{};
 std::atomic_bool active{};
-std::atomic_uint32_t cameraKey{}, skyKey{}, controlsKey{};
+// Place Everywhere's on / off key, which the camera's keys leave to it.
+std::atomic_uint32_t placeTaken{};
 std::atomic_bool menuControls{};
 std::atomic_bool enabled{};
 std::atomic_bool fastToggles{true};
@@ -280,31 +281,42 @@ void Queue(bool overhead)
     });
 }
 
+bool CameraKey(const RE::ButtonEvent& button, const char* id)
+{
+    const auto taken = placeTaken.load();
+    return keybinds::Is(button, id) && !(taken && button.device == RE::INPUT_DEVICE::kKeyboard && static_cast<std::uint32_t>(button.idCode) == taken);
+}
+
+// Alt and Ctrl come as their left or right key too.
+bool HeldKey(const RE::ButtonEvent& button, const char* id)
+{
+    if (keybinds::Is(button, id)) return true;
+    if (button.device != RE::INPUT_DEVICE::kKeyboard) return false;
+    const auto key = keybinds::Key(id).first;
+    const auto code = static_cast<int>(button.idCode);
+    return (key == VK_MENU && (code == VK_LMENU || code == VK_RMENU)) || (key == VK_CONTROL && (code == VK_LCONTROL || code == VK_RCONTROL)) ||
+           (key == VK_SHIFT && (code == VK_LSHIFT || code == VK_RSHIFT));
+}
+
 bool ReadInput(const RE::InputEvent& event)
 {
     const auto* button = event.As<RE::ButtonEvent>();
     const auto code = button ? static_cast<std::uint32_t>(std::to_underlying(button->GetBSButtonCode())) : 0;
-    const bool fo76Camera = code == 'V' && Active();
-    const bool cameraButton = button && ((event.device == RE::INPUT_DEVICE::kKeyboard && (code == cameraKey || code == skyKey || fo76Camera)) ||
-                                         (event.device == RE::INPUT_DEVICE::kGamepad && code == 0x10020));
+    const bool fo76Camera = button && Active() && keybinds::Is(*button, "buildCameraAltKey");
+    const bool toggleKey = button && CameraKey(*button, "buildCameraKey"), skyKey = button && CameraKey(*button, "buildSkyCameraKey");
+    const bool cameraButton = toggleKey || skyKey || fo76Camera;
     // The build menu stays open under the console, so its keys (V among them) would be taken from the typing.
     if (Blocked()) {
         if (cameraButton && button->QJustPressed()) spdlog::info("workshop camera: key {:X} ignored; a menu is over the workshop", code);
         return false;
     }
     if (button) {
-        if (event.device == RE::INPUT_DEVICE::kKeyboard && (code == cameraKey || code == skyKey || fo76Camera)) {
-            if (button->QJustPressed()) Queue(code == skyKey && !fo76Camera);
+        // By default Back toggles the camera on a pad; R3 is the workshop's Build / Modify switch, so the overhead view is keyboard-only.
+        if (cameraButton) {
+            if (button->QJustPressed()) Queue(skyKey && !toggleKey && !fo76Camera);
             return true;
         }
-        // Back toggles the camera on a pad; R3 is the workshop's Build / Modify switch, so the overhead view is keyboard-only.
-        if (event.device == RE::INPUT_DEVICE::kGamepad && code == 0x10020) {
-            if (button->QJustPressed()) Queue(false);
-            return true;
-        }
-        if (active && Active() &&
-            ((event.device == RE::INPUT_DEVICE::kKeyboard && code == controlsKey) ||
-             (event.device == RE::INPUT_DEVICE::kGamepad && code == 0x10040))) {
+        if (active && Active() && CameraKey(*button, "buildCameraControlsKey")) {
             if (button->QJustPressed()) {
                 const auto id = workshopID.load();
                 const auto epoch = generation.load();
@@ -314,7 +326,7 @@ bool ReadInput(const RE::InputEvent& event)
         }
         // R3 has no workshop binding, so it maps to gameplay's Sneak, which this camera's movement lock disables; the
         // Build / Modify switch is taken here instead.
-        if (active && Active() && event.device == RE::INPUT_DEVICE::kGamepad && code == 0x10080) {
+        if (active && Active() && event.device == RE::INPUT_DEVICE::kGamepad && keybinds::Is(*button, "workshopModeKey")) {
             if (button->QReleased()) SwitchMode();
             return true;
         }
@@ -334,18 +346,11 @@ bool ReadInput(const RE::InputEvent& event)
                     }
                 }
             }
-            if (!held) {
-                switch (code) {
-                case VK_MENU: case VK_LMENU: case VK_RMENU: held = &input.up; break;
-                case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: held = &input.down; break;
-                }
-            }
-        } else if (event.device == RE::INPUT_DEVICE::kGamepad) {
-            switch (code) {
-            case 0x10008: held = &input.fast; break;
-            case 0x10001: held = &input.up; break;
-            case 0x10002: held = &input.down; break;
-            }
+        }
+        if (!held) {
+            if (HeldKey(*button, "buildCameraRiseKey")) held = &input.up;
+            else if (HeldKey(*button, "buildCameraFallKey")) held = &input.down;
+            else if (keybinds::Is(*button, "buildCameraFastKey")) held = &input.fast;
         }
         if (held) {
             *held = held == &input.fast ? FastAfter(input.fast, fastToggles, button->QPressed(), button->QJustPressed()) : button->QPressed();
@@ -377,7 +382,7 @@ void HandleMenuInput(RE::MenuControls* receiver, const RE::InputEvent* head)
         // With FO4's own menu up, View is the pad's only way out of the workshop.
         if (!enabled || workshopID == 0 || !Active()) {
             const auto* button = event->As<RE::ButtonEvent>();
-            if (button && button->QJustPressed() && Active() && event->device == RE::INPUT_DEVICE::kKeyboard && static_cast<std::uint32_t>(std::to_underlying(button->GetBSButtonCode())) == 'V')
+            if (button && button->QJustPressed() && Active() && event->device == RE::INPUT_DEVICE::kKeyboard && keybinds::Is(*button, "buildCameraAltKey"))
                 spdlog::info("workshop camera: V ignored; enabled={} workshop={:08X}", enabled.load(), workshopID.load());
             continue;
         }
@@ -385,6 +390,18 @@ void HandleMenuInput(RE::MenuControls* receiver, const RE::InputEvent* head)
             const_cast<RE::InputEvent*>(event)->handled = RE::InputEvent::HANDLED_RESULT::kStop;
     }
     originalMenuInput(receiver, head);
+}
+
+// Place Everywhere (place.dll) turns its mode on and off with [keys] main in its place.ini, F8 unless set there, and only
+// when [main] togglable is set; it reads the key before the game does, so a camera key on it would fire both.
+std::uint32_t PlaceEverywhereToggleKey()
+{
+    if (!GetModuleHandleW(L"place.dll")) return 0;
+    const auto ini = std::filesystem::absolute("Data/F4SE/Plugins/place.ini");
+    if (GetPrivateProfileIntW(L"main", L"togglable", 0, ini.c_str()) == 0) return 0;
+    wchar_t key[16]{};
+    GetPrivateProfileStringW(L"keys", L"main", L"0x77", key, static_cast<DWORD>(std::size(key)), ini.c_str());
+    return static_cast<std::uint32_t>(std::wcstoul(key, nullptr, 0));
 }
 
 class Watch final : public RE::BSTEventSink<RE::Workshop::WorkshopModeEvent>,
@@ -403,9 +420,10 @@ public:
             const auto config = settings::Effective();
             enabled = config->GetBool("Workshop", "bBuildCamera", true);
             fastToggles = config->GetBool("Workshop", "bBuildCameraFastToggle", true);
-            cameraKey = pipboy::keys::ParseKey(config->GetString("Workshop", "sBuildCameraKey", "119,0"));
-            skyKey = pipboy::keys::ParseKey(config->GetString("Workshop", "sBuildSkyCameraKey", "120,0"));
-            controlsKey = pipboy::keys::ParseKey(config->GetString("Workshop", "sBuildCameraControlsKey", "121,0"));
+            placeTaken = PlaceEverywhereToggleKey();
+            for (const auto* id : {"buildCameraKey", "buildSkyCameraKey", "buildCameraControlsKey"})
+                if (const auto key = static_cast<std::uint32_t>(keybinds::Key(id).first); placeTaken && key == placeTaken)
+                    spdlog::info("workshop camera: key {:X} is Place Everywhere's on / off key; the camera leaves it", key);
         }
         return RE::BSEventNotifyControl::kContinue;
     }

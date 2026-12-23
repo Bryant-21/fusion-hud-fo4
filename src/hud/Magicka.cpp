@@ -28,13 +28,16 @@ namespace fusionhud::magicka {
             return rules::Reading{player->GetActorValue(info),
                                   player->GetPermanentActorValue(info) + player->GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, info)};
         }
+
+        std::optional<rules::Reading> ReadingOf(RE::PlayerCharacter* player, const FUSIONHUD_Magicka& merged) {
+            return rules::ReadingOf(merged, merged.set & FUSIONHUD_MAGICKA_ACTOR_VALUE ? ActorReading(player, merged.actorValue) : std::nullopt);
+        }
     }
 
     void Sample(RE::PlayerCharacter* player, std::string_view setting) {
         const auto merged = rules::Merge(providers::Snapshot());
         Sampled next;
-        const auto reading = rules::ReadingOf(merged, merged.set & FUSIONHUD_MAGICKA_ACTOR_VALUE ? ActorReading(player, merged.actorValue)
-                                                                                               : std::nullopt);
+        const auto reading = ReadingOf(player, merged);
         next.shown = reading && rules::Enabled(rules::ParseSetting(setting), merged);
         if (reading) {
             next.fill = rules::Fill(*reading);
@@ -66,6 +69,13 @@ namespace fusionhud::magicka {
                                             .pulse = presenter.Pulse(), .flashOpacity = presenter.FlashOpacity(), .alpha = presenter.Alpha()};
         if (now.color) bar.color = IM_COL32(*now.color >> 16 & 0xFF, *now.color >> 8 & 0xFF, *now.color & 0xFF, 255);
         return bar;
+    }
+
+    std::optional<std::string> Readout(RE::PlayerCharacter* player) {
+        const auto merged = rules::Merge(providers::Snapshot());
+        const auto reading = ReadingOf(player, merged);
+        if (!reading || !rules::Enabled(rules::Setting::Auto, merged)) return std::nullopt;
+        return rules::ReadoutText(merged.set & FUSIONHUD_MAGICKA_LABEL ? merged.label : nullptr, *reading);
     }
 
     void Clear() {

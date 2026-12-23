@@ -20,6 +20,7 @@
 #include "hud/Client.h"
 #include "hud/HintKeys.h"
 #include "hud/InputHandlers.h"
+#include "hud/Keybinds.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
 #include "hud/Style.h"
@@ -435,11 +436,6 @@ namespace fusionhud::inspect {
             return key;
         }
 
-        FUSIONHUD_InspectSubject Subject(RE::ExamineMenu& menu) {
-            return {sizeof(FUSIONHUD_InspectSubject), &menu, menu.GetCurrentObj(), menu.GetItemExtraDataList(), !menu.inspectMode,
-                    nullptr, 0, 0, 1};
-        }
-
         // AP cost and charge rows compare through the engine's own thresholds; AP cost and charge time reverse the
         // arguments because lower is better.
         void RateDerivedRows(Card& card) {
@@ -460,7 +456,10 @@ namespace fusionhud::inspect {
             for (const auto* name : kStockElements) {
                 if (!visible && !menu.inspectMode && std::string_view{name} != "ItemCardList_mc") continue;
                 Value element;
-                if (menu.menuObj.GetMember(name, &element) && element.IsDisplayObject()) element.SetMember("visible", Value{visible});
+                if (!menu.menuObj.GetMember(name, &element) || !element.IsDisplayObject()) continue;
+                // The stock hint bar shows itself only while it holds hints; shown empty, its two brackets draw as a small box.
+                if (visible && std::string_view{name} == "ButtonHintBar_mc") element.Invoke("SetIsDirty");
+                else element.SetMember("visible", Value{visible});
             }
         }
 
@@ -519,7 +518,7 @@ namespace fusionhud::inspect {
             }
             g_benchLock = true;
             const auto label = itemlocks::Locked(stack->object, stack->extra) ? lists::Text("$FusionHUD_Unlock", "Unlock") : lists::Text("$FusionHUD_Lock", "Lock");
-            buttonbar::SetExtraHints({{itemlocks::LockKeyName(), label, FUSIONUI_PAD_RS, true, 0}},
+            buttonbar::SetExtraHints({{itemlocks::LockKeyName(), label, keybinds::Pad("lockItemKey"), true, 0}},
                                      [](int) { F4SE::GetTaskInterface()->AddUITask([] { ToggleLock(); }); });
         }
 
@@ -809,6 +808,11 @@ namespace fusionhud::inspect {
                 g_letters.Sample({});
                 return;
             }
+            // The bench's CURRENT MODS card would show round a provider's repair window.
+            if (!menu.inspectMode && workbenches::IsExamineMenu(menu) && repair::Showing()) {
+                Hide(&menu);
+                return;
+            }
             auto* object = menu.GetCurrentObj();
             if (!CardItem(menu, object)) {
                 Hide(&menu);
@@ -888,12 +892,12 @@ namespace fusionhud::inspect {
             }
             std::vector<pull::InspectHint> extraHints;
             if (const auto stack = menu.inspectMode && itemlocks::Installed() ? itemlocks::ExamineStack(menu) : std::nullopt)
-                extraHints.push_back({.provider = "FusionHUD", .id = "lock", .key = itemlocks::LockKeyName(), .gamepad = "Xenon_R3",
+                extraHints.push_back({.provider = "FusionHUD", .id = "lock", .key = itemlocks::LockKeyName(), .gamepad = std::string(keybinds::PadName("lockItemKey")),
                                       .label = itemlocks::Locked(stack->object, stack->extra) ? lists::Text("$FusionHUD_Unlock", "Unlock")
                                                                                               : lists::Text("$FusionHUD_Lock", "Lock"),
                                       .enabled = true});
             if (rename::CanRename(menu))
-                extraHints.push_back({.provider = "FusionHUD", .id = "rename", .key = "V", .gamepad = "Xenon_Y",
+                extraHints.push_back({.provider = "FusionHUD", .id = "rename", .key = keybinds::KeyName("renameItemKey"), .gamepad = std::string(keybinds::PadName("renameItemKey")),
                                       .label = lists::Text("$RENAME", "Rename"), .enabled = true});
             BenchLockHint(blocked ? nullptr : &menu);
             auto provided = std::move(frame.hints);
@@ -1047,6 +1051,11 @@ namespace fusionhud::inspect {
             }
         };
 
+    }
+
+    FUSIONHUD_InspectSubject Subject(RE::ExamineMenu& menu) {
+        return {sizeof(FUSIONHUD_InspectSubject), &menu, menu.GetCurrentObj(), menu.GetItemExtraDataList(), !menu.inspectMode,
+                nullptr, 0, 0, 1};
     }
 
     fusionui::screens::Item StackCard(const Value& cardInfo, const FUSIONHUD_InspectSubject& subject, std::string_view title, int count, float& threshold) {

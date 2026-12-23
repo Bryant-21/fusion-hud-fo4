@@ -23,9 +23,9 @@ namespace fusionhud::pipboy::scaleform {
     }
 
     // BSScaleformManager::InitMovieViewport takes a fifth `bool` on AE that clamps the viewport to 16:9 on wider screens;
-    // OG takes four. CommonLib's LoadMovieEx passes four, leaving AE's flag as stack garbage.
+    // OG and NG take four. CommonLib's LoadMovieEx passes four, leaving AE's flag as stack garbage.
     inline void InitMovieViewport(RE::BSScaleformManager& manager, Scaleform::GFx::Movie& movie) {
-        if (REX::FModule::IsRuntimeOG()) {
+        if (REX::FModule::IsRuntimeOG() || REX::FModule::IsRuntimeNG()) {
             static REL::Relocation<void (*)(RE::BSScaleformManager*, Scaleform::GFx::Movie&, float, float)> og{
                 RE::ID::BSScaleformManager::InitMovieViewport};
             og(&manager, movie, 1.0F, 1.0F);

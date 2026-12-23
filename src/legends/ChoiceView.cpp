@@ -7,6 +7,8 @@
 #include "repair/core/RepairRules.h"
 #include "legends/ChoiceView.h"
 #include "fusionui/FusionUI.h"
+#include "fusionui/UiColors.h"
+#include "hud/Keybinds.h"
 #include "hud/UiText.h"
 #include "messagebox/core/MessageBox.h"
 #include "styles/common/MenuParts.h"
@@ -18,6 +20,7 @@
 namespace fusionhud::legends::view {
 using namespace menuparts;
 using fusionui::fo4::Hint;
+namespace keybinds = fusionhud::keybinds;
 
 namespace {
 // A list's scroll position as a thumb on a thin rule down its left side (list_box.xml lb_scrollbar).
@@ -131,7 +134,7 @@ Input Draw(const Screen& screen, int& selected, std::span<const Hint> hints, boo
     input.accept = input.accept || nav.accept;
     input.cancel = nav.cancel;
     input.dx = nav.dx;
-    input.next = ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false);
+    input.next = keybinds::ImPressed("choiceNextKey");
     return input;
 }
 
@@ -152,7 +155,8 @@ void ServiceInventory(const repair::Frame& frame, repair::ServiceList& state, in
     std::array<bool, 4> enabled{true};
     for (const auto& row : frame.rows) enabled[row.category] = true;
     if (!enabled[state.tab]) state.tab = 0;
-    const int tab = fo76 ? fusionui::fo76::TabBar(frame.tabs, state.tab, enabled, "C)", "V)", {ImGuiKey_C, ImGuiKey_V, FUSIONUI_PAD_LB, FUSIONUI_PAD_RB})
+    const int tab = fo76 ? fusionui::fo76::TabBar(frame.tabs, state.tab, enabled, keybinds::KeyName("serviceTabPrevKey") + ")", keybinds::KeyName("serviceTabNextKey") + ")",
+                                                {keybinds::ImKey("serviceTabPrevKey"), keybinds::ImKey("serviceTabNextKey"), keybinds::Pad("serviceTabPrevKey"), keybinds::Pad("serviceTabNextKey")})
                          : ui::TabBar(frame.tabs, state.tab, enabled);
     if (armed && tab >= 0) {
         state.tab = tab;
@@ -204,7 +208,7 @@ void ServiceInventory(const repair::Frame& frame, repair::ServiceList& state, in
         const auto page = state.page + 1;
         panel.pager = std::vformat(i18n::Text("$FusionHUD_ColumnsPage", "Columns {}/{} >"), std::make_format_args(page, pages));
     }
-    if (const auto total = lists::TotalWeight(stats)) {
+    if (const auto total = options.shownWeight ? lists::TotalWeight(stats) : std::nullopt) {
         const auto weight = lists::Cell({.weight = *total, .count = 1}, lists::Sort::Weight);
         panel.footnote = std::vformat(i18n::Text("$FusionHUD_ShownWeight", "SHOWN WT {}"), std::make_format_args(weight));
     }
@@ -327,7 +331,7 @@ Input DrawService(const fusionhud::repair::Frame& frame, fusionhud::repair::Serv
             if (row.item.locked) name = "[L] " + name;
             Text(listX + 7, TextTop(y, box.height, 16, false), 16, name, color, Align::Left, false, barX - listX - 15);
             meter(barX, y + 6, barW, 13, row.condition, row.threshold, color);
-            const auto priceInk = row.insufficient && i != cursor ? IM_COL32(255, 140, 100, 255) : color;
+            const auto priceInk = row.insufficient && i != cursor ? fusionui::uicolors::Color(fusionui::uicolors::Role::Warning, IM_COL32(255, 140, 100, 255)) : color;
             Text(end - 22, TextTop(y, box.height, 16, true), 16, row.price, priceInk, Align::Right, true, 54);
             cap(end - 10, y + 12, priceInk);
         }
@@ -474,7 +478,7 @@ Input DrawChoice(const Screen& screen, int& selected, std::span<const Hint> hint
     input.accept = input.accept || nav.accept;
     input.cancel = nav.cancel;
     input.dx = nav.dx;
-    input.next = ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false);
+    input.next = keybinds::ImPressed("choiceNextKey");
     return input;
 }
 
@@ -526,9 +530,10 @@ AllocateInput DrawAllocate(const AllocateScreen& screen, int& selected, bool arm
     ScrollRule(at.listX - 8, at.listTop, static_cast<float>(at.visible) * pitch, first, at.visible, count, ink);
 
     const auto reset = fusionhud::i18n::Text("$FusionHUD_Reset", "Reset"), close = fusionhud::i18n::Text("$FusionHUD_Close", "Close");
+    const auto resetKey = keybinds::KeyName("choiceResetKey"), nextKey = keybinds::KeyName("choiceNextKey");
     const std::array<Hint, 3> hints{{
-        {FUSIONUI_PAD_Y, "T", reset.c_str(), screen.canReset},
-        {FUSIONUI_PAD_X, "R", screen.continueLabel.c_str(), screen.canContinue},
+        {keybinds::Pad("choiceResetKey"), resetKey.c_str(), reset.c_str(), screen.canReset},
+        {keybinds::Pad("choiceNextKey"), nextKey.c_str(), screen.continueLabel.c_str(), screen.canContinue},
         {FUSIONUI_PAD_B, "Tab", close.c_str()},
     }};
     const int hint = ScreenHints(hints, ink, armed);
@@ -542,9 +547,9 @@ AllocateInput DrawAllocate(const AllocateScreen& screen, int& selected, bool arm
             input.delta = nav.dx > 0 ? 1 : -1;
         }
     }
-    input.next = screen.canContinue && (hint == 1 || nav.accept || ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false));
+    input.next = screen.canContinue && (hint == 1 || nav.accept || keybinds::ImPressed("choiceNextKey"));
     input.cancel = hint == 2 || nav.cancel;
-    input.reset = screen.canReset && (hint == 0 || ImGui::IsKeyPressed(ImGuiKey_T, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false));
+    input.reset = screen.canReset && (hint == 0 || keybinds::ImPressed("choiceResetKey"));
     return input;
 }
 }
