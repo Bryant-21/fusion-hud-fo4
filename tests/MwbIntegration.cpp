@@ -10,6 +10,8 @@ int main() {
     using namespace fusionui::screens::hud;
     for (int n = 2; n <= 64; ++n) {
         for (int slot = 0; slot < n; ++slot) {
+            assert(radial::Step(slot, 1, n) == (slot + 1) % n);
+            assert(radial::Step(slot, -1, n) == (slot + n - 1) % n);
             const auto angle = radial::Angle(slot, n);
             const float x = std::cos(angle), y = std::sin(angle);
             assert(radial::Sector(x * 199.5F, y * 199.5F, 147.F, n) == slot);

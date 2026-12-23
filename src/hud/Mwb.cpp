@@ -7,6 +7,7 @@
 #include "inspect/core/Card.h"
 #include "fusionframework/Translations.h"
 #include "fusionui/Icons.h"
+#include "fusionui/fo76/Theme.h"
 #include "hud/MwbCounts.h"
 #include "hud/ItemIcons.h"
 #include "hud/Settings.h"
@@ -144,10 +145,10 @@ struct Wheel final : fusionui::Client {
         namespace art = fusionui::fo76::wheel::art;
         namespace draw = fusionui::fo76::hud::draw;
         namespace fo4 = fusionui::fo4;
-        namespace cw = fusionui::core::wheel;
         namespace theme = fusionui::fo76::theme;
         const fusionui::screens::wheel::Palette palette;
         const auto ink = theme::Hud(palette.ink), accent = theme::Hud(palette.accent);
+        const fusionui::screens::wheel::Palette colors{ink, accent};
         fo4::hud::Begin("##MWB-ammunition", fo4::kFo76Stage);
         art::Disk(1.F);
         age += frame.deltaSeconds;
@@ -160,26 +161,27 @@ struct Wheel final : fusionui::Client {
             const bool hot = selected == i;
             item.age = selected != previous && (hot || previous == i) ? 0.F : item.age + frame.deltaSeconds;
             const float theta = radial::Angle(i, count);
-            const auto bg = art::Alpha(art::Backer(), alpha);
-            art::Wedge(theta, art::kWedgeIn, art::kWedgeOut, h0, h1, bg, bg);
-            art::Highlight(theta, h0, h1, accent, cw::HighlightAlpha(hot, item.age) * alpha);
-            const float dx = std::cos(theta), dy = std::sin(theta);
-            const auto pose = cw::IconPoseAt(hot, item.age);
+            if (item.slot.equipped)
+                fo4::Canvas()->AddCircleFilled(art::Polar(art::kWedgeOut + 10.F, theta), fo4::Px(3.5F), accent, 16);
             const float box = std::min(art::kIconBox, art::kIconR * half * 1.4F);
-            art::ItemArt(item.slot, art::kCx + art::kIconR * dx, art::kCy + art::kIconR * dy, box,
-                         art::Scale(item.slot.tint ? item.slot.tint : ink, pose.brightness), accent, pose.glow, alpha);
-            const auto text = item.slot.equipped ? "[" + item.count + "]" : item.count;
-            const float cap = art::kHotkeyCap * std::min(1.F, art::kHotkeyR * half * 1.7F / std::max(1.F, draw::CapsWidth(art::kHotkeyCap, text, true)));
-            draw::FilteredCaps(fusionui::fo76::kTextShadow, art::kCx + art::kHotkeyR * dx, art::kCy + art::kHotkeyR * dy - cap/2,
-                               cap, text, item.slot.equipped ? accent : ink, alpha, true, fo4::Align::Center);
+            art::FavoriteSlot(item.slot, theta, hot, item.age, colors, alpha, h0, h1, box);
         }
         previous = selected;
         const auto& item = items[selected];
         fo4::Canvas()->AddCircleFilled(fo4::Stage(art::kDiscX, art::kDiscY), fo4::Px(art::kDiscR), art::Alpha(art::Backer(), .5F), 96);
-        art::ItemArt(item.slot, art::kDiscX, art::kDiscY, 115, item.slot.tint ? item.slot.tint : ink, accent, 0, alpha);
+        art::CenterArt(item.slot, colors, alpha);
+        draw::Box(885.9F, 625.6F, 1037.3F, 648.6F, art::Alpha(art::Backer(), .3F * alpha));
+        draw::FilteredCaps(fusionui::fo76::kTextShadow, 892.4F, 633.5F, 9.5F,
+                           Text("$FusionHUD_MwbQuantity", "Quantity"), ink, alpha);
+        draw::FilteredCaps(fusionui::fo76::kTextShadow, 1030.F, 631.F, 12.F, item.count, accent, alpha, true, fo4::Align::Right);
         const float title = 32.7F * std::min(1.F, 900.F / std::max(1.F, draw::CapsWidth(32.7F, item.slot.name, true)));
         draw::Caps(960, 836, title, item.slot.name, accent, true, fo4::Align::Center, 0, draw::kDrop);
         draw::Caps(960, 885, 18.5F, item.damage, ink, true, fo4::Align::Center, 0, draw::kDrop);
+        auto* canvas = fo4::Canvas();
+        const int first = canvas->VtxBuffer.Size;
+        fusionui::fo76::CornerPlate(Text("$FusionHUD_MwbAmmoSwitch", "Ammo Switch"));
+        for (int i = first; i < canvas->VtxBuffer.Size; ++i)
+            canvas->VtxBuffer[i].col = art::Alpha(canvas->VtxBuffer[i].col, alpha);
         const auto select = toggle ? Text("$FusionHUD_MwbConfirm", "Select") : Text("$FusionHUD_MwbRelease", "Release to select");
         const auto cancel = Text("$FusionHUD_MwbCancel", "Cancel");
         const fo4::Hint hints[]{{FUSIONUI_PAD_A, "Space", select.c_str()}, {FUSIONUI_PAD_B, "Tab", cancel.c_str()}};
