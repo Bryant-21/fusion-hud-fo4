@@ -361,12 +361,12 @@ namespace fusionhud::inspect {
         }
 
         // At the workbench `weapon` is the previewed mod set and `compareWeapon` the item as it was.
-        void ReadFacts(RE::ExamineMenu& menu, RE::TESBoundObject& object, CardInput& input) {
+        void ReadFacts(RE::ExamineMenu& menu, RE::TESBoundObject& object, CardInput& input, const RE::TBO_InstanceData* preview) {
             ReadFacts(object, menu.GetItemExtraDataList(), input);
             auto* weapon = object.As<RE::TESObjectWEAP>();
             // GetItemExtraDataList is the inventory stack, not the preview the engine's rows describe.
             if (!weapon || menu.inspectMode || workbenches::IsRecipeBench(menu)) return;
-            if (auto preview = ModdedStats(*weapon, menu.GetObjectInstanceExtra())) input.weapon = preview;
+            if (preview) input.weapon = StatsOf(*weapon, *static_cast<const RE::TESObjectWEAP::InstanceData*>(preview));
             input.compareWeapon = ModdedStats(*weapon, menu.GetInitialObjectInstanceExtra());
         }
 
@@ -845,7 +845,15 @@ namespace fusionhud::inspect {
                 g_nextCardCheck = now + std::chrono::milliseconds(250);
                 auto rows = ReadRows(info);
                 auto mods = ReadMods(menu.menuObj);
-                auto extra = pull::InspectItemOf(subject);
+                RE::BSTSmartPointer<RE::TBO_InstanceData> preview;
+                auto cardSubject = subject;
+                if (subject.workbench && !workbenches::IsRecipeBench(menu)) {
+                    if (auto* weapon = object->As<RE::TESObjectWEAP>()) {
+                        if (auto* mods = menu.GetObjectInstanceExtra()) mods->CreateBaseInstanceData(*weapon, preview);
+                        cardSubject.previewInstance = preview.get();
+                    }
+                }
+                auto extra = pull::InspectItemOf(cardSubject);
                 const bool deltas = !menu.inspectMode && AdvancedModDescriptions();
                 auto signature = std::format("{:016x}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}", SourceSignature(title, rows, mods), previewKey,
                                              menu.inspectMode, static_cast<int>(*menu.inspectModeState), extra.stars,
@@ -863,7 +871,7 @@ namespace fusionhud::inspect {
                     auto label = pull::LabelOf(title);
                     label.text = itemsorter::Of(nullptr, label.text).name;
                     CardInput input{.title = label.text, .rows = std::move(rows), .modNames = std::move(mods)};
-                    ReadFacts(menu, *object, input);
+                    ReadFacts(menu, *object, input, preview.get());
                     input.stars = itemmark::Merge(label.stars, false, extra.stars, false).stars;
                     for (auto& effect : extra.effects) input.effects.push_back({std::move(effect.name), std::move(effect.text), effect.stars});
                     if (extra.condition) input.condition = *extra.condition;

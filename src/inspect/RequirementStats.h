@@ -24,7 +24,9 @@ namespace fusionhud::inspect {
                 row.value += cell.text;
                 if (cell.unmet) row.value += " (!)";
 #if __has_include("fusionui/screens/RequirementCells.h")
-                const auto runs = cell.icon.empty() || cell.value.empty() ? itemicons::Runs{} : itemicons::Find(cell.icon, 64).runs;
+                auto runs = cell.icon.empty() || cell.value.empty() ? itemicons::Runs{} : itemicons::Find(cell.icon, 64).runs;
+                if (runs.empty() && !cell.value.empty() && !cell.fallbackIcon.empty())
+                    runs = itemicons::Find(cell.fallbackIcon, 64).runs;
                 valid = valid && fusionui::requirements::Append(encoded, runs.empty() ? cell.text : cell.value, cell.unmet, runs);
 #endif
             }
