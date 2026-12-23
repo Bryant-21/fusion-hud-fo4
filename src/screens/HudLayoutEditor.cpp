@@ -140,7 +140,12 @@ namespace fusionui::screens::hudlayout {
         fusionhud::dialogue::history::Scroll scroll;
         fusionhud::dialogue::DrawHistory(s.history, scroll, std::nullopt);
         fusionhud::dialogue::Draw(dialogue, 0, std::nullopt);
-        fusionhud::menuparts::HudHintBar(s.hints);
+        const auto talk = fusionhud::i18n::Text("$FusionHUD_PreviewTalk", "Talk");
+        const auto transfer = fusionhud::i18n::Text("$FusionHUD_PreviewTransfer", "Transfer");
+        const auto inventory = fusionhud::i18n::Text("$FusionHUD_PreviewInventory", "Inventory");
+        const std::vector<fusionui::fo4::Hint> hints{{FUSIONUI_PAD_A, "E", talk.c_str()}, {FUSIONUI_PAD_X, "R", transfer.c_str()},
+                                                    {FUSIONUI_PAD_Y, "Q", inventory.c_str()}};
+        fusionhud::menuparts::HudHintBar(hints);
         MagickaBar(s.magicka, palette, 1);
         HealthGroup(s.health, palette, 1);
         RightGroup(s.right, palette, 1);
