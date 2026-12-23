@@ -4,6 +4,7 @@
 #include "lists/Typing.h"
 #include "fusionui/screens/ConditionCards.h"
 #include "inspect/Inspect.h"
+#include "inspect/RequirementStats.h"
 #include "inspect/GameCursor.h"
 #include "inspect/Rename.h"
 #include "inspect/Workbenches.h"
@@ -360,12 +361,12 @@ namespace fusionhud::inspect {
         }
 
         // At the workbench `weapon` is the previewed mod set and `compareWeapon` the item as it was.
-        void ReadFacts(RE::ExamineMenu& menu, RE::TESBoundObject& object, CardInput& input) {
+        void ReadFacts(RE::ExamineMenu& menu, RE::TESBoundObject& object, CardInput& input, const RE::TBO_InstanceData* preview) {
             ReadFacts(object, menu.GetItemExtraDataList(), input);
             auto* weapon = object.As<RE::TESObjectWEAP>();
             // GetItemExtraDataList is the inventory stack, not the preview the engine's rows describe.
             if (!weapon || menu.inspectMode || workbenches::IsRecipeBench(menu)) return;
-            if (auto preview = ModdedStats(*weapon, menu.GetObjectInstanceExtra())) input.weapon = preview;
+            if (preview) input.weapon = StatsOf(*weapon, *static_cast<const RE::TESObjectWEAP::InstanceData*>(preview));
             input.compareWeapon = ModdedStats(*weapon, menu.GetInitialObjectInstanceExtra());
         }
 
@@ -844,13 +845,25 @@ namespace fusionhud::inspect {
                 g_nextCardCheck = now + std::chrono::milliseconds(250);
                 auto rows = ReadRows(info);
                 auto mods = ReadMods(menu.menuObj);
-                auto extra = pull::InspectItemOf(subject);
+                RE::BSTSmartPointer<RE::TBO_InstanceData> preview;
+                auto cardSubject = subject;
+                if (subject.workbench && !workbenches::IsRecipeBench(menu)) {
+                    if (auto* weapon = object->As<RE::TESObjectWEAP>()) {
+                        if (auto* mods = menu.GetObjectInstanceExtra()) mods->CreateBaseInstanceData(*weapon, preview);
+                        cardSubject.previewInstance = preview.get();
+                    }
+                }
+                auto extra = pull::InspectItemOf(cardSubject);
                 const bool deltas = !menu.inspectMode && AdvancedModDescriptions();
                 auto signature = std::format("{:016x}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}", SourceSignature(title, rows, mods), previewKey,
                                              menu.inspectMode, static_cast<int>(*menu.inspectModeState), extra.stars,
                                              extra.condition.value_or(-1.0F), extra.setItem, extra.setActive, extra.chargeScale,
                                              extra.effects.size(), extra.unique, deltas);
                 for (const auto& effect : extra.effects) signature += std::format("\n{}\t{}\t{}", effect.stars, effect.name, effect.text);
+                auto requirements = RequirementStats(extra.requirements);
+                for (const auto& row : requirements)
+                    signature += std::format("\n{}:{}{}:{}{}:{}", row.label.size(), row.label, row.value.size(), row.value,
+                                             row.valueIcon.size(), row.valueIcon);
                 if (signature != g_signature || g_threshold != extra.conditionThreshold) {
                     g_signature = std::move(signature);
                     if (!menu.inspectMode && workbenches::IsRecipeBench(menu)) ClearComparison(rows);
@@ -858,7 +871,7 @@ namespace fusionhud::inspect {
                     auto label = pull::LabelOf(title);
                     label.text = itemsorter::Of(nullptr, label.text).name;
                     CardInput input{.title = label.text, .rows = std::move(rows), .modNames = std::move(mods)};
-                    ReadFacts(menu, *object, input);
+                    ReadFacts(menu, *object, input, preview.get());
                     input.stars = itemmark::Merge(label.stars, false, extra.stars, false).stars;
                     for (auto& effect : extra.effects) input.effects.push_back({std::move(effect.name), std::move(effect.text), effect.stars});
                     if (extra.condition) input.condition = *extra.condition;
@@ -873,6 +886,7 @@ namespace fusionhud::inspect {
                     item.name = label.text;
                     item.unique = label.unique || extra.unique;
                     ApplyCard(item, card, Translate, deltas);
+                    PrependRequirements(item, std::move(requirements));
                     if (item.mods.empty())
                         if (auto [header, text] = Grant(*object); !text.empty()) {
                             item.typeLine = std::move(header);
@@ -1081,6 +1095,7 @@ namespace fusionhud::inspect {
         item.name = label.text;
         item.unique = label.unique || extra.unique;
         ApplyCard(item, card, [](std::string_view key) { return fusionframework::translations::Translate(key); });
+        PrependRequirements(item, RequirementStats(extra.requirements));
         return item;
     }
 

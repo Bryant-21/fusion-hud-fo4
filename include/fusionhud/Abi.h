@@ -772,6 +772,25 @@ typedef struct FUSIONHUD_RepairFrame {
 
 /* ---- Inspect card (UI thread: ExamineMenu's frame) ---- */
 
+/* Optional inspectItem output for inspect, workbench, container and barter cards. Each provider
+   may submit one localized row, in provider order. The host copies all strings during add.
+   Check FUSIONHUD_HAS on requirementSink and the tag before dereferencing it. If unavailable
+   or add returns zero, the provider may supply an ordinary effect instead. */
+#define FUSIONHUD_REQUIREMENT_ROWS_V1 UINT64_C(0x4655484452455101)
+typedef struct FUSIONHUD_RequirementCell {
+    uint32_t size;
+    const char* text;         /* Required fallback, e.g. "Strength 6". */
+    const char* value;        /* Compact value beside the icon, e.g. "6". */
+    const char* icon;         /* Optional HUD key, e.g. "fhg:fist". */
+    int32_t unmet;            /* Nonzero uses the negative colour. */
+    const char* fallbackIcon; /* Optional second key if icon has no runs. */
+} FUSIONHUD_RequirementCell;
+typedef struct FUSIONHUD_RequirementSink {
+    void* host;
+    int32_t (*add)(void* host, const char* label, const FUSIONHUD_RequirementCell* first,
+                   const FUSIONHUD_RequirementCell* second);  /* second may be NULL */
+} FUSIONHUD_RequirementSink;
+
 /* The item on Fusion HUD's inspect / workbench card. `menu` is RE::ExamineMenu*, `object` its current
    RE::TESBoundObject*, `extra` the inventory stack's RE::ExtraDataList* (NULL for none). `workbench` != 0: the
    workbench stats card, which previews the menu's current mod set. The transfer window's card (`transfer` != 0) has
@@ -786,6 +805,9 @@ typedef struct FUSIONHUD_InspectSubject {
     uint32_t stackIndex;
     int32_t transfer;
     int32_t workbenchHints; /* != 0: this host draws hints with FUSIONHUD_InspectHint::workbench set; an older one has no field */
+    uint64_t requirementTag;
+    const FUSIONHUD_RequirementSink* requirementSink; /* borrowed during inspectItem only */
+    const void* previewInstance; /* Borrowed RE::TBO_InstanceData* during inspectItem for weapon mod previews, otherwise NULL. */
 } FUSIONHUD_InspectSubject;
 
 /* An effect line over the card (legendary effects). Lines sort by stars, keeping provider order within a tier. A
