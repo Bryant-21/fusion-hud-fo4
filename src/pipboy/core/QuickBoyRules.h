@@ -193,6 +193,8 @@ struct State {
     std::atomic<bool> quick{};
     std::atomic<bool> raising{};
     bool queued{};
+    // The rising arm drops FO4's close, so one asked for meanwhile waits until it is up.
+    bool closeQueued{};
     std::atomic<std::uint64_t> generation{};
     bool equipmentQueued{};
     bool loadingHolotape{};
@@ -218,7 +220,7 @@ struct State {
 
     void Reset()
     {
-        quick = raising = queued = equipmentQueued = false;
+        quick = raising = queued = closeQueued = equipmentQueued = false;
         ++generation;
     }
 };

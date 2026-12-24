@@ -124,10 +124,10 @@ struct FusionPapyrus_MenuXml
 };
 
 namespace fusionpapyrus::providers {
-// FusionPapyrus_Release3() packs major << 20 | minor << 10 | patch (FUSION_PACK_VERSION). Keep equal to xmake.lua.
-inline constexpr std::uint32_t kVersion = (3U << 20) | (0U << 10) | 0U;
+// FusionPapyrus_Release4() packs major << 20 | minor << 10 | patch (FUSION_PACK_VERSION). Keep equal to xmake.lua.
+inline constexpr std::uint32_t kVersion = (4U << 20) | (0U << 10) | 0U;
 // For fusionframework::require::Check: {"FusionPapyrus.dll", kVersionExport, "Fusion Papyrus", kVersion}.
-inline constexpr auto kVersionExport = "FusionPapyrus_Release3";
+inline constexpr auto kVersionExport = "FusionPapyrus_Release4";
 
 inline constexpr auto kStash = "Stash";
 inline constexpr auto kCondition = "Condition";

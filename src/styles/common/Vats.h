@@ -44,6 +44,7 @@ namespace fusionhud::vats {
         bool hintShown = true;
         float breath = 1.0F;
         float zoom = 0.0F;
+        bool hudAp = false;  // the HUD's AP bar is up, and holding the breath spends AP
     };
     void DrawScope(const Scope& scope);
 }

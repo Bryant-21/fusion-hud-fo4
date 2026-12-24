@@ -94,7 +94,7 @@ xmake build FusionHUD
 - Fallout 4 Old Gen 1.10.163, Next Gen 1.10.984 or the latest Anniversary Edition (1.11.x). 1.10.980 is not
   supported.
 - F4SE and Address Library, for your version of the game.
-- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) 3.1.0 or later.
+- [Fusion Framework](https://github.com/Bryant-21/fusion-framework-fo4) 4.0.0 or later.
 
 ## License
 

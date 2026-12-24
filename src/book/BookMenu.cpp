@@ -194,7 +194,10 @@ namespace fusionhud::book {
 
         void Release(RE::IMenu* menu) {
             fusionui::Close(g_reader);
-            if (menu) CullBook(*menu, false);
+            if (menu) {
+                CullBook(*menu, false);
+                menu->menuFlags.reset(RE::UI_MENU_FLAGS::kUsesCursor);
+            }
             buttonbar::OwnHints(kMenu, false);
             g_opener = {};
         }
@@ -257,6 +260,9 @@ namespace fusionhud::book {
                 return;
             }
             CullBook(menu, true);
+            // The game takes "a cursor is up" from the topmost menu, and BookMenu lies over FusionUI's. With no cursor up it
+            // holds the mouse in the middle half of the screen.
+            menu.menuFlags.set(RE::UI_MENU_FLAGS::kUsesCursor);
             buttonbar::OwnHints(kMenu, true);
             if (g_opener.Step(g_reader) == Opener::State::Failed) {
                 spdlog::warn("book: FusionUI could not open the reader; using the stock book");

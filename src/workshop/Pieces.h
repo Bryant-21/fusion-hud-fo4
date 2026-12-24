@@ -36,7 +36,7 @@ namespace fusionhud::workshop::modify {
         return {.path = entry.path, .recipe = recipe, .object = FormOf(entry.object), .label = entry.label,
                 .placementSupported = entry.placementSupported};
     }
-    inline std::uint32_t AvailableCount(const CatalogEntry& entry) { return engine::AvailableCount(EngineEntry(entry), Workbench()); }
+    inline std::uint32_t AvailableCount(const CatalogEntry& entry) { return engine::AvailableCount(EngineEntry(entry)); }
     inline bool SelectRecipe(const CatalogEntry& entry) { return engine::SelectRecipe(EngineEntry(entry), false); }
     inline bool StageReplacement(const CatalogEntry& entry) { return engine::StageReplacement(EngineEntry(entry)); }
     inline std::vector<std::pair<std::string, std::uint32_t>> RecipeCosts(const CatalogEntry& entry) {

@@ -39,7 +39,7 @@ namespace fusionhud::workshop::engine {
     // as TESObjectREFR::GetOriginalObjectReference, which the engine's workshop matches recipes by.
     const RE::TESForm* RecipeBase(const RE::TESObjectREFR& ref);
     std::uint32_t StoredCount(const RE::TESForm* object);
-    std::uint32_t AvailableCount(const Entry& entry, RE::TESObjectREFR* workshop);
+    std::uint32_t AvailableCount(const Entry& entry);
     bool StageReplacement(const Entry& entry);
 
     bool SelectRecipe(const Entry& entry, bool waive);

@@ -152,6 +152,7 @@ bool modalHid{};  // FO4's own HUD is hidden under a FusionUI modal or another m
 std::atomic_bool rewardsShown{};
 std::atomic_bool stockQuestNotices{};
 std::atomic_bool messagesDrawn{};
+std::atomic_bool apDrawn{};
 std::atomic_uint64_t epoch{};
 std::atomic<float> durability{-1};
 std::atomic<float> leftDurability{-1};
@@ -2859,13 +2860,17 @@ void Paint(RE::IMenu& menu, float delta = 0)
         const bool riding = Riding(hudMenu);
         const bool ridingCompass = riding && !menurefs::IsOpen("VertibirdMenu");
         const bool compassOff = CompassOff();
-        const bool gameplay = shown && main && ui && main->gameActive && !main->freezeTime && ui->menuMode == 0;
+        const bool playing = main && ui && main->gameActive && !main->freezeTime && ui->menuMode == 0;
+        const bool gameplay = shown && playing;
+        // A scene or a HUD-hiding mod can take FO4's compass and meters away for good; a picked-up item's banner stands in
+        // for a popup neither hides, so it plays there too.
+        const bool itemPlays = (shown || inPlay) && playing;
         const std::string family{fusionui::modern::appearance::FamilyName(style::Family())};
         const FUSIONHUD_Tick tick{sizeof(FUSIONHUD_Tick), delta, gameplay, shown, experienceTimer.Done(), family.c_str()};
         auto overlays = pull::Advance(tick);
         bool featured = false;
-        if (!overlays.reward) featured = (overlays.reward = pickups::Advance(delta, gameplay)).has_value();
-        overlays.reward = rewards::Advance(std::move(overlays.reward), gameplay, featured);
+        if (!overlays.reward) featured = (overlays.reward = pickups::Advance(delta, itemPlays)).has_value();
+        overlays.reward = rewards::Advance(std::move(overlays.reward), featured ? itemPlays : gameplay, featured);
         if (auto popup = currency::AdvanceHUD(delta, gameplay)) overlays.currency = std::move(popup);
         if (enabled) {
             // Workshop mode hides the compass, but each object built gains XP while it plays.
@@ -2926,6 +2931,7 @@ void Paint(RE::IMenu& menu, float delta = 0)
                     extras->itemHover.reset();
                 }
                 if (inPlay) {
+                    if (featured) extras->reward = std::move(overlays.reward);
                     extras->revive = std::move(overlays.revive);
                     extras->prompts = std::move(overlays.prompts);
                 }
@@ -2958,11 +2964,13 @@ void Paint(RE::IMenu& menu, float delta = 0)
         }
     }
     const bool shown = frame.has_value(), hold = shown && frame->hold, extrasShown = extras.has_value();
+    const bool apShown = shown && frame->fades.ap > 0;
     if (!shown) hintBarAlpha = 1.0F;
     rollover = {};
     overlay::Publish(std::move(frame), std::move(extras), enemyWorld);
     const bool drawing = shown && overlay::Drawing(), extrasDrawing = extrasShown && overlay::ExtrasDrawing();
     hudReady = drawing;
+    apDrawn = apShown;
     if (drawing) frameDrawn = true;
     tutorial::owned = tutorial::found && extrasDrawing;
     tutorial::SyncPromptMenu(tutorial::owned);
@@ -3276,6 +3284,7 @@ bool IsReady() { return loaded && hudReady; }
 bool RewardsShown() { return loaded && rewardsShown; }
 bool StockQuestNotices() { return loaded && stockQuestNotices; }
 bool DrawsMessages() { return loaded && messagesDrawn; }
+bool DrawsAp() { return IsReady() && apDrawn; }
 
 bool NoticesOverMenu()
 {

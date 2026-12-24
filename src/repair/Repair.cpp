@@ -7,6 +7,7 @@
 #include "styles/common/Inventory.h"
 #include "styles/fo76/Inventory.h"
 #include "inspect/core/Card.h"
+#include "inspect/Workbenches.h"
 #include "lists/Lists.h"
 #include "lists/Parts.h"
 #include <fusionframework/Condition.h>
@@ -26,6 +27,7 @@
 #include "fusionhud/Codec.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
+#include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/Client.h"
 #include "hud/Keybinds.h"
@@ -35,6 +37,7 @@
 #include "legends/ChoiceView.h"
 #include "messagebox/core/MessageBox.h"
 
+#include <algorithm>
 #include <array>
 #include <mutex>
 
@@ -460,6 +463,13 @@ namespace fusionhud::repair {
             }
             return frame;
         }
+
+        // These pause the game themselves, unless the player's mods keep it running in them.
+        bool OverMenu() {
+            namespace menurefs = fusionui::fo4::menurefs;
+            return menurefs::IsOpen<RE::PipboyMenu>() || menurefs::IsOpen<RE::BarterMenu>() ||
+                   std::ranges::any_of(inspect::workbenches::kMenuNames, [](std::string_view name) { return menurefs::IsOpen(name.data()); });
+        }
     }
 
     void Show(const char* provider, const FUSIONHUD_RepairFrame* frame) {
@@ -529,6 +539,7 @@ namespace fusionhud::repair {
         }
         if (!replaced.empty()) Send(std::move(replaced), 0, "closed", 0);
         if (!opening || fusionui::IsOpen(g_window)) return;
+        fusionui::SetPausesGame(g_window, !OverMenu());
         if (!fusionui::Open(g_window)) {
             spdlog::warn("repair: FusionUI refused the window for {}", provider);
             CloseWindow(true);

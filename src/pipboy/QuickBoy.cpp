@@ -50,6 +50,7 @@ bool armForTape{};
 // The view switched to while FusionHUD.toml could not be written: it holds over the file's for the session.
 std::optional<bool> unsavedView;
 Clock::time_point settingsRead{}, raisingStarted{};
+float closingFor{};
 RE::NiPointer<RE::NiNode> screen;
 RE::BSGeometry* screenSurface{};
 RE::NiTransform surfaceBase;
@@ -701,10 +702,17 @@ void HideViewModel(bool hide)
     hiddenViewModel.reset(root);
 }
 
+void EndRaise(Manager& manager)
+{
+    state.raising = false;
+    manager.pipboyOpening = false;
+}
+
 void FinishArm()
 {
-    state.quick = state.raising = false;
+    state.quick = false;
     auto* manager = Manager::GetSingleton();
+    EndRaise(*manager);
     manager->StartAnimationGraphListening();
     if (auto* renderer = FlatRenderer()) renderer->Disable();
     originalShader(manager);
@@ -714,8 +722,9 @@ void FinishArm()
     originalCursor(manager, true);
     Queue(kBackground, RE::UI_MESSAGE_TYPE::kHide);
     spdlog::info("Quick-Boy: arm view restored on the existing PipboyMenu");
-    if (auto* tape = std::exchange(pendingTape, nullptr))
-        F4SE::GetTaskInterface()->AddUITask([tape] { originalHolotape(Manager::GetSingleton(), tape, false); });
+    auto* tape = std::exchange(pendingTape, nullptr);
+    if (std::exchange(state.closeQueued, false)) originalClose(manager, false);
+    else if (tape) F4SE::GetTaskInterface()->AddUITask([tape] { originalHolotape(Manager::GetSingleton(), tape, false); });
 }
 
 void EnterQuick()
@@ -757,8 +766,10 @@ bool RequestToggle(bool persist = true)
         auto* queue = RE::TaskQueueInterface::GetSingleton();
         if (!camera || !queue) return;
         if (persist) Persist(false);
-        // Keep the flat view usable until the arm's animation actually reports ready.
+        // The flat view stays up until the arm's animation reports ready. The rising arm drops a close or an Inspect, whose end
+        // FO4 would then wait for without taking input again, so the Pip-Boy takes none until then, as in FO4's own opening.
         state.raising = true;
+        manager->pipboyOpening = true;
         raisingStarted = Clock::now();
         HideViewModel(false);
         originalStartCamera(camera, false);
@@ -874,7 +885,8 @@ void Close(Manager* manager, bool noAnim)
     if (!state.quick) { originalClose(manager, noAnim); return; }
     if (manager->pipboyClosing || !manager->QPipboyActive()) return;
     if (state.raising) {
-        state.raising = false;
+        if (!noAnim) { state.closeQueued = true; return; }
+        EndRaise(*manager);
         manager->StopAnimationGraphListening();
     }
     // ClosedownPipboy's StopPipboyMode is skipped while Quick-Boy shows (StopCamera), so the close pops the camera here.
@@ -1033,7 +1045,7 @@ public:
     {
         // Disabled: FusionUI holds the keyboard, or text entry (the list search clears on Esc itself).
         const bool focused = !event->disabled && !settings::MenuStandby() && !lists::typing::Active(lists::typing::Target::Pipboy) &&
-                             Focus();
+                             (state.raising || Focus());
         switch (key.On(focused, event->QJustPressed(), event->QReleased())) {
         case EscapeKey::Act::Pass: return;
         case EscapeKey::Act::Close:
@@ -1092,10 +1104,22 @@ void Advance(RE::PipboyMenu* menu, float delta, std::uint64_t time)
 {
     originalAdvance(menu, delta, time);
     ReadSettings();
-    if (state.raising && Clock::now() - raisingStarted > std::chrono::seconds(4)) {
-        state.raising = false;
+    auto* manager = Manager::GetSingleton();
+    // OnPipboyOpenAnimFailed drops the flag when FO4 refuses the raise.
+    if (state.raising && (!manager->pipboyOpening || Clock::now() - raisingStarted > std::chrono::seconds(4))) {
+        EndRaise(*manager);
         EnterQuick();
-        spdlog::warn("Quick-Boy: arm animation timed out; flat view retained");
+        spdlog::warn("Quick-Boy: the arm did not come up; flat view retained");
+        if (std::exchange(state.closeQueued, false)) Close(manager, false);
+    }
+    // FO4 ends a close on the arm's "pipboyClosed" alone and takes no input until then: without it the menu stays for good.
+    // Finished here as that event does, not by a second close: OnPipboyCloseAnim already ran, and it undoes the open only once.
+    // Counted in drawn frames, so a loading hitch doesn't cut a close short.
+    closingFor = manager->pipboyClosing ? closingFor + std::min(delta, 0.1F) : 0.0F;
+    if (closingFor > 4.0F) {
+        closingFor = 0.0F;
+        manager->OnPipboyClosed();
+        spdlog::warn("Quick-Boy: the arm never reported its close; Pip-Boy closed without it");
     }
     if (state.quick && !state.raising) {
         HideViewModel(true);
@@ -1117,6 +1141,7 @@ void Removed(RE::PipboyMenu* menu)
     focusedOnUi.store(false);
     // A Quick-Boy menu removed without Close (a load, a forced stack clear) still gives the camera back.
     if (auto* camera = RE::PlayerCamera::GetSingleton(); camera && state.quick) originalStopCamera(camera);
+    if (state.raising) EndRaise(*Manager::GetSingleton());
     state.Reset();
     pendingTape = nullptr;
     armForTape = false;
@@ -1131,8 +1156,9 @@ RE::BSEventNotifyControl Graph(Manager* manager, const RE::BSAnimationGraphEvent
     RE::BSTEventSource<RE::BSAnimationGraphEvent>* source)
 {
     if (state.raising) {
+        // Not at "pipboyLightOff", which the arm sends as it starts up.
         // The graph's thread is not the UI thread, which advances the Pip-Boy movie RestoreView changes.
-        if (event.tag == "pipboyOpened" || event.tag == "pipboyLightOff")
+        if (event.tag == "pipboyOpened")
             F4SE::GetTaskInterface()->AddUITask([epoch = state.generation.load()] {
                 if (state.raising && state.generation == epoch) FinishArm();
             });
@@ -1263,7 +1289,10 @@ void BeforeLoad()
     pendingTape = nullptr;
     armForTape = false;
     if (wasRaising) {
-        if (auto* manager = Manager::GetSingleton()) manager->StopAnimationGraphListening();
+        if (auto* manager = Manager::GetSingleton()) {
+            EndRaise(*manager);
+            manager->StopAnimationGraphListening();
+        }
         if (auto* camera = RE::PlayerCamera::GetSingleton()) originalStopCamera(camera);
     }
     RestoreView();

@@ -74,13 +74,15 @@ namespace fusionhud::workshop::engine {
             select(&handle);
         }
 
-        std::uint32_t BuildCount(const Node& node, RE::TESObjectREFR* workshopRef, std::uint32_t& stored) {
+        std::uint32_t BuildCount(const Node& node, std::uint32_t& stored) {
             if (REX::FModule::IsRuntimeOG()) {
                 static REL::Relocation<std::uint32_t (*)(const Node&, std::uint32_t&)> count{ids::Workshop::BuildCount};
                 return count(node, stored);
             }
             if (RE::Workshop::FreeBuild() || GodMode()) return 999;
-            const RE::NiPointer<RE::TESObjectREFR> workshop(workshopRef);
+            // The workbench itself lacks what the player carries and the supply lines bring, which building also spends.
+            static REL::Relocation<RE::ObjectRefHandle*> shared{ids::Workshop::SharedWorkshopContainer};
+            const auto workshop = shared->get();
             if (!workshop) return 0;
             static REL::Relocation<void (*)(const RE::BGSConstructibleObject&, const RE::NiPointer<RE::TESObjectREFR>&, bool, std::uint32_t&)> count{
                 ids::Workshop::BuildCount};
@@ -133,7 +135,7 @@ namespace fusionhud::workshop::engine {
                 stored = found->second.stored;
                 return found->second.count;
             }
-            const auto count = BuildCount(node, workshop, stored);
+            const auto count = BuildCount(node, stored);
             // Sized for a whole tree: big build mods add tens of thousands of nodes, and a smaller cap emptied the cache
             // every refresh under the Buildable filter.
             if (cache.size() > 65536) cache.clear();
@@ -372,11 +374,11 @@ namespace fusionhud::workshop::engine {
         return facts;
     }
 
-    std::uint32_t AvailableCount(const Entry& entry, RE::TESObjectREFR* workshop) {
+    std::uint32_t AvailableCount(const Entry& entry) {
         const auto* node = Resolve(entry);
         if (!node) return 0;
         std::uint32_t stored{};
-        const auto count = BuildCount(*node, workshop, stored);
+        const auto count = BuildCount(*node, stored);
         return stored || PassesConditions(*node->recipe) ? count : 0;
     }
 

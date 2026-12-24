@@ -3,6 +3,7 @@
 #include "hud/Pull.h"
 #include "hud/Rewards.h"
 #include "hud/Settings.h"
+#include "hud/StatusHud.h"
 #include "hud/Style.h"
 #include "inspect/Inspect.h"
 #include "GameIDs.h"
@@ -93,7 +94,7 @@ namespace fusionhud::pickups {
         // picked up. Fusion HUD's own calls (Transfer, the favorites wheel) are never featured.
         void ShowInspect(const RE::ObjectRefHandle& owner, const RE::InventoryInterface::Handle& handle, std::uint32_t stackID,
                          bool single, bool featured, bool fresh) {
-            if (featured && !settings::Standby() && rewards::Current() == rewards::Presentation::Banner &&
+            if (featured && !settings::Standby() && rewards::Current() == rewards::Presentation::Banner && statushud::RewardsShown() &&
                 QueueFeatured(owner, handle, stackID, fresh)) {
                 spdlog::info("reward banner: featured pickup (stack {}) shows as Fusion HUD's banner", stackID);
                 return;

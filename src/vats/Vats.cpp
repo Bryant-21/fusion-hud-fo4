@@ -11,6 +11,7 @@
 #include "hud/Client.h"
 #include "hud/HudRules.h"
 #include "hud/Settings.h"
+#include "hud/StatusHud.h"
 
 #include <chrono>
 #include <mutex>
@@ -217,6 +218,8 @@ namespace fusionhud::vats {
                     std::lock_guard lock(g_scopeMutex);
                     scope = g_scopeView;
                 }
+                namespace layout = fusionui::fo4::hud::layout;
+                scope.hudAp = statushud::DrawsAp() && layout::Saved(layout::CurrentFamily())[fusionui::fo4::hud::LayoutId::Ap].visible;
                 DrawScope(scope);
             }
         };

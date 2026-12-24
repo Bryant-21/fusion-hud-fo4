@@ -37,7 +37,7 @@ namespace fusionhud::sleepwait {
         // Main thread only.
         RE::IMenu* g_menu{};
         bool g_skip{};             // this open stays the stock menu's
-        std::vector<Value> g_hidden;
+        std::vector<std::pair<Value, bool>> g_hidden;  // and whether the stock movie showed it
         std::optional<float> g_anchor;  // game hour the wait began
         float g_anchorRawDays{};
         Date g_anchorDay;
@@ -106,19 +106,20 @@ namespace fusionhud::sleepwait {
 
         float& ElapsedResting(RE::IMenu& menu) { return *reinterpret_cast<float*>(reinterpret_cast<std::uintptr_t>(&menu) + kElapsedRestingSecs); }
 
-        // The title as Calendar::GetTimeDateString writes it; a 24-hour replacement movie's has no AM or PM.
-        std::string Title(const std::string& stock) {
+        // The title as Calendar::GetTimeDateString writes it; a 24-hour replacement movie's has no AM or PM. The stock movie's own
+        // is written as the menu opens, and the clock moves on under a mod that keeps the game running in menus.
+        std::string Title(const std::string& stock, const Date& day, float start, float shown) {
             const auto text = [](const char* name) -> std::string {
                 auto* settings = RE::GameSettingCollection::GetSingleton();
                 const auto* setting = settings ? settings->GetSetting(name) : nullptr;
                 return setting ? std::string(setting->GetString()) : std::string();
             };
             const std::string am = text("sTimeAM"), pm = text("sTimePM");
-            const float hour = Arrival(*g_anchor, g_shown);
+            const float hour = Arrival(start, shown);
             auto clock = Clock(hour, true);
             const bool twelveHour = !am.empty() && !pm.empty() && (stock.find(am) != std::string::npos || stock.find(pm) != std::string::npos);
             clock = twelveHour ? clock.substr(0, clock.find(' ')) + (clock.ends_with("AM") ? am : pm) : Clock(hour, false);
-            return std::format("{}    {}", ArrivalDate(g_anchorDay, *g_anchor, g_shown), clock);
+            return std::format("{}    {}", ArrivalDate(day, start, shown), clock);
         }
 
         // The stock movie caps its count at 24 after each hour, and the menu compares that count to see the next hour pass.
@@ -142,8 +143,9 @@ namespace fusionhud::sleepwait {
             return light;
         }
 
-        // Every top-level clip but the sleep fade goes; works for replacement movies that keep a "Fade" child too. Runs every
-        // advance: the stock ButtonHintBar_mc starts hidden and shows itself again on each redraw.
+        // Every top-level clip but the sleep fade goes; works for replacement movies that keep a "Fade" child too. The stock
+        // ButtonHintBar_mc starts invisible and shows itself on each redraw, the first of them before our first advance, so alpha
+        // holds what `visible` cannot.
         void HideStock(Value& menuObj) {
             const int count = Int(menuObj, "numChildren", 0);
             for (int i = 0; i < count; ++i) {
@@ -151,14 +153,20 @@ namespace fusionhud::sleepwait {
                 if (!menuObj.Invoke("getChildAt", &child, &index, 1) || !child.IsDisplayObject()) continue;
                 Value name;
                 if (child.GetMember("name", &name) && name.IsString() && std::string_view(name.GetString()).find("Fade") != std::string_view::npos) continue;
-                if (!Flag(child, "visible")) continue;
+                const bool visible = Flag(child, "visible");
+                Value alpha;
+                if (!visible && child.GetMember("alpha", &alpha) && alpha.IsNumber() && alpha.GetNumber() == 0.0) continue;
+                child.SetMember("alpha", Value{0.0});
                 child.SetMember("visible", Value{false});
-                g_hidden.push_back(child);
+                g_hidden.emplace_back(child, visible);
             }
         }
 
         void ShowStock() {
-            for (auto& child : g_hidden) child.SetMember("visible", Value{true});
+            for (auto& [child, visible] : g_hidden) {
+                child.SetMember("alpha", Value{1.0});
+                child.SetMember("visible", Value{visible});
+            }
             g_hidden.clear();
         }
 
@@ -273,7 +281,7 @@ namespace fusionhud::sleepwait {
                       .light = Light(),
                       .dial = DialSetting()};
             if (view.date.empty()) view.date = Clock(view.now, true);
-            else if (g_anchor) view.date = Title(view.date);
+            else view.date = Title(view.date, view.day, view.anchor, view.elapsed);
             {
                 std::lock_guard lock(g_mutex);
                 g_shared.view = std::move(view);

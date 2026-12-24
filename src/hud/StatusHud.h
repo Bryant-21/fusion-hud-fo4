@@ -23,6 +23,8 @@ bool RewardsShown();
 bool StockQuestNotices();
 // The overlay draws the HUD's message list this frame. Any thread.
 bool DrawsMessages();
+// The overlay draws the AP bar this frame, through a scope too. Any thread.
+bool DrawsAp();
 // The Pip-Boy, or a conversation with no menu over it: the compass is hidden but HUDMenu's notification group and
 // subtitles stay up. Any thread.
 bool NoticesOverMenu();

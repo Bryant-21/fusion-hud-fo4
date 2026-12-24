@@ -1,4 +1,5 @@
 #include "styles/common/Vats.h"
+#include "styles/BarDirection.h"
 #include "styles/common/MenuParts.h"
 #include "lockterm/core/LockTerm.h"
 #include "styles/fo76/HudOverlays.h"
@@ -13,6 +14,7 @@ namespace fusionhud::vats {
     namespace {
         using namespace menuparts;
         namespace screen = fusionui::screens::hud;
+        namespace bars = fusionui::styles::bars;
 
         // lowest: the highest the part's point may sit, so its label stays under the Awareness bar.
         ImVec2 Point(const Limb& limb, float lowest) {
@@ -272,9 +274,15 @@ namespace fusionhud::vats {
         const float cx = Width() / 2;
         switch (FamilyNow()) {
         case Family::Fallout76: {
-            // The AP meter at its HUD place drains while the breath is held; the hint sits on the hint bar's line.
-            Meter(Width() - 287, 666, 209, 9, scope.breath, ink);
-            Text(Width() - 70, 662, 12, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Left, true);
+            // Holding the breath spends AP, so the HUD's own AP bar shows it; without that bar one like it stands at its place.
+            // The hint sits on the hint bar's line.
+            if (!scope.hudAp) {
+                {
+                    const bars::Mirror mirror;
+                    Meter(Width() - 287, 666, 209, 9, scope.breath, ink);
+                }
+                Text(Width() - 70, 662, 12, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Left, true);
+            }
             Text(Width() - 287, 646, 13, Upper(Zoom(scope.zoom)), Fade(ink, 0.85F), Align::Left, true);
             if (scope.hintShown) {
                 const std::array<fusionui::fo4::Hint, 1> hints{{{PadFor(scope.hold.key), scope.hold.key.c_str(), scope.hold.label.c_str()}}};
@@ -283,11 +291,15 @@ namespace fusionhud::vats {
             break;
         }
         case Family::Skyrim:
-            Line(cx - 110, 640, cx + 110, 640, Fade(ink, 0.6F));
-            frames::Diamond(cx - 110, 640, 3, ink);
-            frames::Diamond(cx + 110, 640, 3, ink);
-            Meter(cx - 100, 645, 200, 4, scope.breath, ink);
-            Text(cx, 612, 18, Zoom(scope.zoom), ink, Align::Center, false);
+            // Clear of the health bar, which stays up through a scope.
+            Line(cx - 110, 600, cx + 110, 600, Fade(ink, 0.6F));
+            frames::Diamond(cx - 110, 600, 3, ink);
+            frames::Diamond(cx + 110, 600, 3, ink);
+            {
+                const bars::Mirror mirror;
+                Meter(cx - 100, 605, 200, 4, scope.breath, ink);
+            }
+            Text(cx, 572, 18, Zoom(scope.zoom), ink, Align::Center, false);
             ScopeHint(scope, ink, false);
             break;
         case Family::Starfield:
@@ -295,23 +307,33 @@ namespace fusionhud::vats {
             Text(cx - 96, 612, 11, fusionhud::i18n::Text("$FusionHUD_ZoomCaps", "ZOOM"), Fade(ink, 0.7F), Align::Left, true, 0, 1.5F);
             Text(cx + 96, 610, 18, Upper(Zoom(scope.zoom)), ink, Align::Right, true);
             Text(cx - 96, 630, 11, "O2", Fade(ink, 0.7F), Align::Left, true, 0, 1.5F);
-            Meter(cx - 70, 634, 166, 4, scope.breath, ink);
+            {
+                const bars::Mirror mirror;
+                Meter(cx - 70, 634, 166, 4, scope.breath, ink);
+            }
             ScopeHint(scope, ink, false);
             break;
         case Family::Fallout3:
         case Family::NewVegas:
             Shadowed([&] {
                 Text(cx - 120, 618, 19, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Left, false);
-                for (int tick = 0; tick < 30; ++tick)
-                    Box(cx - 90 + static_cast<float>(tick) * 7, 622, 5, 14,
-                        Fade(ink, static_cast<float>(tick) < scope.breath * 30 ? 1.0F : 0.18F));
+                {
+                    const bars::Mirror mirror;
+                    for (int tick = 0; tick < 30; ++tick)
+                        Box(cx - 90 + static_cast<float>(tick) * 7, 622, 5, 14,
+                            Fade(ink, static_cast<float>(tick) < scope.breath * 30 ? 1.0F : 0.18F));
+                }
                 Text(cx + 124, 618, 19, Zoom(scope.zoom), ink, Align::Left, false);
             });
-            ScopeHint(scope, ink, false);
+            // The ammo count stays up in the corner.
+            ScopeHint(scope, ink, true);
             break;
         default:
             Text(cx - 110, 628, 18, fusionhud::i18n::Text("$FusionHUD_AP", "AP"), ink, Align::Right);
-            Box(cx - 100 + 200 * (1 - std::clamp(scope.breath, 0.0F, 1.0F)), 633, 200 * std::clamp(scope.breath, 0.0F, 1.0F), 6, ink);
+            {
+                const bars::Mirror mirror(bars::g_reverse, At(cx, 633).x);
+                Box(cx - 100 + 200 * (1 - std::clamp(scope.breath, 0.0F, 1.0F)), 633, 200 * std::clamp(scope.breath, 0.0F, 1.0F), 6, ink);
+            }
             // Bracket_mc: 2-unit posts 8 tall at both ends of the fill, joined under it.
             Box(cx - 102, 633, 2, 8, ink);
             Box(cx + 100, 633, 2, 8, ink);
