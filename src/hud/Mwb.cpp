@@ -70,16 +70,16 @@ struct Item {
 };
 
 std::string Damage(const char* source) {
-    std::string result = Text("$FusionHUD_MwbDamage", "Damage") + "  " + source;
+    std::string result = Text("$MWB_FusionHUD_MwbDamage", "Damage") + "  " + source;
     const auto replace = [&](std::string_view key, const std::string& value) {
         const auto pos = result.find(key);
         if (pos != std::string::npos) result.replace(pos, key.size(), value);
     };
-    replace("$MWB_AmmoDamage_Poison", Text("$FusionHUD_MwbPoison", "Poison"));
-    replace("$MWB_AmmoDamage_Fire", Text("$FusionHUD_MwbFire", "Fire"));
-    replace("$MWB_AmmoDamage_Energy", Text("$FusionHUD_MwbEnergy", "Energy"));
-    replace("$MWB_AmmoDamage_Frost", Text("$FusionHUD_MwbFrost", "Frost"));
-    replace("$MWB_AmmoDamage_Radiation", Text("$FusionHUD_MwbRadiation", "Radiation"));
+    replace("$MWB_AmmoDamage_Poison", Text("$MWB_FusionHUD_MwbPoison", "Poison"));
+    replace("$MWB_AmmoDamage_Fire", Text("$MWB_FusionHUD_MwbFire", "Fire"));
+    replace("$MWB_AmmoDamage_Energy", Text("$MWB_FusionHUD_MwbEnergy", "Energy"));
+    replace("$MWB_AmmoDamage_Frost", Text("$MWB_FusionHUD_MwbFrost", "Frost"));
+    replace("$MWB_AmmoDamage_Radiation", Text("$MWB_FusionHUD_MwbRadiation", "Radiation"));
     for (std::size_t pos = 0; (pos = result.find('\n', pos)) != std::string::npos; pos += 5)
         result.replace(pos, 1, "  /  ");
     return result;
@@ -177,18 +177,18 @@ struct Wheel final : fusionui::Client {
         art::CenterArt(item.slot, colors, alpha);
         draw::Box(885.9F, 625.6F, 1037.3F, 648.6F, art::Alpha(art::Backer(), .3F * alpha));
         draw::FilteredCaps(fusionui::fo76::kTextShadow, 892.4F, 633.5F, 9.5F,
-                           Text("$FusionHUD_MwbQuantity", "Quantity"), ink, alpha);
+                           Text("$MWB_FusionHUD_MwbQuantity", "Quantity"), ink, alpha);
         draw::FilteredCaps(fusionui::fo76::kTextShadow, 1030.F, 631.F, 12.F, item.count, accent, alpha, true, fo4::Align::Right);
         const float title = 32.7F * std::min(1.F, 900.F / std::max(1.F, draw::CapsWidth(32.7F, item.slot.name, true)));
         draw::Caps(960, 836, title, item.slot.name, accent, true, fo4::Align::Center, 0, draw::kDrop);
         draw::Caps(960, 885, 18.5F, item.damage, ink, true, fo4::Align::Center, 0, draw::kDrop);
         auto* canvas = fo4::Canvas();
         const int first = canvas->VtxBuffer.Size;
-        fusionui::fo76::CornerPlate(Text("$FusionHUD_MwbAmmoSwitch", "Ammo Switch"));
+        fusionui::fo76::CornerPlate(Text("$MWB_FusionHUD_MwbAmmoSwitch", "Ammo Switch"));
         for (int i = first; i < canvas->VtxBuffer.Size; ++i)
             canvas->VtxBuffer[i].col = art::Alpha(canvas->VtxBuffer[i].col, alpha);
-        const auto select = toggle ? Text("$FusionHUD_MwbConfirm", "Select") : Text("$FusionHUD_MwbRelease", "Release to select");
-        const auto cancel = Text("$FusionHUD_MwbCancel", "Cancel");
+        const auto select = toggle ? Text("$MWB_FusionHUD_MwbConfirm", "Select") : Text("$MWB_FusionHUD_MwbRelease", "Release to select");
+        const auto cancel = Text("$MWB_FusionHUD_MwbCancel", "Cancel");
         const fo4::Hint hints[]{{FUSIONUI_PAD_A, "Space", select.c_str()}, {FUSIONUI_PAD_B, "Tab", cancel.c_str()}};
         fusionui::styles::controls::ScreenHints(hints, ink, false);
         fo4::hud::End();
@@ -266,6 +266,7 @@ bool Update(const mwbui::Choice* choices, std::uint32_t n) {
 void Install() {
     auto* module = GetModuleHandleW(L"MWB.dll");
     if (!module) return;
+    fusionframework::translations::Load("ModernWeaponBehavior");
     const auto bind = reinterpret_cast<mwbui::BindV2>(GetProcAddress(module, "MWB_BindFusionHUD_v2"));
     if (!bind) return;
     wheel.registered = fusionui::Register(wheel, {.name = "FusionHUD.MWB", .modal = true, .pausesGame = false, .padPointer = false});
@@ -327,5 +328,3 @@ void DrawCheck(unsigned color) {
     if (view.level == 5) Label(draw, {x, y-45*scale}, "+1", 15*scale, 40*scale, ink);
 }
 }
-
-
