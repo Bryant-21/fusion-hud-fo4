@@ -2,6 +2,7 @@
 // Engine objects cross as opaque pointers.
 #include "death/core/DeathRules.h"
 #include "fusionhud/Abi.h"
+#include "hud/RequirementRows.h"
 #include "fusionhud/Codec.h"
 #include "fusionhud/HudExtras.h"
 #include "fusionhud/HudOverlays.h"
@@ -152,6 +153,7 @@ namespace fusionhud::pull {
         float conditionThreshold{};
         bool unique{};
         std::vector<InspectEffect> effects;
+        std::vector<RequirementRow> requirements;
     };
     InspectItem InspectItemOf(const FUSIONHUD_InspectSubject& subject);
     struct InspectHint {

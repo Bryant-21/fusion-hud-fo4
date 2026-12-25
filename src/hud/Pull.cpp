@@ -361,6 +361,7 @@ namespace fusionhud::pull {
             FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_SET, setActive),
             FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_CHARGE_SCALE, chargeScale),
             FUSIONHUD_FIELD(FUSIONHUD_InspectItem, FUSIONHUD_INSPECT_UNIQUE, unique)};
+        InspectItem item;
         std::vector<InspectEffect> effects;
         FUSIONHUD_InspectEffectSink sink{&effects, [](void* host, const FUSIONHUD_InspectEffect* effect) {
                                              if (codec::Readable(effect))
@@ -369,10 +370,11 @@ namespace fusionhud::pull {
                                          }};
         const auto merged = providers::Merge<FUSIONHUD_InspectItem>(providers::Snapshot(), fields, [&](const P& p, FUSIONHUD_InspectItem& out) {
             if (!p.inspectItem) return false;
-            p.inspectItem(p.user, &subject, &out, &sink);
+            CollectRequirements(subject, item.requirements, [&](const auto& card) {
+                p.inspectItem(p.user, &card, &out, &sink);
+            });
             return true;
         });
-        InspectItem item;
         item.effects = std::move(effects);
         if (merged.set & FUSIONHUD_INSPECT_STARS) item.stars = std::clamp(merged.stars, 0, 5);
         if ((merged.set & FUSIONHUD_INSPECT_CONDITION) && merged.condition >= 0.0F) item.condition = std::min(merged.condition, 2.0F);
