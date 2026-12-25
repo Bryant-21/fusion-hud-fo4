@@ -1,5 +1,6 @@
 #pragma once
 #include "fusionhud/Hud.h"
+#include "hud/UiText.h"
 #include "fusionhud/HudExtras.h"
 #include "fusionui/fo4/Style.h"
 #include "styles/common/Dialogue.h"
@@ -35,11 +36,10 @@ namespace fusionhud::layoutsamples {
         hud::Revive revive;
         hud::FatigueWarning fatigue;
         hud::Flashlight flashlight;
-        hud::PowerArmorWarning powerArmorWarning{.text = "No Power. Hold E to Exit."};
+        hud::PowerArmorWarning powerArmorWarning{.text = fusionhud::i18n::Text("$FusionHUD_PreviewPower", "No Power. Hold E to Exit.")};
         hud::Tutorial tutorial;
         fusionhud::dialogue::View dialogue;  // its layout is set by the caller: the style's own wheel or list
         fusionhud::dialogue::HistoryView history{.shown = true, .toggleKey = "H"};
-        std::vector<fusionui::fo4::Hint> hints;
     };
 
     inline Samples Make() {
@@ -60,46 +60,45 @@ namespace fusionhud::layoutsamples {
                      .markers = {{.position = -0.3F, .icon = "compass.location", .isLocation = true},
                                  {.position = 0.35F, .icon = "compass.quest", .label = "120"},
                                  {.position = 0.1F, .icon = "compass.enemy", .hostile = true}}};
-        s.quests = {{.title = "The Path to Enlightenment", .main = true, .objectives = {{"Find the Order of Mysteries"}}},
-                    {.title = "Signal Strength", .objectives = {{"Repair the signal repeater"}}}};
+        s.quests = {{.title = fusionhud::i18n::Text("$FusionHUD_PreviewPath", "The Path to Enlightenment"), .main = true, .objectives = {{fusionhud::i18n::Text("$FusionHUD_PreviewOrder", "Find the Order of Mysteries")}}},
+                    {.title = fusionhud::i18n::Text("$FusionHUD_PreviewSignal", "Signal Strength"), .objectives = {{fusionhud::i18n::Text("$FusionHUD_PreviewRepair", "Repair the signal repeater")}}}};
         // Starfield hangs the meter off the target's screen point; the other styles draw it in place.
-        s.enemy = {.name = "RAIDER", .level = 12, .stars = 1, .legendary = true, .skull = true, .boss = true, .health = 0.64F, .trail = 0.72F,
+        s.enemy = {.name = fusionhud::i18n::Text("$FusionHUD_PreviewRaider", "RAIDER"), .level = 12, .stars = 1, .legendary = true, .skull = true, .boss = true, .health = 0.64F, .trail = 0.72F,
                    .screenPosition = ImVec2{0.5F, 0.32F}};
-        s.stealth = {"HIDDEN"};
+        s.stealth = {fusionhud::i18n::Text("$FusionHUD_PreviewHidden", "HIDDEN")};
         s.magicka = {.fill = 0.65F, .value = "130"};
         s.crit = {.fill = 0.64F, .banks = 2};
-        s.encounter = {.name = "BOUNTY BOSS", .health = 0.44F};
+        s.encounter = {.name = fusionhud::i18n::Text("$FusionHUD_PreviewBoss", "BOUNTY BOSS"), .health = 0.44F};
         s.experience = {.level = 25, .gained = 125, .from = 0.55F, .to = 0.87F};
-        s.hold = {.title = "Workbench", .action = "Hold to open Workbench menu", .key = "V", .progress = 0.45F,
-                  .secondKey = "R", .secondAction = "Transfer"};
-        s.activate = {.title = "Red Rocket Truck Stop", .action = "OPEN", .key = "E", .progress = -1};
-        s.team = {{.name = "Grahm", .subtitle = "Lone Wanderer", .health = 0.8F, .level = 30, .status = hud::TeamMember::Status::Driving},
-                  {.name = "Sofia", .health = 0.55F, .level = 27, .status = hud::TeamMember::Status::Attacking}};
-        s.quickLoot = {.title = "Footlocker",
-                       .rows = {{.text = "Stimpak", .count = 2, .favorite = true},
-                                {.text = "Combat Rifle", .count = 1, .better = true, .stars = 3, .condition = 0.7F, .unique = true},
-                                {.text = "Typewriter", .count = 1, .components = {{"Gear", 2}, {"Screw"}, {"Spring"}, {"Steel", 3}}, .tagged = true}},
+        s.hold = {.title = fusionhud::i18n::Text("$FusionHUD_PreviewBench", "Workbench"), .action = fusionhud::i18n::Text("$FusionHUD_PreviewHold", "Hold to open Workbench menu"), .key = "V", .progress = 0.45F,
+                  .secondKey = "R", .secondAction = fusionhud::i18n::Text("$FusionHUD_PreviewTransfer", "Transfer")};
+        s.activate = {.title = fusionhud::i18n::Text("$FusionHUD_PreviewRocket", "Red Rocket Truck Stop"), .action = fusionhud::i18n::Text("$FusionHUD_PreviewOpen", "OPEN"), .key = "E", .progress = -1};
+        s.team = {{.name = fusionhud::i18n::Text("$FusionHUD_PreviewGrahm", "Grahm"), .subtitle = fusionhud::i18n::Text("$FusionHUD_PreviewWanderer", "Lone Wanderer"), .health = 0.8F, .level = 30, .status = hud::TeamMember::Status::Driving},
+                  {.name = fusionhud::i18n::Text("$FusionHUD_PreviewSofia", "Sofia"), .health = 0.55F, .level = 27, .status = hud::TeamMember::Status::Attacking}};
+        s.quickLoot = {.title = fusionhud::i18n::Text("$FusionHUD_PreviewLocker", "Footlocker"),
+                       .rows = {{.text = fusionhud::i18n::Text("$FusionHUD_PreviewStim", "Stimpak"), .count = 2, .favorite = true},
+                                {.text = fusionhud::i18n::Text("$FusionHUD_PreviewRifle", "Combat Rifle"), .count = 1, .better = true, .stars = 3, .condition = 0.7F, .unique = true},
+                                {.text = fusionhud::i18n::Text("$FusionHUD_PreviewTypewriter", "Typewriter"), .count = 1, .components = {{fusionhud::i18n::Text("$FusionHUD_PreviewGear", "Gear"), 2}, {fusionhud::i18n::Text("$FusionHUD_PreviewScrew", "Screw")}, {fusionhud::i18n::Text("$FusionHUD_PreviewSpring", "Spring")}, {fusionhud::i18n::Text("$FusionHUD_PreviewSteel", "Steel"), 3}}, .tagged = true}},
                        .selected = 2,
                        .weight = "183/250",
-                       .hints = {{"E", "TAKE"}, {"R", "TAKE ALL"}}};
-        s.itemHover = {.icon = "item.junk", .name = "Desk Fan", .components = {{"Gear"}, {"Screw", 2, true}, {"Steel"}}, .key = "E", .action = "TAKE", .stars = 2, .unique = true};
-        s.reward = {.kind = hud::RewardKind::QuestCompleted, .header = "QUEST COMPLETED", .title = "Reclamation Day"};
+                       .hints = {{"E", fusionhud::i18n::Text("$FusionHUD_PreviewTake", "TAKE")}, {"R", fusionhud::i18n::Text("$FusionHUD_PreviewTakeAll", "TAKE ALL")}}};
+        s.itemHover = {.icon = "item.junk", .name = fusionhud::i18n::Text("$FusionHUD_PreviewFan", "Desk Fan"), .components = {{fusionhud::i18n::Text("$FusionHUD_PreviewGear", "Gear")}, {fusionhud::i18n::Text("$FusionHUD_PreviewScrew", "Screw"), 2, true}, {fusionhud::i18n::Text("$FusionHUD_PreviewSteel", "Steel")}}, .key = "E", .action = fusionhud::i18n::Text("$FusionHUD_PreviewTake", "TAKE"), .stars = 2, .unique = true};
+        s.reward = {.kind = hud::RewardKind::QuestCompleted, .header = fusionhud::i18n::Text("$FusionHUD_PreviewCompleted", "QUEST COMPLETED"), .title = fusionhud::i18n::Text("$FusionHUD_PreviewDay", "Reclamation Day")};
         s.currency = {.before = 1250, .change = 35};
-        s.challenge = {.text = "Craft a weapon mod", .current = 2, .total = 3};
-        s.messages = {.messages = {{.text = "Plasma Caster Pack Installed"}, {.text = "Radio signal lost.", .radio = true}},
-                      .objectives = {{.text = "Go home"}, {.text = "Leave Vault 111", .completed = true}}};
-        s.location = {.text = "Sanctuary Hills"};
-        s.subtitle = {.speaker = "Codsworth", .text = "Welcome home, sir! It has been a while."};
-        s.tutorial = {.text = "Hold E to pick up an object, then move it around with the mouse."};
-        s.dialogue.speaker = "Trudy";
-        s.dialogue.options = {{.id = 0, .slot = 0, .prompt = "Sure", .text = "Sure, I'll take a look at your water pump."},
-                              {.id = 1, .slot = 1, .prompt = "Pay up", .text = "Nobody works for free. Make it 200 caps.", .difficulty = 3},
-                              {.id = 2, .slot = 2, .prompt = "Maybe", .text = "I'll think about it."},
-                              {.id = 3, .slot = 3, .prompt = "What happened?", .text = "What happened to the pump?"}};
-        s.history.entries = {{.speaker = "Codsworth", .text = "Welcome home, sir! It has been a while."},
-                             {.speaker = "Nate", .text = "Codsworth? Is that really you?", .player = true},
-                             {.speaker = "Codsworth", .text = "Of course it's me, sir! Who else would keep the roses from the radroaches?"}};
-        s.hints = {{FUSIONUI_PAD_A, "E", "Talk"}, {FUSIONUI_PAD_X, "R", "Transfer"}, {FUSIONUI_PAD_Y, "Q", "Inventory"}};
+        s.challenge = {.text = fusionhud::i18n::Text("$FusionHUD_PreviewCraft", "Craft a weapon mod"), .current = 2, .total = 3};
+        s.messages = {.messages = {{.text = fusionhud::i18n::Text("$FusionHUD_PreviewInstalled", "Plasma Caster Pack Installed")}, {.text = fusionhud::i18n::Text("$FusionHUD_PreviewLost", "Radio signal lost."), .radio = true}},
+                      .objectives = {{.text = fusionhud::i18n::Text("$FusionHUD_PreviewHome", "Go home")}, {.text = fusionhud::i18n::Text("$FusionHUD_PreviewVault", "Leave Vault 111"), .completed = true}}};
+        s.location = {.text = fusionhud::i18n::Text("$FusionHUD_PreviewSanctuary", "Sanctuary Hills")};
+        s.subtitle = {.speaker = fusionhud::i18n::Text("$FusionHUD_PreviewCodsworth", "Codsworth"), .text = fusionhud::i18n::Text("$FusionHUD_PreviewWelcome", "Welcome home, sir! It has been a while.")};
+        s.tutorial = {.text = fusionhud::i18n::Text("$FusionHUD_PreviewTutorial", "Hold E to pick up an object, then move it around with the mouse.")};
+        s.dialogue.speaker = fusionhud::i18n::Text("$FusionHUD_PreviewTrudy", "Trudy");
+        s.dialogue.options = {{.id = 0, .slot = 0, .prompt = fusionhud::i18n::Text("$FusionHUD_PreviewSure", "Sure"), .text = fusionhud::i18n::Text("$FusionHUD_PreviewPump", "Sure, I'll take a look at your water pump.")},
+                              {.id = 1, .slot = 1, .prompt = fusionhud::i18n::Text("$FusionHUD_PreviewPay", "Pay up"), .text = fusionhud::i18n::Text("$FusionHUD_PreviewCaps", "Nobody works for free. Make it 200 caps."), .difficulty = 3},
+                              {.id = 2, .slot = 2, .prompt = fusionhud::i18n::Text("$FusionHUD_PreviewMaybe", "Maybe"), .text = fusionhud::i18n::Text("$FusionHUD_PreviewThink", "I'll think about it.")},
+                              {.id = 3, .slot = 3, .prompt = fusionhud::i18n::Text("$FusionHUD_PreviewWhat", "What happened?"), .text = fusionhud::i18n::Text("$FusionHUD_PreviewHappened", "What happened to the pump?")}};
+        s.history.entries = {{.speaker = fusionhud::i18n::Text("$FusionHUD_PreviewCodsworth", "Codsworth"), .text = fusionhud::i18n::Text("$FusionHUD_PreviewWelcome", "Welcome home, sir! It has been a while.")},
+                             {.speaker = fusionhud::i18n::Text("$FusionHUD_PreviewNate", "Nate"), .text = fusionhud::i18n::Text("$FusionHUD_PreviewReally", "Codsworth? Is that really you?"), .player = true},
+                             {.speaker = fusionhud::i18n::Text("$FusionHUD_PreviewCodsworth", "Codsworth"), .text = fusionhud::i18n::Text("$FusionHUD_PreviewRoses", "Of course it's me, sir! Who else would keep the roses from the radroaches?")}};
         return s;
     }
 }

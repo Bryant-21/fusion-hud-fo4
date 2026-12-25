@@ -143,7 +143,7 @@ namespace fusionhud::perks {
             translate(texts.nextRank, "$NEXT PERK");
             translate(texts.accept, "$ACCEPT");
             translate(texts.close, "$CLOSE");
-            translate(texts.hold, "$FusionHUD_Hold");
+            texts.hold = fusionhud::i18n::Text("$FusionHUD_HoldHint", "Hold");
             return texts;
         }
 
