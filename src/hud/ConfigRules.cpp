@@ -613,11 +613,17 @@ namespace fusionhud::config {
             Toggle("PipboyList", "bKeyring", Text("$FusionHUD_Keyring", "Keyring"), Text("$FusionHUD_OptPipboyList_bKeyring_Help", "Keys fold into one Keyring row in the Pip-Boy's item list; select it to open or close it. Works with the game's own list too. With the item list's Folders on, keys go in the Keys folder instead."),
                    true, Applies::NextUse),
         };
+        constexpr std::array numberAlignments{Choice{"left", Text("$FusionHUD_CndLeft", "Left")},
+                                              Choice{"center", Text("$FusionHUD_CndCenter", "Center")},
+                                              Choice{"right", Text("$FusionHUD_CndRight", "Right")}};
         constexpr std::array pipboyListCondition{
             Toggle("PipboyList", "bPaperDollCondition", Text("$FusionHUD_OptPaperDollCondition", "Paperdoll Condition"), Text("$FusionHUD_OptPipboyList_bPaperDollCondition_Help", "A condition mod's CND as a bar by each resist number on the INV page's paperdoll: the lowest of the worn pieces covering that body part."),
                    true),
-            Toggle("PipboyList", "bConditionNumbers", Text("$FusionHUD_OptConditionNumbers", "Condition Numbers"), Text("$FusionHUD_OptPipboyList_bConditionNumbers_Help", "The condition in percent inside the Pip-Boy's condition bars: the selected item's and the paperdoll's."),
+            Toggle("PipboyList", "bConditionNumbers", Text("$FusionHUD_OptConditionNumbers", "Condition Numbers"), Text("$FusionHUD_OptPipboyList_bConditionNumbers_Help", "Show condition percentages in the Pip-Boy, repair menu and equipment cards."),
                    false),
+            Pick("PipboyList", "sConditionNumberAlign", Text("$FusionHUD_CndAlign", "Condition Percentage Alignment"),
+                 Text("$FusionHUD_CndAlignHelp", "Align the percentage inside condition bars independently of the fill direction."),
+                 "center", numberAlignments),
             Pick("PipboyList", "sConditionDirection", Text("$FusionHUD_OptConditionDirection", "Condition Bar Direction"), Text("$FusionHUD_OptPipboyList_sConditionDirection_Help", "Which end the Pip-Boy's condition bars fill from: the selected item's and the paperdoll's. Automatic follows Reverse Bar Direction."),
                  "auto", conditionDirections),
         };

@@ -2,6 +2,7 @@
 #include "core/ConditionFill.h"
 #include "hud/Pull.h"
 #include "hud/Settings.h"
+#include "hud/ConditionNumbers.h"
 #include "pipboy/Parts.h"
 #include "repair/core/RepairRules.h"
 
@@ -117,15 +118,16 @@ Value Layer(Scaleform::GFx::Movie& movie, Value& parent)
 // embedFonts stays off: forced on, the Pip-Boy draws squares.
 bool NumberField(Scaleform::GFx::Movie& movie, Value& layer, Value& field)
 {
-    if (Find(layer, kNumberName, field)) return true;
+    const bool reuse = Find(layer, kNumberName, field);
     Value format;
     const std::array<Value, 3> look{Value{"$MAIN_Font"}, Value{12}, Value{0xffffffU}};
     movie.CreateObject(&format, "flash.text.TextFormat", look.data(), static_cast<std::uint32_t>(look.size()));
-    movie.CreateObject(&field, "flash.text.TextField");
+    if (!reuse) movie.CreateObject(&field, "flash.text.TextField");
     if (!format.IsObject() || !field.IsDisplayObject()) return false;
-    format.SetMember("align", Value{"center"});
+    format.SetMember("align", Value{settings::ConditionAlignment(*settings::Effective())});
     field.SetMember("name", Value{kNumberName});
     field.SetMember("defaultTextFormat", format);
+    if (reuse) return true;
     field.SetMember("selectable", Value{false});
     field.SetMember("mouseEnabled", Value{false});
     field.SetMember("width", Value{kBarWidth});
