@@ -178,7 +178,7 @@ namespace fusionui::styles::starfield {
         std::optional<Slant> slant(std::in_place);
         if (right.ammo) {
             // EquippedWeaponAmmo_tf ends at 1751 (right-aligned), VerticalDivider_mc at 1759.8, the total starts at 1768.9.
-            auto clip = std::to_string(right.ammo->first), reserve = std::to_string(right.ammo->second);
+            auto clip = std::to_string(right.ammo->first) + (right.chambered ? "+1" : ""), reserve = std::to_string(right.ammo->second);
             if (right.leftAmmo) {
                 clip = std::format("{} | {}", right.leftAmmo->first, clip);
                 if (right.leftAmmo->second != right.ammo->second) reserve = std::format("{} | {}", right.leftAmmo->second, reserve);

@@ -192,6 +192,7 @@ namespace fusionui::styles::fo4 {
                     Field(1167 + dx, 598 - lift, 1219 + dx, 32, std::format("{:03}", std::max(0, gun.second)), ink, Align::Right);
                 };
                 counter(0, *right.ammo);
+                if (right.chambered) Field(1219, 563 - lift, 1255, 19, "+1", ink, Align::Left);
                 if (right.leftAmmo) counter(-58, *right.leftAmmo);
                 float nameEnd = right.leftAmmo ? 1105.0F : 1163.0F;
                 if (!right.equippedArt.empty()) {
