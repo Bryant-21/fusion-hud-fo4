@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "hud/Mwb.h"
+#include "hud/MwbCheck.h"
+#include "fusionui/modern/Theme.h"
 #include "hud/FusionHost.h"
 #include "hud/ItemTint.h"
 #include "styles/fo76/WheelArt.h"
@@ -37,7 +39,8 @@ struct Status {
 struct Check {
     int level = -1, kind{};
     float x{}, y{};
-    bool counter{};
+    bool counter{}, visible{};
+    float opacity{};
     Clock::time_point updated{};
 };
 std::mutex statusLock;
@@ -60,7 +63,11 @@ void Weapon(const char* name, const char* mode, int capacity, int clip, int rese
 
 void Magazine(int level, int kind, float x, float y, bool counter) {
     std::scoped_lock lock(statusLock);
-    check = {level, kind, x, y, counter, Clock::now()};
+    check.visible = level >= 0 && level <= 5;
+    if (!check.visible) return;
+    const auto now = Clock::now();
+    if (now - check.updated > 250ms) check.opacity = 0;
+    check = {level, kind, x, y, counter, true, check.opacity, now};
 }
 
 struct Item {
@@ -83,18 +90,6 @@ std::string Damage(const char* source) {
     for (std::size_t pos = 0; (pos = result.find('\n', pos)) != std::string::npos; pos += 5)
         result.replace(pos, 1, "  /  ");
     return result;
-}
-
-void Label(ImDrawList& draw, ImVec2 center, const std::string& text, float size, float limit, ImU32 color) {
-    auto* font = ImGui::GetFont();
-    auto box = font->CalcTextSizeA(size, FLT_MAX, 0, text.c_str());
-    if (box.x > limit) {
-        size *= limit / box.x;
-        box = font->CalcTextSizeA(size, FLT_MAX, 0, text.c_str());
-    }
-    const ImVec2 origin{center.x - box.x / 2, center.y - box.y / 2};
-    if (color != IM_COL32_BLACK) draw.AddText(font, size, {origin.x + 1, origin.y + 1}, IM_COL32_BLACK, text.c_str());
-    draw.AddText(font, size, origin, color, text.c_str());
 }
 
 struct Wheel final : fusionui::Client {
@@ -307,24 +302,23 @@ void DrawCheck(unsigned color) {
     Check view;
     {
         std::scoped_lock lock(statusLock);
+        if (check.level < 0 || Clock::now() - check.updated > 250ms) return;
+        const float step = ImGui::GetIO().DeltaTime / .15F;
+        check.opacity = std::clamp(check.opacity + (check.visible ? step : -step), 0.F, 1.F);
+        if (check.opacity <= 0) return;
         view = check;
     }
-    if (view.level < 0 || view.level > 5 || Clock::now() - view.updated > 250ms) return;
-    const auto size = ImGui::GetIO().DisplaySize;
-    const float scale = std::min(size.x / 1280.F, size.y / 720.F);
-    if (scale <= 0) return;
-    const float x = std::clamp(view.x * size.x + (view.counter ? -65.F : 28.F) * scale, 28 * scale, size.x - 38 * scale);
-    const float y = std::clamp(view.y * size.y, 56 * scale, size.y - 56 * scale);
-    auto& draw = *ImGui::GetForegroundDrawList();
-    const float w = (view.kind == 1 ? 9.F : view.kind == 3 ? 17.F : 12.F) * scale;
-    const float radius = (view.kind == 2 ? 8.F : 2.F) * scale;
-    const auto ink = color | IM_COL32_A_MASK;
-    draw.AddRectFilled({x-w, y-34*scale}, {x+w, y+34*scale}, IM_COL32(8, 10, 12, 215), radius);
-    draw.AddRect({x-w, y-34*scale}, {x+w, y+34*scale}, ink, radius);
-    for (int i = 0; i < std::min(4, view.level); ++i) {
-        const auto bottom = y + (30 - 16*i) * scale;
-        draw.AddRectFilled({x-w+3*scale, bottom-12*scale}, {x+w-3*scale, bottom}, ink);
+    std::string label;
+    switch (view.level) {
+    case 0: label = Text("$MWB_FusionHUD_CheckEmpty", "Empty"); break;
+    case 1: label = Text("$MWB_FusionHUD_CheckLess", "Less than half"); break;
+    case 2: label = Text("$MWB_FusionHUD_CheckHalf", "Half"); break;
+    case 3: label = Text("$MWB_FusionHUD_CheckMore", "More than half"); break;
+    default: label = Text("$MWB_FusionHUD_CheckFull", "Full"); break;
     }
-    if (view.level == 5) Label(draw, {x, y-45*scale}, "+1", 15*scale, 40*scale, ink);
+    if (view.level == 5) label += " +1";
+    auto* font = fusionui::modern::theme::CurrentFonts().bold;
+    magazine::Draw(*ImGui::GetForegroundDrawList(), *(font ? font : ImGui::GetFont()), ImGui::GetIO().DisplaySize,
+                   view.x, view.y, view.counter, view.kind, view.level, label, color, view.opacity);
 }
 }
