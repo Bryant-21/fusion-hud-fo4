@@ -1330,6 +1330,7 @@ namespace fusionhud::favorites {
                 }
                 if (Fo4Cross()) SelectOnCross(model.state.selected);  // slots refreshed since the last frame may hide it
                 cw::Advance(model.state, context.deltaSeconds);
+                fusionui::DrawsHud();
                 fusionui::fo4::hud::Begin("##fusionhud-favorites", fusionui::fo4::kFo76Stage);
                 model.pointer = cursorShown;
                 std::array<fusionui::fo4::Hint, 2> extra{};

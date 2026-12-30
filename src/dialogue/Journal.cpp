@@ -4,6 +4,8 @@
 #include "fusionui/FusionUI.h"
 #include "fusionui/fo4/MenuRefs.h"
 
+#include <RE/B/BGSQuestInstanceText.h>
+
 #include <chrono>
 #include <mutex>
 
@@ -59,7 +61,7 @@ namespace fusionhud::dialogue::journal {
         Page g_page;
     }
 
-    std::string FullText(RE::TESTopicInfo* info) {
+    std::string RawText(RE::TESTopicInfo* info) {
         info = Holder(info);
         std::string text;
         for (auto* response = info ? info->responses.head : nullptr; response; response = response->pNext)
@@ -67,8 +69,18 @@ namespace fusionhud::dialogue::journal {
                 if (!text.empty()) text += ' ';
                 text += line;
             }
-        // shortcut: quest alias tags (<Alias=...>) in a full line stay raw; parse them with BGSQuestInstanceText if a mod's lines show them.
         return text;
+    }
+
+    std::string FullText(RE::TESTopicInfo* info) {
+        auto text = RawText(info);
+        const auto* quest = info && info->parentTopic ? info->parentTopic->ownerQuest : nullptr;
+        if (!quest || text.find('<') == std::string::npos) return text;
+        // <Global=...> and <Alias=...>, as the game fills them in the wheel's short line; it leaves other tags like <Lie> alone.
+        RE::BSString resolved;
+        resolved.Set(text.c_str(), 0);
+        RE::BGSQuestInstanceText::ParseString(&resolved, quest, quest->currentInstanceID);
+        return std::string(std::string_view(resolved));
     }
 
     void Add(RE::TESObjectREFR& speaker, RE::TESTopicInfo* info, bool player, RE::TESObjectREFR* partner) {

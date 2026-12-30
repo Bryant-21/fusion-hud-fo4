@@ -22,9 +22,10 @@ namespace fusionhud::menuparts {
     using frames::OnHighlight;
     using fusionui::styles::controls::kScreenHintY;
 
-    // The HUD's button-hint bar, a movable HUD part: the stock bar's place (bottom centre), or the fo76 style's own bar.
+    // The HUD's button-hint bar, a movable HUD part: the stock bar's place (bottom centre), or the fo76 style's bar where its
+    // full-screen menus draw theirs (ScreenHints).
     inline int HudHintBar(std::span<const fusionui::fo4::Hint> hints) {
         fusionui::fo4::hud::Part part(fusionui::fo4::hud::LayoutId::HintBar);
-        return FamilyNow() == Family::Fallout76 ? fusionui::fo76::HintBar(hints, 928.0F) : Hints(hints, 676, fusionui::common::HudColor());
+        return FamilyNow() == Family::Fallout76 ? fusionui::fo76::HintBar(hints, kFo76ScreenHintY) : Hints(hints, 676, fusionui::common::HudColor());
     }
 }

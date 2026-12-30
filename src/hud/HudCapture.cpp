@@ -196,13 +196,21 @@ std::vector<Hint> Hints(Value& bar)
     return hints;
 }
 
+bool PromptUp(const Value& rollover, std::string_view text, const std::vector<Hint>& hints)
+{
+    Value name;
+    return hudrules::PromptUp(text, Member(rollover, "RolloverName_tf", name) && Boolean(name, "visible"), !hints.empty());
+}
+
 void Hold(Value& center, Capture& capture)
 {
     Value rollover, bar;
     if (!Member(center, "RolloverWidget_mc", rollover) || !Member(rollover, "ButtonHintBar_mc", bar)) return;
     capture.rolloverName = Text(rollover, "RolloverName_tf");
     capture.fades.rollover = Fade(rollover, 2);
-    if (const auto hints = Hints(bar); !hints.empty()) {
+    const auto hints = Hints(bar);
+    capture.rolloverUp = PromptUp(rollover, capture.rolloverName, hints);
+    if (!hints.empty()) {
         capture.holdKey = hints.front().key;
         capture.holdAction = hints.front().label;
         capture.holdPad = hints.front().pad;
@@ -494,7 +502,9 @@ Extras ReadExtras(Value& root, Found& found)
                     extras.hoverCondition = static_cast<float>(std::clamp(Number(fill, "scaleX") / full, 0.0, 1.0));
             Value tagged;
             extras.hoverTagged = Member(rollover, "TaggedForSearchIcon_mc", tagged) && Boolean(tagged, "visible");
-            if (auto hints = Hints(bar); !hints.empty()) {
+            auto hints = Hints(bar);
+            extras.hoverUp = PromptUp(rollover, extras.hoverName, hints);
+            if (!hints.empty()) {
                 if (hints.size() > 1) extras.hoverSecondHint = std::move(hints[1]);
                 extras.hoverHint = std::move(hints.front());
             }
@@ -526,13 +536,16 @@ Notices ReadNotices(Value& root)
     Notices notices;
     Value group, clip;
     if (Member(root, "HUDNotificationsGroup_mc", group)) {
+        notices.groupAlpha = Fade(group, 1);
         if ((notices.messagesFound = Member(group, "Messages_mc", clip)))
             Rows(clip, "HUDMessageItemInternal_mc", notices.messages, [](Value& item, Value& inner, Notices::Message& row) {
                 Value icon;
                 row.text = Text(inner, "MessageText_tf");
-                // A HUD replacer that draws the words in a clip of its own leaves a dot here; the row's data still holds them.
-                if (Value data; row.text == "." && item.GetMember("data", &data) && data.IsObject())
-                    row.text = messagebox::TextFromHtml(String(data, "messageText"));
+                // A HUD replacer that draws the words in a clip of its own leaves a dot here, and a button's glyph reads as its
+                // bare letter; the row's data still holds both.
+                if (Value data; item.GetMember("data", &data) && data.IsObject())
+                    if (const auto html = String(data, "messageText"); row.text == "." || html.find("</") != std::string::npos)
+                        row.text = messagebox::TextFromHtml(html);
                 row.radio = Member(inner, "RadioStationIcon_mc", icon) && Boolean(icon, "visible");
                 return true;
             });

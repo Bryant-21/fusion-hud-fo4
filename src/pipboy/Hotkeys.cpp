@@ -585,7 +585,9 @@ private:
     void OnPad(RE::ButtonEvent& event, std::uint32_t code)
     {
         const auto modifier = g_modifier.load();
-        if (code == modifier) modifierHeld_ = !event.QReleased();
+        const auto now = hotkeypads::HeldButton::Clock::now();
+        if (code == modifier) modifier_.Event(event.QReleased(), now);
+        else if (!modifier_.Down(now)) chords_.Lapsed();
         if (jumps_.Take(code, event.QJustPressed(), event.QReleased())) {
             event.disabled = true;
             return;
@@ -607,7 +609,7 @@ private:
         const auto step = chords_.Button(code, event.QJustPressed(), event.QReleased(), modifier, pads, canFire);
         if (step.swallow) event.disabled = true;
         // Modifier + D-pad Down / Up jumps to the list's last / first row: the chord pool never hands out Up or Down.
-        if (!step.fire && modifierHeld_ && !event.disabled && event.QJustPressed() &&
+        if (!step.fire && modifier_.Down(now) && !event.disabled && event.QJustPressed() &&
             (code == hotkeypads::kDpadDown || code == hotkeypads::kDpadUp) && pipboylist::Jump(code == hotkeypads::kDpadDown)) {
             event.disabled = true;
             jumps_.Fired(code, event.QReleased());
@@ -622,7 +624,7 @@ private:
     hotkeypads::Swallow swallow_;  // input thread, keyboard
     hotkeypads::Chords chords_;    // input thread, gamepad
     hotkeypads::Swallow jumps_;    // input thread, gamepad
-    bool modifierHeld_{};
+    hotkeypads::HeldButton modifier_;
 };
 }
 

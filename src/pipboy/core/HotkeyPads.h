@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -84,6 +85,9 @@ public:
         return (down_ && button == modifier) || std::ranges::find(held_, button) != held_.end();
     }
 
+    // The modifier's release never came.
+    void Lapsed() { down_ = false; }
+
     template <class CanFire>
     Step Button(std::uint32_t button, bool justPressed, bool released, std::uint32_t modifier, const std::vector<Pad>& pads, CanFire&& canFire)
     {
@@ -118,6 +122,18 @@ public:
 private:
     std::vector<std::uint32_t> held_;
     bool down_{}, used_{};
+};
+
+// A held button sends an event every frame. Its release never arrives when a window over the Pip-Boy or a loss of focus
+// takes it, so a button that has gone quiet is up.
+class HeldButton {
+public:
+    using Clock = std::chrono::steady_clock;
+    void Event(bool released, Clock::time_point now) { seen_ = released ? std::nullopt : std::optional{now}; }
+    bool Down(Clock::time_point now) const { return seen_ && now - *seen_ < std::chrono::milliseconds(500); }
+
+private:
+    std::optional<Clock::time_point> seen_;
 };
 
 class Swallow {

@@ -6,6 +6,7 @@
 #include "fusionframework/AlternateStart.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/fo4/Style.h"
 #include "fnvui/FnvUi.h"
 #include "hud/Client.h"
@@ -123,7 +124,7 @@ void Refresh(int frames, std::uint64_t submit)
 template <class Call>
 void Submit(std::uint64_t submit, Call call)
 {
-    F4SE::GetTaskInterface()->AddTask([submit, call] {
+    fusionui::QueueGameTask([submit, call] {
         call();
         Refresh(kSettleFrames, submit);
     });
@@ -460,7 +461,7 @@ private:
     {
         if (s_.submitted) return;
         s_.submitted = true;
-        F4SE::GetTaskInterface()->AddTask([tags = s_.tags, traits = s_.traits, this] {
+        fusionui::QueueGameTask([tags = s_.tags, traits = s_.traits, this] {
             if (!g_api->chooseCharacter(tags.data(), static_cast<std::uint32_t>(tags.size()), traits.data(), static_cast<std::uint32_t>(traits.size())))
                 spdlog::warn("Legends skills: character choices refused; the start goes on without them");
             fusionui::Close(*this);
@@ -546,7 +547,11 @@ public:
     RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
     {
         if (!event.opening || event.menuName != kPerkChart || !g_api->legacyPerksOnly()) return RE::BSEventNotifyControl::kContinue;
-        if (auto* queue = RE::UIMessageQueue::GetSingleton()) queue->AddMessage(RE::BSFixedString{kPerkChart}, RE::UI_MESSAGE_TYPE::kHide);
+        if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+            queue->AddMessage(RE::BSFixedString{kPerkChart}, RE::UI_MESSAGE_TYPE::kHide);
+            // Advance opens this menu in gameplay only: left open, the Pip-Boy would make its LEVEL UP key look dead.
+            queue->AddMessage(RE::PipboyMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide);
+        }
         g_chartOpened = true;
         return RE::BSEventNotifyControl::kContinue;
     }

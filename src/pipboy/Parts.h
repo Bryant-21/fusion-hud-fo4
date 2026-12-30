@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -7,7 +8,7 @@
 #include "pipboy/core/ItemClass.h"
 
 namespace F4SE { class SerializationInterface; }
-namespace RE { class TESBoundObject; }
+namespace RE { class TESBoundObject; class TESQuest; }
 namespace fusionhud::pull { struct Hotkey; }
 
 namespace fusionhud::pipboy {
@@ -65,6 +66,15 @@ namespace fusionhud::pipboy {
     namespace tabs {
         // The movie also serves the item list, so it loads with tabsOn false and only the tabs stay vanilla.
         void Install(bool tabsOn, bool questTabsOn);
+    }
+    namespace questgames {
+        struct Heading {
+            std::uint32_t order;
+            std::string name;  // a translation key, or the text itself
+        };
+        void Install();
+        // The quest's group in the DATA lists; none while one game is loaded or [PipboyTabs] bQuestGames is off.
+        std::optional<Heading> Of(const RE::TESQuest& quest);
     }
     namespace mapareas {
         void Install();

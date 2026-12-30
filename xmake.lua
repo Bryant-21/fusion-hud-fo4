@@ -18,7 +18,7 @@ if os.scriptdir() == os.projectdir() then
     local minhook = fusionframework_minhook_dir()
 
     set_project("FusionHUD")
-    set_version("4.0.0")
+    set_version("4.1.1")
     set_languages("c++23")
     set_encodings("utf-8")
     set_warnings("allextra")
@@ -56,6 +56,7 @@ if os.scriptdir() == os.projectdir() then
         add_files("src/reputation/*.cpp")
         add_files("src/skyrim/*.cpp")
         add_files("src/oblivion/*.cpp")
+        add_files("src/starfield/*.cpp")
         add_files("src/fnvui/*.cpp")
         add_headerfiles("src/**.h")
         add_rules("utils.bin2c", { extensions = { ".toml" } })
@@ -86,6 +87,8 @@ if os.scriptdir() == os.projectdir() then
             os.cp(path.join(os.projectdir(), "assets/skins/*.json"), path.join(assets, "Skins"))
             os.mkdir(path.join(assets, "ColorSets"))
             os.cp(path.join(os.projectdir(), "assets/ColorSets/Default.toml"), path.join(assets, "ColorSets"))
+            os.mkdir(path.join(assets, "QuestGames"))
+            os.cp(path.join(os.projectdir(), "assets/QuestGames/*.json"), path.join(assets, "QuestGames"))
         end)
 
 end

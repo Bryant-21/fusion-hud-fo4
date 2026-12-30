@@ -22,11 +22,15 @@ namespace fusionhud::dialogue {
         bool numbers{};
         bool dim = true;  // options already said draw dimmer (XDI's bDimSpokenOptions)
         float passed = -1;
+        std::optional<float> bottom;  // where a list ends, instead of the style's own place for it
         Tints tints;
     };
 
     // `cursor` is in render-target pixels.
     int Draw(const View& view, int highlight, std::optional<ImVec2> cursor);
+
+    // The list alone, over a stock menu that takes the input. Returns where each option drew, in stage units (x, y, width, height).
+    std::vector<ImVec4> DrawList(const View& view, int highlight);
 
     struct HistoryView {
         std::vector<history::Entry> entries;

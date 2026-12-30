@@ -507,6 +507,9 @@ iSize = 100
 bEnabled = true
 # Fallout 76's quest category tabs on DATA; off keeps the game's own DATA tabs. Restart to apply.
 bQuestTabs = true
+# With several games' quests loaded (converted games), a heading per game in each DATA quest list; needs bQuestTabs.
+# Which plugin belongs to which game: F4SE/Plugins/FusionHUD/QuestGames/*.json.
+bQuestGames = true
 # How many recent pickups NEW lists (1-100); restart to apply.
 iNewItemCount = 20
 
@@ -833,6 +836,8 @@ bEnabled = true
 sSaveList = "extended"
 # A converted game's title theme: "fnv", "fo3" or "skyrim" (a theme the install has), "random", or empty for the conversion's own default.
 sMenuMusic = ""
+# The converted game's title picture and logo; false shows Fallout 4's title video instead and keeps the music.
+bTitlePicture = true
 # Hides the news message ("Fallout 4 Updates" or "Creation Club News") at the title menu's top right, with bEnabled off too.
 bHideNews = true
 
@@ -849,8 +854,8 @@ bEnabled = true
 
 # Death Screen.
 [DeathScreen]
-# A death screen in the HUD's style: Fallout 4's counts down to the game's own reload; a mod's respawn flow
-# (Tales) shows its timer and respawn key. false draws nothing.
+# A death screen in the HUD's style: YOU DIED until the game loads the last save; a mod's respawn flow (Tales) shows its
+# timer and respawn key. false draws nothing.
 bEnabled = true
 
 # Message Boxes.

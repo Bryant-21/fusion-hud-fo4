@@ -659,7 +659,7 @@ namespace fusionui::fo76::hud {
             else if (icons::HasArt("hud.levelup")) Icon("hud.levelup", 959, kArtY, layout::kFo76LevelUpArtSize, palette.hud, alpha, kDrop);
             else Icon("hud.levelup", 959, kArtY, 64, palette.hud, alpha * 0.5F, kDrop);
             Caps(957, layout::kFo76LevelUpTextY, 41, fusionhud::i18n::Text("$LEVEL UP", "LEVEL UP"), Fade(palette.hud, alpha), true, Align::Center, 0.6F, kDrop);
-            if (!xp.hint.empty()) Caps(957, layout::kFo76LevelUpHintY, 15.5F, xp.hint, Fade(palette.hud, alpha), true, Align::Center, 0.4F, kDrop);
+            if (!xp.hint.empty()) PadCaps(957, layout::kFo76LevelUpHintY, 15.5F, xp.hint, Fade(palette.hud, alpha), true, Align::Center, 0.4F, kDrop);
             return;
         }
         Caps(781, 803, 15.5F, std::vformat(fusionhud::i18n::Text("$FusionHUD_LevelNumberCaps", "LEVEL {}"), std::make_format_args(xp.level)), gold, true, Align::Left, 0.4F, kDrop);

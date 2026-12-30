@@ -1,11 +1,11 @@
 #include "pch.h"
 #include "looks/BodyOverlays.h"
+#include "fusionframework/FileSize.h"
 
 #include <RE/B/BSEffectShaderMaterial.h>
 #include <RE/B/BSEffectShaderProperty.h>
 #include <RE/B/BSGeometry.h>
 #include <RE/B/BSLightingShaderProperty.h>
-#include <RE/B/BSResourceNiBinaryStream.h>
 #include <RE/B/BSShaderData.h>
 #include <RE/B/BSShaderMaterial.h>
 #include <RE/B/BSVisit.h>
@@ -115,7 +115,7 @@ namespace fusionhud::looks::body {
             return copy;
         }
 
-        bool Exists(const std::string& path) { return static_cast<bool>(RE::BSResourceNiBinaryStream(("Materials\\" + path).c_str())); }
+        bool Exists(const std::string& path) { return fusionframework::files::Size(("Materials\\" + path).c_str()).has_value(); }
     }
 
     void DrawOverlays(RE::BipedAnim& biped, const std::vector<ShownOverlay>& overlays) {

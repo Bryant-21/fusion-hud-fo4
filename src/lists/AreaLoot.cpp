@@ -174,6 +174,7 @@ namespace {
     namespace quick {
         constexpr std::size_t kContainer = 0xD0;   // ObjectRefHandle
         constexpr std::size_t kMode = 0xF4;        // QuickContainerMode
+        constexpr std::size_t kDropped = 0xFA;     // bool: the container had dropped weapons to list
         constexpr std::size_t kInterface = 0x1B0;  // InventoryUserUIInterface
         constexpr std::size_t kSelected = 0x274;   // std::int32_t
 
@@ -199,9 +200,8 @@ namespace {
     Temps g_containerTemps, g_quickTemps;
     std::unordered_map<std::uint32_t, std::uint32_t> g_tempHolds;  // corpse handle bits -> lists holding it
 
-    void HoldDroppedWeapons(RE::Actor& corpse, RE::ObjectRefHandle handle, Temps& temps) {
-        temps.push_back(handle);
-        if (g_tempHolds[handle.get_handle()]++ || !corpse.extraList) return;
+    void ListDroppedWeapons(RE::Actor& corpse) {
+        if (!corpse.extraList) return;
         bool added{};
         struct {
             RE::TESObjectREFR* container;
@@ -209,6 +209,11 @@ namespace {
         } functor{&corpse, &added};
         static REL::Relocation<void (*)(RE::ExtraDataList*, void*)> addTemp{ids::AreaLoot::AddTempDroppedItems};
         addTemp(corpse.extraList.get(), &functor);
+    }
+
+    void HoldDroppedWeapons(RE::Actor& corpse, RE::ObjectRefHandle handle, Temps& temps) {
+        temps.push_back(handle);
+        if (!g_tempHolds[handle.get_handle()]++) ListDroppedWeapons(corpse);
     }
 
     void ReleaseDroppedWeapons(Temps& temps) {
@@ -237,6 +242,28 @@ namespace {
         }
     };
     MenuEvents g_menuEvents;
+
+    // Points a take at another corpse. The engine picks a dropped weapon up from the ground only when the container it opened
+    // had one; otherwise the listed copy is handed over, and the weapon stays to be listed and taken again.
+    class TakeFrom {
+    public:
+        TakeFrom(RE::ObjectRefHandle& container, bool& dropped, const RE::ObjectRefHandle& owner)
+            : container_(container), dropped_(dropped), savedContainer_(container), savedDropped_(std::exchange(dropped, true)) {
+            container = owner;
+        }
+        ~TakeFrom() {
+            container_ = savedContainer_;
+            dropped_ = savedDropped_;
+        }
+        TakeFrom(const TakeFrom&) = delete;
+        TakeFrom& operator=(const TakeFrom&) = delete;
+
+    private:
+        RE::ObjectRefHandle& container_;
+        bool& dropped_;
+        RE::ObjectRefHandle savedContainer_;
+        bool savedDropped_;
+    };
 
     RE::Actor* CorpseFor(const RE::ObjectRefHandle& handle) {
         const auto ref = handle.get();
@@ -327,28 +354,23 @@ namespace {
         if (fromContainer)
             std::ranges::copy_if(g_containerGroups, std::back_inserter(groups), [&](const Group& group) { return Covers(entry, group); });
         if (!groups.empty()) {
-            const auto saved = menu->containerRef;
             SourceCounts sourceCounts;
             std::uint32_t moved{}, result{};
             for (const auto& group : groups)
                 moved += TakeAcrossSources(group.sources, count, SourceCount, [&](const Source& source, std::uint32_t amount) {
                     SourceEntry actual{source};
                     const auto before = actual.Count();
-                    menu->containerRef = source.owner;
+                    const TakeFrom from{menu->containerRef, menu->addedTempItems, source.owner};
                     result = g_transferItem(menu, actual.Native(), amount, true);
                     const auto after = SourceCount(source);
                     return before > after ? before - after : 0u;
                 });
-            menu->containerRef = saved;
             return moved ? 4u : std::max(result, kNothingMoved);
         }
         const auto owner = fromContainer ? g_containerOwners.find(entry.invHandle.id) : g_containerOwners.end();
         if (owner == g_containerOwners.end()) return g_transferItem(menu, entry, count, fromContainer);
-        const auto saved = menu->containerRef;
-        menu->containerRef = owner->second;
-        const auto result = g_transferItem(menu, entry, count, fromContainer);
-        menu->containerRef = saved;
-        return std::max(result, kNothingMoved);
+        const TakeFrom from{menu->containerRef, menu->addedTempItems, owner->second};
+        return std::max(g_transferItem(menu, entry, count, fromContainer), kNothingMoved);
     }
 
     bool SelectedIsForeign(void* model, RE::ObjectRefHandle& owner) {
@@ -379,9 +401,12 @@ void QuickLootUpdate(void* model, const void* target, std::int32_t phase) {
     }
     if (phase == 1) {
         g_quickGroups.clear();
-        // Before the engine adds the new target's own dropped weapon, which may be one held here.
-        ReleaseDroppedWeapons(g_quickTemps);
         const auto& handle = *static_cast<const RE::ObjectRefHandle*>(target);
+        // The engine has just listed the new target's own dropped weapon. If the last list held that corpse too, the release
+        // takes both listings away, so one goes back.
+        const bool held = std::ranges::contains(g_quickTemps, handle);
+        ReleaseDroppedWeapons(g_quickTemps);
+        if (auto* corpse = held ? CorpseFor(handle) : nullptr) ListDroppedWeapons(*corpse);
         if (loot) {
             if (const auto reference = handle.get()) pull::LootContainer(reference.get(), CorpseFor(handle), true);
             if (auto* opened = CorpseFor(handle)) corpses::highlight::Inspected(*opened);
@@ -402,10 +427,10 @@ bool QuickLootTake(void* model) {
     auto& inv = quick::at<RE::InventoryUserUIInterface>(model, quick::kInterface);
     auto& selected = quick::at<std::int32_t>(model, quick::kSelected);
     auto& container = quick::at<RE::ObjectRefHandle>(model, quick::kContainer);
+    auto& dropped = quick::at<bool>(model, quick::kDropped);
     if (!inv.entriesInvalid && selected >= 0 && static_cast<std::uint32_t>(selected) < inv.stackedEntries.size()) {
         if (const auto* found = FindGroup(g_quickGroups, inv.stackedEntries[selected])) {
             const auto group = *found;
-            const auto saved = container;
             const auto savedSelection = selected;
             SourceCounts sourceCounts;
             for (const auto& source : group.sources) {
@@ -413,13 +438,12 @@ bool QuickLootTake(void* model) {
                 if (!actual.Count()) continue;
                 auto& row = Entries(inv)[savedSelection];
                 std::swap(row, static_cast<Entry&>(actual));
-                container = source.owner;
+                const TakeFrom from{container, dropped, source.owner};
                 selected = savedSelection;
                 inv.entriesInvalid = false;
                 quickloot::TakeSelected(model);
                 std::swap(row, static_cast<Entry&>(actual));
             }
-            container = saved;
             selected = savedSelection;
             inv.entriesInvalid = true;
             return true;
@@ -427,10 +451,8 @@ bool QuickLootTake(void* model) {
     }
     RE::ObjectRefHandle owner;
     if (!SelectedIsForeign(model, owner)) return false;
-    const auto saved = container;
-    container = owner;
+    const TakeFrom from{container, dropped, owner};
     quickloot::TakeSelected(model);
-    container = saved;
     return true;
 }
 

@@ -553,7 +553,7 @@ namespace fusionui::styles::pipboy3000 {
             Text(1211, y - 42, 19, std::to_string(level + 1), ink, Align::Center);
             if (xp.levelUp) {
                 Text(1232, y + 10, 24, fusionhud::i18n::Text("$LEVEL UP", "LEVEL UP"), ink, Align::Right);
-                if (!xp.hint.empty()) Text(1232, y - 66, 15, xp.hint, ink, Align::Right);  // over the ruler: the needs sit under it
+                if (!xp.hint.empty()) PadText(1232, y - 66, 15, xp.hint, ink, Align::Right);  // over the ruler: the needs sit under it
             } else {
                 Text(1232, y + 11, 13, "XP", ink, Align::Right);
                 Text(1232 - TextWidth(13, "XP") - 2, y + 7, 32, std::format("+{}", xp.gained), ink, Align::Right);

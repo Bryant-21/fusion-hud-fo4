@@ -45,7 +45,7 @@ inline constexpr CompassMarkerSizes CompassSizes(CompassStyle style)
     case CompassStyle::kFo76: return {12, 50};        // the enemy dot (radius 6); quest and power armor art
     case CompassStyle::kPipBoy3000: return {10, 15};  // the actor tick; the objective pin
     case CompassStyle::kSkyrim: return {8.6F, 33.6F};
-    case CompassStyle::kStarfield: return {15, 15};
+    case CompassStyle::kStarfield: return {10, 15};   // the enemy dot; mission art
     default: return {6, 30};                          // fo4: the enemy box; a location icon
     }
 }
@@ -558,6 +558,18 @@ inline void HideForImmersion(hud::Right& right, const Immersion& hide)
 // a container; the other modes (companions, power armor, turrets, workshops) keep their prompts.
 inline constexpr bool QuickLootHidden(bool hide, int mode) { return hide && (mode == 0 || mode == 6); }
 
+// Whether FO4 still offers its activate prompt. Dropping one hides the name and the buttons at once, but the name's text
+// stays in the widget while that fades, also with the crosshair already on something that has no prompt of its own.
+inline bool PromptUp(std::string_view name, bool nameVisible, bool buttons)
+{
+    return buttons || (nameVisible && name.find_first_not_of(' ') != std::string_view::npos);
+}
+
+// Whether an offered prompt is drawn anew, or as it was last drawn. The crosshair leaves a target a moment before FO4 drops
+// its prompt, but FO4 also offers prompts with nothing picked (a commanded companion's Move, at the ground): those read
+// differently from the last one.
+inline constexpr bool PromptLive(bool up, bool picked, bool sameText) { return up && (picked || !sameText); }
+
 // What stays of a hidden quick loot: the container's name with the key that activates it, drawn as an item hover.
 inline hud::ItemHover QuickLootPrompt(std::string_view title, std::string_view key, std::uint32_t pad = hud::kNoPad)
 {
@@ -827,15 +839,14 @@ inline hud::Fades RidingFades(hud::Fades fades, bool compass)
 
 // Through a scope (FO4's ScopeMenu HUD mode) the scope's own art keeps the screen and FO4 hides its compass and every
 // widget the mode turns off; the native HUD shows only what FO4 still would. `stock` is FO4's widget fades (HudCapture):
-// a hidden stock widget hides its element, and the parts with no widget of their own follow the group they sit in.
+// a hidden stock widget hides its element, and the parts with no widget of their own follow the group they sit in. The AP
+// meter and the needs keep their own fades: FO4's AP meter also fades out whenever AP is full, god mode's included.
 inline hud::Fades ScopeFades(hud::Fades fades, const hud::Fades& stock)
 {
     const auto follow = [](float& fade, float shown) { if (shown <= 0) fade = 0; };
     follow(fades.hp, stock.hp);
     follow(fades.rads, stock.rads);
     follow(fades.magicka, stock.hp);
-    follow(fades.ap, stock.ap);
-    follow(fades.needs, stock.ap);
     follow(fades.ammo, stock.ammo);
     follow(fades.overheat, stock.ammo);
     follow(fades.condition, stock.ammo);

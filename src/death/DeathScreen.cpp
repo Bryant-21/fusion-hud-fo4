@@ -25,22 +25,6 @@ namespace fusionhud::death {
         std::optional<Screen> g_screen;  // game thread writes, render and input threads read
         Clock::time_point g_shownAt;
 
-        // Game thread only.
-        float g_deadFor{};
-        Clock::time_point g_lastTick = Clock::now();
-
-        bool Paused() {
-            auto* ui = RE::UI::GetSingleton();
-            auto* main = RE::Main::GetSingleton();
-            return (ui && ui->menuMode) || (main && (!main->gameActive || main->freezeTime));
-        }
-
-        float ReloadTime() {
-            auto* settings = RE::GameSettingCollection::GetSingleton();
-            const auto* setting = settings ? settings->GetSetting("fPlayerDeathReloadTime") : nullptr;
-            return setting ? setting->GetFloat() : 10.0F;
-        }
-
         std::optional<Screen> Current(float& alpha) {
             std::scoped_lock lock(g_mutex);
             if (g_screen) alpha = Alpha(*g_screen, std::chrono::duration<float>(Clock::now() - g_shownAt).count());
@@ -59,6 +43,7 @@ namespace fusionhud::death {
                 model.seconds = screen->seconds;
                 model.title = screen->title;
                 model.hint = screen->hint;
+                fusionui::DrawsHud();
                 fusionui::fo4::hud::Begin("##fusionhud-death", fusionui::fo4::kFo76Stage);
                 fusionui::screens::death::Draw(model, alpha);
                 fusionui::fo4::hud::End();
@@ -99,13 +84,10 @@ namespace fusionhud::death {
 
         void Tick() {
             const auto now = Clock::now();
-            const float step = Paused() ? 0.0F : std::min(std::chrono::duration<float>(now - g_lastTick).count(), 1.0F);
-            g_lastTick = now;
             auto* player = RE::PlayerCharacter::GetSingleton();
             // IsDead(false) is also true for a player who is down and waiting for a revive.
             const bool dead = player && player->IsDead(true);
-            g_deadFor = dead ? g_deadFor + step : 0.0F;
-            const auto next = Enabled() ? Pick(pull::DeathFrame(), dead, g_deadFor, ReloadTime()) : std::nullopt;
+            const auto next = Enabled() ? Pick(pull::DeathFrame(), dead) : std::nullopt;
 
             std::optional<Screen> before;
             {

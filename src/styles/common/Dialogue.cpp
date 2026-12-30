@@ -22,7 +22,7 @@ namespace fusionhud::dialogue {
         }
 
         // The whole option takes the check's tint (FO4 tints the button clip, glyph and text alike); one already said
-        // drops to SetClipColorByDifficulty's 0.4 brightness in FO4 and XDI's 0.6 alpha elsewhere.
+        // drops to kSaidBrightness in FO4 (the game's own 0.4 is unreadable on the box's shade) and XDI's 0.6 alpha elsewhere.
         ImU32 OptionInk(const Option& option, const View& view, ImU32 ink) {
             auto color = option.textColor ? IM_COL32((*option.textColor >> 16) & 0xFF, (*option.textColor >> 8) & 0xFF, *option.textColor & 0xFF,
                                                      static_cast<int>(ink >> IM_COL32_A_SHIFT))
@@ -66,7 +66,8 @@ namespace fusionhud::dialogue {
                 canvas->AddTriangleFilled(at(-0.45F, 0.4F), at(-0.05F, 0.4F), at(-0.55F, 0.9F), ink);
             };
             switch (icon) {
-            case Icon::None: return;
+            case Icon::None:
+            case Icon::Key: return;
             case Icon::Barter:
                 fusionui::icons::DrawGame(canvas, "currency.caps", at(0, 0), Px(size), ink, 1.0F, false);
                 return;
@@ -146,12 +147,21 @@ namespace fusionhud::dialogue {
                                       At(cx - d.x * r * 0.6F + d.y * r, cy - d.y * r * 0.6F - d.x * r), ink);
         }
 
+        void OptionIcon(const Option& option, const View& view, float cx, float cy, float size, ImU32 ink) {
+            if (option.icon == Icon::Key) ButtonKey(cx, cy, size * 1.3F, option.slot, view.gamepad, ink);
+            else IconGlyph(option.icon, cx, cy, size, ink);
+        }
+
         int Wheel(const View& view, int highlight, std::optional<ImVec2> cursor, ImU32 ink) {
             const float cx = Width() / 2, size = FamilyNow() == Family::Fallout4 ? 16.0F : 15.0F, key = 20, half = 300;
             // A cross of keys that keep their places whatever the labels, under the subtitles (they end at y 640).
             constexpr float kPitch = 26, kCentreY = 674;
             constexpr std::array<ImVec2, 4> kPlace{{{0, 1}, {1, 0}, {-1, 0}, {0, -1}}};
             int hovered = -1;
+            float x0 = cx, y0 = kCentreY, x1 = cx, y1 = kCentreY;
+            auto* list = kit::Canvas();
+            list->ChannelsSplit(2);
+            list->ChannelsSetCurrent(1);
             for (std::size_t i = 0; i < view.options.size(); ++i) {
                 const auto& option = view.options[i];
                 if (option.slot < 0 || option.slot >= kSlots) continue;
@@ -165,6 +175,8 @@ namespace fusionhud::dialogue {
                 const float span = key + 8 + iconWidth + textWidth;
                 const Rect box{left ? keyX + key / 2 - span - 4 : keyX - key / 2 - 4, y - key / 2 - 3, span + 8, key + 6};
                 if (Inside(box, cursor)) hovered = static_cast<int>(i);
+                x0 = std::min(x0, box.x), y0 = std::min(y0, box.y);
+                x1 = std::max(x1, box.x + box.width), y1 = std::max(y1, box.y + box.height);
                 const bool lit = static_cast<int>(i) == highlight;
                 auto color = OptionInk(option, view, ink);
                 if (lit) {
@@ -179,6 +191,9 @@ namespace fusionhud::dialogue {
                 }
                 Text(x, y - size / 2 - 1, size, label, color, left ? Align::Right : Align::Left, false, textWidth);
             }
+            list->ChannelsSetCurrent(0);
+            if (x1 > x0 && FamilyNow() == Family::Fallout4) frames::PanelBacking(x0 - 6, y0 - 4, x1 - x0 + 12, y1 - y0 + 8, ink, true);
+            list->ChannelsMerge();
             return hovered;
         }
 
@@ -208,6 +223,14 @@ namespace fusionhud::dialogue {
 
         // The list's first shown row, kept between frames (render thread only).
         std::size_t g_listFirst = 0;
+        // Where the shown rows last drew (render thread only).
+        std::vector<ImVec4> g_rows;
+
+        bool RowHovered(std::size_t index, Rect box, std::optional<ImVec2> cursor) {
+            g_rows.resize(std::max(g_rows.size(), index + 1));
+            g_rows[index] = {box.x, box.y, box.width, box.height};
+            return Inside(box, cursor);
+        }
 
         Rows Fit(const View& view, int highlight, float size, float textWidth, float minHeight, float gap, float maxHeight, bool bold = false) {
             Rows rows;
@@ -227,10 +250,11 @@ namespace fusionhud::dialogue {
         }
 
         int ListFo4(const View& view, int highlight, std::optional<ImVec2> cursor, ImU32 ink) {
-            const float width = Width() * kFo4ListShare, x = (Width() - width) / 2, top = 485, size = 16, row = 24, tick = 4;
+            const float width = Width() * kFo4ListShare, x = (Width() - width) / 2, size = 16, row = 24, tick = 4;
             const float iconX = x + 19, textX = x + 35, textWidth = width - 35 - 10;
             const auto rows = Fit(view, highlight, size, textWidth, row, 0, 200);
-            const float bottom = top + 4 + rows.height + 8;
+            const float top = view.bottom ? *view.bottom - rows.height - 12 : 485, bottom = top + 4 + rows.height + 8;
+            frames::PanelBacking(x, top, width, bottom - top, ink, true);
             if (!view.speaker.empty()) Text(Width() / 2, top - 23, size, view.speaker, IM_COL32_WHITE, Align::Center, true, width);
             for (const float y : {top, bottom}) Line(x, y, x + width, y, ink, 1.5F);
             for (const float edge : {x, x + width}) {
@@ -242,11 +266,11 @@ namespace fusionhud::dialogue {
             for (std::size_t i = rows.first; i < rows.last; ++i) {
                 const auto& option = view.options[i];
                 const Rect box{x + 7, y, width - 11, rows.heights[i]};
-                if (Inside(box, cursor)) hovered = static_cast<int>(i);
+                if (RowHovered(i, box, cursor)) hovered = static_cast<int>(i);
                 const auto color = OptionInk(option, view, ink);
                 if (static_cast<int>(i) == highlight)
                     kit::Canvas()->AddRect(At(box.x, box.y), At(box.x + box.width, box.y + box.height), color, 0, 0, Px(1.25F));
-                IconGlyph(option.icon, iconX, y + row / 2, size * 0.9F, color);
+                OptionIcon(option, view, iconX, y + row / 2, size * 0.9F, color);
                 Wrapped(textX, y + (row - size) / 2 - 2, size, textWidth, rows.lines[i], color, false, Align::Left);
                 y += rows.heights[i];
             }
@@ -260,7 +284,7 @@ namespace fusionhud::dialogue {
             namespace t = fusionui::fo76::theme;
             const auto gold = t::MenuInk(t::Gold);
             constexpr float kPad = 10, kGap = 10, kSize = 16;
-            const float width = Width() * kFo76ListShare, x = (Width() - width) / 2, bottom = 652;
+            const float width = Width() * kFo76ListShare, x = (Width() - width) / 2, bottom = view.bottom.value_or(652.0F);
             const bool icons = std::ranges::any_of(view.options, [](const Option& option) { return option.icon != Icon::None; });
             const float iconColumn = icons ? 26.0F : 0.0F;
             const float textX = x + 14 + iconColumn, textWidth = width - 28 - iconColumn;
@@ -272,11 +296,11 @@ namespace fusionhud::dialogue {
             for (std::size_t i = rows.first; i < rows.last; ++i) {
                 const auto& option = view.options[i];
                 const Rect box{x + 6, y - 4, width - 12, rows.heights[i] + 8};
-                if (Inside(box, cursor)) hovered = static_cast<int>(i);
+                if (RowHovered(i, box, cursor)) hovered = static_cast<int>(i);
                 if (static_cast<int>(i) == highlight)
                     kit::Canvas()->AddRect(At(box.x, box.y), At(box.x + box.width, box.y + box.height), gold, 0, 0, Px(1.5F));
                 const auto color = OptionInk(option, view, ink);
-                IconGlyph(option.icon, x + 14 + 9, y + kSize / 2 + 2, kSize * 0.9F, color);
+                OptionIcon(option, view, x + 14 + 9, y + kSize / 2 + 2, kSize * 0.9F, color);
                 Wrapped(textX, y, kSize, textWidth, rows.lines[i], color, true, Align::Left);
                 y += rows.heights[i] + kGap;
             }
@@ -289,29 +313,29 @@ namespace fusionhud::dialogue {
         // dialoguemenu's rows: 587 wide, the last ending at 627, 27 tall and 4 apart, Grotesk 18, in the game's own case.
         int ListStarfield(const View& view, int highlight, std::optional<ImVec2> cursor, ImU32 ink) {
             namespace sf = fusionui::styles::starfield;
-            constexpr float kWidth = kStarfieldListWidth, kRow = 26.8F, kGap = 4, kSize = 18, kBottom = 627;
-            const float x = (Width() - kWidth) / 2;
+            constexpr float kWidth = kStarfieldListWidth, kRow = 26.8F, kGap = 4, kSize = 18;
+            const float x = (Width() - kWidth) / 2, bottom = view.bottom.value_or(627.0F);
             const bool icons = std::ranges::any_of(view.options, [](const Option& option) { return option.icon != Icon::None; });
             const float textX = x + 7 + (icons ? 24.0F : 0.0F), textWidth = kWidth - 14 - (icons ? 24.0F : 0.0F);
             const auto rows = Fit(view, highlight, kSize, textWidth, kRow, kGap, 260);
-            const float top = kBottom - (rows.height - kGap);
+            const float top = bottom - (rows.height - kGap);
             const float em = fusionui::core::styles::FontEm(Family::Starfield, false);
             int hovered = -1;
             float y = top;
             for (std::size_t i = rows.first; i < rows.last; ++i) {
                 const auto& option = view.options[i];
                 const Rect box{x, y, kWidth, rows.heights[i]};
-                if (Inside(box, cursor)) hovered = static_cast<int>(i);
+                if (RowHovered(i, box, cursor)) hovered = static_cast<int>(i);
                 const bool lit = static_cast<int>(i) == highlight;
                 Box(box.x, box.y, box.width, box.height, lit ? fusionui::uicolors::Color(fusionui::uicolors::Role::Highlight, sf::Ink(sf::kGrey, ink)) : fusionui::modern::theme::SchemeFill(sf::kGlassRow));
                 const auto color = lit ? fusionui::uicolors::OnHighlight(sf::kInkOnLight) : OptionInk(option, view, sf::Ink(sf::kWhite, ink));
-                IconGlyph(option.icon, x + 7 + 9, y + kRow / 2, kSize * 0.8F, color);
+                OptionIcon(option, view, x + 7 + 9, y + kRow / 2, kSize * 0.8F, color);
                 Wrapped(textX, y + (kRow - kSize * em) / 2, kSize, textWidth, rows.lines[i], color, false, Align::Left);
                 y += rows.heights[i] + kGap;
             }
             const float mid = x + kWidth / 2;
             if (rows.first > 0) kit::Canvas()->AddTriangleFilled(At(mid - 7, top - 3), At(mid + 7, top - 3), At(mid, top - 10), ink);
-            if (rows.last < rows.lines.size()) kit::Canvas()->AddTriangleFilled(At(mid - 7, kBottom + 3), At(mid + 7, kBottom + 3), At(mid, kBottom + 10), ink);
+            if (rows.last < rows.lines.size()) kit::Canvas()->AddTriangleFilled(At(mid - 7, bottom + 3), At(mid + 7, bottom + 3), At(mid, bottom + 10), ink);
             return hovered;
         }
 
@@ -319,7 +343,8 @@ namespace fusionhud::dialogue {
             if (FamilyNow() == Family::Fallout4) return ListFo4(view, highlight, cursor, ink);
             if (FamilyNow() == Family::Starfield) return ListStarfield(view, highlight, cursor, ink);
             if (FamilyNow() == Family::Fallout76) return ListFo76(view, highlight, cursor, ink);
-            const auto look = LookNow();
+            auto look = LookNow();
+            if (look.bottom) look.anchorY = view.bottom.value_or(look.anchorY);
             constexpr float kPad = 14, kGap = 8, kMaxHeight = 360;
             const float textX = look.x + kPad + 26, textWidth = look.width - 2 * kPad - 26;
             const auto rows = Fit(view, highlight, look.size, textWidth, look.size + 5, kGap, kMaxHeight);
@@ -341,7 +366,7 @@ namespace fusionhud::dialogue {
             for (std::size_t i = first; i < last; ++i) {
                 const auto& option = view.options[i];
                 const Rect row{look.x + kPad - 4, y - 3, look.width - 2 * kPad + 8, heights[i] + 4};
-                if (Inside(row, cursor)) hovered = static_cast<int>(i);
+                if (RowHovered(i, row, cursor)) hovered = static_cast<int>(i);
                 const bool lit = static_cast<int>(i) == highlight;
                 auto color = OptionInk(option, view, ink);
                 if (lit) {
@@ -350,7 +375,7 @@ namespace fusionhud::dialogue {
                 } else if (FamilyNow() == Family::Skyrim) {
                     color = Fade(color, 0.7F);
                 }
-                IconGlyph(option.icon, look.x + kPad + 9, y + look.size / 2 + 2, look.size * 0.9F, color);
+                OptionIcon(option, view, look.x + kPad + 9, y + look.size / 2 + 2, look.size * 0.9F, color);
                 Wrapped(textX, y, look.size, textWidth, lines[i], color, false, Align::Left);
                 y += heights[i] + kGap;
             }
@@ -399,7 +424,7 @@ namespace fusionhud::dialogue {
             const auto speakerInk = FamilyNow() == Family::Fallout76   ? fusionui::fo76::theme::MenuInk(fusionui::fo76::theme::Gold)
                                     : FamilyNow() == Family::Starfield ? fusionui::styles::starfield::Ink(fusionui::styles::starfield::kWhite, ink)
                                                                        : ink;
-            frames::Panel(box.x, box.y, box.width, box.height, ink);
+            frames::Panel(box.x, box.y, box.width, box.height, ink, true);
             float y = bottom + scrolled;
             for (const float height : heights) y -= height;
             const bool older = y < top - 0.5F;
@@ -440,6 +465,12 @@ namespace fusionhud::dialogue {
             Passed(view, ink);
         });
         return hovered;
+    }
+
+    std::vector<ImVec4> DrawList(const View& view, int highlight) {
+        g_rows.clear();
+        Shadowed([&] { List(view, highlight, std::nullopt, fusionui::fo76::theme::MenuInk()); });
+        return g_rows;
     }
 
     bool DrawHistory(const HistoryView& history, history::Scroll& scroll, std::optional<ImVec2> cursor) {

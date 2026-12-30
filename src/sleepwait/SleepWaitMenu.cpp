@@ -42,6 +42,7 @@ namespace fusionhud::sleepwait {
         float g_anchorRawDays{};
         Date g_anchorDay;
         int g_waitHours{};
+        bool g_counting{};  // the game has begun the wait; a mod that keeps it running in menus passes Accept on some frames later
         float g_shown{};   // hours of the wait shown as passed
         bool g_stopping{};  // Cancel, or an interruption: the coming hour will not pass
         Opener g_opener;
@@ -255,13 +256,15 @@ namespace fusionhud::sleepwait {
                 g_anchorDay = Today();
                 if (const auto* calendar = RE::Calendar::GetSingleton()) g_anchorRawDays = calendar->rawDaysPassed;
                 code.Invoke("Accept");
-                g_waitHours = HoursLeft();
+                g_waitHours = accept->Total();
+                g_counting = false;
                 g_shown = 0.0F;
                 g_stopping = false;
             }
-            if (g_anchor) {
+            const int left = g_anchor ? HoursLeft() : 0;
+            if (left > 0) g_counting = true;
+            if (g_anchor && g_counting) {
                 // An interrupted wait has no hours left while the menu takes a last second to close.
-                const int left = HoursLeft();
                 if (left == 0) g_stopping = true;
                 else if (g_waitHours > kMaxHours) RunLongWait(menu, left);
                 g_shown = g_stopping ? std::max(g_shown, HoursPassed()) : ShownHours(g_shown, HoursPassed(), std::max(1.0F - ElapsedResting(menu), 0.0F), delta);
@@ -323,7 +326,7 @@ namespace fusionhud::sleepwait {
     void Install() {
         auto* ui = RE::UI::GetSingleton();
         if (!ui) return;
-        fusionui::Register(g_client, {.name = "FusionHUDSleepWait", .modal = true, .pausesGame = false});
+        fusionui::Register(g_client, {.name = "FusionHUDSleepWait", .modal = true, .pausesGame = false, .padPointer = false});
         static CloseWatch watch;
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::SleepWaitMenu[0]};

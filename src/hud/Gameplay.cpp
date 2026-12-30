@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "hud/Gameplay.h"
+#include "fusionframework/InputFlags.h"
 #include "fusionui/fo4/MenuRefs.h"
 
 #include <RE/C/ControlMap.h>
@@ -50,11 +51,10 @@ namespace fusionhud::gameplay {
             }))
             return false;
         using Flag = RE::UserEvents::USER_EVENT_FLAG;
+        // Not kActivate: Fusion Map switches it off while its Pip-Boy glance is up.
         const std::uint32_t required = std::to_underlying(Flag::kMenu) | std::to_underlying(Flag::kMovement) |
-                                       std::to_underlying(Flag::kLooking) | std::to_underlying(Flag::kActivate) |
-                                       std::to_underlying(Flag::kFighting);
-        const RE::BSAutoLock lock{input->cacheLock};
-        return ((input->cachedInputUserEventsFlags.underlying() | input->forceEnableInputUserEventsFlags.underlying()) & required) ==
-               required;
+                                       std::to_underlying(Flag::kLooking) | std::to_underlying(Flag::kFighting);
+        const auto flags = fusionframework::input::ReadFlags(*input);
+        return ((flags.user | flags.forcedUser) & required) == required;
     }
 }

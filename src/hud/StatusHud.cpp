@@ -2,7 +2,9 @@
 #include <filesystem>
 #include <fstream>
 #include "hud/StatusHud.h"
+#include "hud/MessageFeed.h"
 #include "hud/Mwb.h"
+#include "messagebox/core/MessageBox.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
 #include "core/OverlayStyles.h"
@@ -30,6 +32,7 @@
 #include "hud/HudLayoutMenu.h"
 #include "core/ItemIconCatalogs.h"
 #include "hud/HudRules.h"
+#include "hud/HudWidgets.h"
 #include "core/NeedReadouts.h"
 #include "hud/HoverItem.h"
 #include "hud/ItemIcons.h"
@@ -53,6 +56,7 @@
 #include "fnvui/core/FnvGameRules.h"
 #include "GameIDs.h"
 #include "fusionframework/FormLookup.h"
+#include "fusionframework/InputFlags.h"
 #include "fusionhud/ViewYaw.h"
 #include "fusionui/fo4/Hud.h"
 #include "fusionui/fo4/HudGame.h"
@@ -458,7 +462,7 @@ constexpr std::array<std::pair<const char*, const char*>, 2> kVaultBoyClips{{
 }};
 // VaultBoyTarget's slot for the crippled-limb Vault Boy (TopRightGroup_mc.VaultBoyCondition_mc), which never moves.
 constexpr std::size_t kConditionBoy = kVaultBoyClips.size();
-constexpr std::size_t kGrenadeBox = kConditionBoy + 1, kTutorialBox = kConditionBoy + 2;
+constexpr std::size_t kGrenadeBox = kConditionBoy + 1, kTutorialBox = kConditionBoy + 2, kRollover = kConditionBoy + 3;
 
 constexpr std::array<std::pair<const char*, const char*>, 4> kVaultBoySaved{{
     {"x", "B21X"}, {"y", "B21Y"}, {"scaleX", "B21SX"}, {"scaleY", "B21SY"},
@@ -496,28 +500,42 @@ bool VaultBoyPlaying(Value& root)
 RE::BSGFxShaderFXTarget* VaultBoyTarget(RE::HUDMenu& menu, Value& clip, std::size_t index)
 {
     static RE::HUDMenu* cachedMenu{};
-    static std::array<RE::BSGFxShaderFXTarget*, kTutorialBox + 1> cached{};
+    static std::array<RE::BSGFxShaderFXTarget*, kRollover + 1> cached{};
     if (cachedMenu != &menu) {
         cachedMenu = &menu;
         cached = {};
     }
+    const auto marked = [&](RE::BSGFxShaderFXTarget* target) {
+        Value mark;
+        return target && target->IsObject() && target->GetMember("B21VaultBoy", &mark) && mark.IsUInt() && mark.GetUInt() == index + 1;
+    };
     // A save load releases the components' flash objects under the same menu, and the repaint BeforeLoad queues runs in
     // between: a target is usable only while the menu still owns it and it still holds its object (with a provider panel
-    // up at the load, CreateAndSetFiltersToHUD read a null ObjectInterface).
+    // up at the load, CreateAndSetFiltersToHUD read a null ObjectInterface). The load can also put another component at
+    // the same address, so the clip's mark is asked for again.
     if (auto*& hit = cached[index]) {
         const bool owned = std::ranges::any_of(menu.hudObjects, [&](const auto& object) { return static_cast<void*>(object.get()) == hit; });
-        if (owned && hit->IsObject()) return hit;
+        if (owned && marked(hit)) return hit;
         hit = nullptr;
     }
     clip.SetMember("B21VaultBoy", Value{static_cast<std::uint32_t>(index + 1)});
     for (auto& object : menu.hudObjects) {
         // HUDComponentBase derives from BSGFxShaderFXTarget first.
         auto* target = reinterpret_cast<RE::BSGFxShaderFXTarget*>(object.get());
-        Value mark;
-        if (target && target->IsObject() && target->GetMember("B21VaultBoy", &mark) && mark.IsUInt() && mark.GetUInt() == index + 1)
-            return cached[index] = target;
+        if (marked(target)) return cached[index] = target;
     }
     return nullptr;
+}
+
+// FO4's own colour of its activate prompt, set in the same HUD update as the name and kept while the prompt fades: the
+// crosshair (CrimeToActivate) can already be on the next thing. nullopt when the widget is not found.
+std::optional<bool> StockPromptCrime(RE::HUDMenu& menu, Value& root)
+{
+    Value center, widget;
+    if (!root.GetMember("CenterGroup_mc", &center) || !center.GetMember("RolloverWidget_mc", &widget) || !widget.IsDisplayObject())
+        return std::nullopt;
+    const auto* target = VaultBoyTarget(menu, widget, kRollover);
+    return target ? std::optional{target->HUDColorType == RE::HUDColorTypes::kWarningColor} : std::nullopt;
 }
 
 // HUDCompassBase::fCompassRadius (+0x560 on OG 1.10.163 and AE 1.11.240), found like VaultBoyTarget and checked by its
@@ -552,30 +570,18 @@ double EngineCompassRadius(RE::HUDMenu& menu, Value& root)
 
 // HUDActiveEffectsDisplay's icon sets, a bit per IconFrame: HUD colour, yellow, orange and red at +0x100, whether they are
 // set at +0x120 and their lock at +0x130 (OG 1.10.163, NG 1.10.984, AE 1.11.221 and 1.11.240). The clip itself keeps only
-// the frame, not the colour. Found like VaultBoyTarget; 0 when not found.
-std::uint64_t RedEffects(RE::HUDMenu& menu, Value& root)
+// the frame, not the colour. Found by its vtable on every call: a save load can put a smaller component at the address of
+// the last one, where +0x130 is no lock and waiting for it hung the loading screen. 0 when not found.
+std::uint64_t RedEffects(const RE::HUDMenu& menu)
 {
-    static RE::HUDMenu* cachedMenu{};
-    static std::byte* cached{};
-    const bool owned = cached && cachedMenu == &menu &&
-                       std::ranges::any_of(menu.hudObjects, [](const auto& object) { return static_cast<void*>(object.get()) == cached; });
-    if (!owned) {
-        cachedMenu = &menu;
-        cached = nullptr;
-        Value right, widget;
-        if (!root.GetMember("RightMeters_mc", &right) || !right.GetMember("HUDActiveEffectsWidget_mc", &widget)) return 0;
-        widget.SetMember("B21Effects", Value{true});
-        for (auto& object : menu.hudObjects) {
-            auto* target = reinterpret_cast<RE::BSGFxShaderFXTarget*>(object.get());
-            Value mark;
-            if (!target || !target->IsObject() || !target->GetMember("B21Effects", &mark) || !mark.IsBoolean()) continue;
-            cached = reinterpret_cast<std::byte*>(object.get());
-            break;
-        }
-        if (!cached) return 0;
+    static const REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::HUDActiveEffectsDisplay[0]};
+    for (const auto& object : menu.hudObjects) {
+        auto* base = reinterpret_cast<std::byte*>(object.get());
+        if (!base || *reinterpret_cast<const std::uintptr_t*>(base) != vtable.address()) continue;
+        const RE::BSAutoLock lock{*reinterpret_cast<RE::BSSpinLock*>(base + 0x130)};
+        return *reinterpret_cast<const bool*>(base + 0x120) ? reinterpret_cast<const std::uint64_t*>(base + 0x100)[3] : 0;
     }
-    const RE::BSAutoLock lock{*reinterpret_cast<RE::BSSpinLock*>(cached + 0x130)};
-    return *reinterpret_cast<const bool*>(cached + 0x120) ? reinterpret_cast<const std::uint64_t*>(cached + 0x100)[3] : 0;
+    return 0;
 }
 
 // FO4's look: the HUD-colour tint and, where the clip had them, the shaded box and its brackets. Off plays the movie
@@ -998,6 +1004,16 @@ std::optional<fusionui::screens::hud::CarryWeight> CarryWeightShown()
     return fusionui::screens::hud::CarryWeight{carried, maximum, carryWeightNear};
 }
 
+// HC_ManagerScript keeps the sleep level (HC_SE_* values) on the player as an actor value. A needs mod can keep it, and
+// the rule, up to date in every difficulty.
+void ReadSleepLevel(RE::PlayerCharacter* player)
+{
+    const auto* sleepRule = fusionframework::forms::LookupForm<RE::TESGlobal>(0x812, "Fallout4.esm");  // HC_Rule_SleepEffects
+    const auto* sleepEffect = fusionframework::forms::LookupForm<RE::ActorValueInfo>(0x828, "Fallout4.esm");  // HC_SleepEffect
+    if (sleepRule && sleepRule->value > 0 && sleepEffect && player)
+        if (const auto level = player->GetActorValue(*sleepEffect); std::isfinite(level)) sleepLevel = std::max(0, static_cast<int>(level));
+}
+
 void RefreshNeeds(const FUSIONHUD_Status& status)
 {
     hunger = thirst = hygiene = -1;
@@ -1039,6 +1055,7 @@ void RefreshNeeds(const FUSIONHUD_Status& status)
     if (providerNeeds) {
         if (status.set & FUSIONHUD_STATUS_HUNGER) hunger = status.hunger;
         if (status.set & FUSIONHUD_STATUS_THIRST) thirst = status.thirst;
+        ReadSleepLevel(player);
         return;
     }
     auto* quest = fusionframework::forms::LookupForm<RE::TESQuest>(0x80E, "Fallout4.esm");
@@ -1050,11 +1067,7 @@ void RefreshNeeds(const FUSIONHUD_Status& status)
     if (!active || !active->is<bool>() || !RE::BSScript::get<bool>(*active)) return;
     hunger = NeedFraction(ScriptVariable(*object, "FoodPool"), object->GetProperty("iFoodPoolStarvingAmount"));
     thirst = NeedFraction(ScriptVariable(*object, "DrinkPool"), object->GetProperty("iDrinkPoolSeverelyDehydratedAmount"));
-    // HC_ManagerScript keeps the sleep level (HC_SE_* values) on the player as this actor value.
-    const auto* sleepRule = fusionframework::forms::LookupForm<RE::TESGlobal>(0x812, "Fallout4.esm");  // HC_Rule_SleepEffects
-    const auto* sleepEffect = fusionframework::forms::LookupForm<RE::ActorValueInfo>(0x828, "Fallout4.esm");  // HC_SleepEffect
-    if (sleepRule && sleepRule->value > 0 && sleepEffect && player)
-        if (const auto level = player->GetActorValue(*sleepEffect); std::isfinite(level)) sleepLevel = std::max(0, static_cast<int>(level));
+    ReadSleepLevel(player);
 }
 
 // FO4 hid its HP meter at full health and left its Percent at 0 (the native bar drew empty), so
@@ -1115,7 +1128,7 @@ std::string QuestTitle(const RE::TESQuest& quest, std::uint32_t instance)
     RE::BSString resolved;
     resolved.Set(quest.fullName.QString(), 0);
     RE::BGSQuestInstanceText::ParseString(&resolved, &quest, instance);
-    return resolved.c_str();
+    return itemsorter::Of(nullptr, resolved.c_str()).name;
 }
 
 std::string ObjectiveText(const RE::BGSQuestObjective& objective, std::uint32_t instance)
@@ -1685,7 +1698,9 @@ void Sample(std::uint64_t token)
     if (player) player->GetEquippedItem(&equipped, RE::BGSEquipIndex{0});
     const auto* weapon = equipped.object ? equipped.object->As<RE::TESObjectWEAP>() : nullptr;
     const auto* weaponData = weapon ? (equipped.instanceData ? static_cast<RE::TESObjectWEAP::InstanceData*>(equipped.instanceData.get()) : &weapon->weaponData) : nullptr;
-    ammoDrawn = token == epoch && weaponData && weaponData->ammo && player->GetWeaponMagicDrawn();
+    // Non-playable ammo belongs to tools that recharge: the vanilla HUD counts it as 0.
+    constexpr std::uint32_t kNonPlayableAmmo = 2;
+    ammoDrawn = token == epoch && weaponData && weaponData->ammo && (weaponData->ammo->data.flags & kNonPlayableAmmo) == 0 && player->GetWeaponMagicDrawn();
     if (ammoDrawn) mwb::SampleMode(weaponData->flags.all(RE::WEAPON_FLAGS::kAutomatic),
                                  weaponData->flags.all(RE::WEAPON_FLAGS::kHoldInputToPower), weaponData->fullPowerSeconds);
     // The hit test drops single samples (animated bounds, a LOS miss while firing); hold red 0.3 s so it doesn't flicker.
@@ -2142,7 +2157,7 @@ fusionui::screens::hud::Compass BuildCompass(const hudcapture::Capture& capture,
     return compass;
 }
 
-bool CrimeToActivate();
+bool PromptCrime();
 RE::NiPointer<RE::TESObjectREFR> ActivatePick();
 std::vector<fusionui::screens::hud::RolloverHint> RolloverExtras();
 
@@ -2162,13 +2177,10 @@ std::pair<hudrules::Counter, hudrules::Counter> AmmoCounters(const hudcapture::C
 // JohnnyGuitar's SetDisablePlayerControlsHUDVisibilityFlags while DisablePlayerControls holds movement; -1 otherwise.
 std::int32_t DisabledControlsHudFlags()
 {
-    auto* input = RE::BSInputEnableManager::GetSingleton();
+    const auto* input = RE::BSInputEnableManager::GetSingleton();
     if (!input) return -1;
-    {
-        const RE::BSAutoLock lock{input->cacheLock};
-        const auto movement = std::to_underlying(RE::UserEvents::USER_EVENT_FLAG::kMovement);
-        if ((input->cachedInputUserEventsFlags.underlying() | input->forceEnableInputUserEventsFlags.underlying()) & movement) return -1;
-    }
+    const auto flags = fusionframework::input::ReadFlags(*input);
+    if ((flags.user | flags.forcedUser) & std::to_underlying(RE::UserEvents::USER_EVENT_FLAG::kMovement)) return -1;
     return fnvui::data::DisabledControlsHudFlags();
 }
 
@@ -2401,16 +2413,18 @@ fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, con
         areaAge = areaAge + delta > 2.0F ? -1.0F : areaAge + delta;
     }
     frame.areaAge = areaAge;
-    // FO4 fades its rollover out after the crosshair leaves, with the buttons cleared and nothing picked (so no crime):
-    // the fade keeps the prompt as it was last drawn instead of a bare name in the normal colour.
+    // FO4 fades its rollover out after the crosshair leaves, with the buttons cleared: the fade keeps the prompt as it was
+    // last drawn instead of a bare name.
     if ((holdProgress >= 0 || capture.fades.rollover > 0) && capture.rolloverName.find_first_not_of(' ') != std::string::npos) {
-        if (holdProgress < 0 && !ActivatePick()) {
+        const auto title = itemsorter::Of(nullptr, pull::LabelOf(capture.rolloverName).text).name;
+        const bool sameText = fadingHold && fadingHold->title == title && fadingHold->action == capture.holdAction;
+        if (holdProgress < 0 && !hudrules::PromptLive(capture.rolloverUp, static_cast<bool>(ActivatePick()), sameText)) {
             frame.hold = fadingHold;
             if (frame.hold) frame.hold->progress = -1;
         }
         else {
-            frame.hold = hud::Hold{.title = capture.rolloverName, .action = capture.holdAction, .key = capture.holdKey, .progress = holdProgress,
-                                   .secondKey = capture.secondKey, .secondAction = capture.secondAction, .crime = CrimeToActivate(),
+            frame.hold = hud::Hold{.title = title, .action = capture.holdAction, .key = capture.holdKey, .progress = holdProgress,
+                                   .secondKey = capture.secondKey, .secondAction = capture.secondAction, .crime = PromptCrime(),
                                    .pad = capture.holdPad, .secondPad = capture.secondPad};
             if (!capture.holdAction.empty() || !capture.secondAction.empty()) frame.hold->extra = RolloverExtras();
             fadingHold = frame.hold;
@@ -2424,7 +2438,7 @@ fusionui::screens::hud::Frame BuildFrame(const hudcapture::Capture& capture, con
 // The hold prompt, the item card and quick loot each ask; one Paint reads them once. UI thread.
 struct Rollover {
     std::optional<RE::NiPointer<RE::TESObjectREFR>> pick;
-    std::optional<bool> crime;
+    std::optional<bool> crime, promptCrime;
     std::optional<std::vector<fusionui::screens::hud::RolloverHint>> extras;
 } rollover;
 
@@ -2458,12 +2472,20 @@ bool CrimeToActivate()
     return *rollover.crime;
 }
 
-void StockMessages(const hudcapture::Notices& stock, bool frameShown, overlay::Extras& extras, Leases& leases)
+bool PromptCrime() { return rollover.promptCrime ? *rollover.promptCrime : CrimeToActivate(); }
+
+void StockMessages(const hudcapture::Notices& stock, float delta, bool frameShown, overlay::Extras& extras, Leases& leases)
 {
     namespace hud = fusionui::screens::hud;
     if (!stock.messagesFound) return;
     hud::Messages list;
     if (auto prompt = buttonbar::SavePrompt(); !prompt.empty()) list.messages.push_back({std::move(prompt), false, 1.0F});
+    // FO4's rows hold at 0.85 (HUDMessageItemInternal_mc).
+    if (stock.groupAlpha > 0)
+        for (const auto& row : messagefeed::Step(delta))
+            list.messages.push_back({messages::Caption(itemsorter::Of(nullptr, row.message.text).name, row.message.count), row.message.radio,
+                                     0.85F * row.Alpha() * stock.groupAlpha});
+    // Those FO4's list already had when Fusion HUD's took over.
     for (const auto& row : stock.messages) list.messages.push_back({itemsorter::Of(nullptr, row.text).name, row.radio, row.alpha});
     leases.messages = true;
     if (stock.objectivesFound && notices::NativeObjectives(true, objectivePopups, frameShown)) {
@@ -2505,7 +2527,8 @@ void Update(void* self)
             // Taking over also adopts the line already current: one set while the native HUD was not drawing (a level-up's,
             // under its menus, or a frame the overlay skipped) went to the stock widget.
             if (std::exchange(changed, false) || !taken) {
-                std::string now = *reinterpret_cast<bool*>(base + kHas) ? std::string(reinterpret_cast<RE::BSFixedString*>(base + kText)->c_str()) : std::string{};
+                std::string now;
+                if (has) now = messagebox::CleanBody(messagebox::TextFromHtml(reinterpret_cast<RE::BSFixedString*>(base + kText)->c_str()));
                 // TutorialText.SetText picks one of its three Vault Boy heads at random.
                 if (!now.empty()) last = now, head = std::rand() % 3;
                 if (now != text) {
@@ -2557,11 +2580,12 @@ void SyncPromptMenu(bool hide)
     if (!menu->menuCanBeVisible) return;
     if (panel.GetMember("MessageHolder_mc", &holder) && Boolean(holder, "visible") && holder.GetMember("textField", &field) &&
         field.IsDisplayObject())
-        if (Value line; field.GetMember("text", &line) && line.IsString()) prompt = line.GetString();
+        if (Value line; field.GetMember("htmlText", &line) && line.IsString()) prompt = messagebox::CleanBody(messagebox::TextFromHtml(line.GetString()));
 }
 }
 
 bool itemPromptUp{};
+std::string itemPromptName, itemPromptAction;
 
 overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameShown, bool riding, pull::Overlays& overlays, Leases& leases)
 {
@@ -2700,12 +2724,13 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
         }
         loot.valuePerWeight = cardValuePerWeight;
         // A faction's power armor frame is no crime to activate, yet taking from it is: the list's own mode says so.
+        // With a prompt up the crosshair has left the list, which only fades out: the crime is that prompt's.
         const auto mode = static_cast<RE::QuickContainerMode>(quickloot::Mode());
-        loot.crime = CrimeToActivate() || mode == RE::QuickContainerMode::kStealing ||
+        loot.crime = (!stock.hoverUp && CrimeToActivate()) || mode == RE::QuickContainerMode::kStealing ||
                      mode == RE::QuickContainerMode::kStealingPowerArmor;
         extras.quickLoot = std::move(loot);
         leases.quickLoot = true;
-    } else if (auto hover = itemHoverDetails && stock.hoverShown && !holding ? hoveritem::Read() : std::nullopt) {
+    } else if (auto hover = itemHoverDetails && stock.hoverUp && !holding ? hoveritem::Read() : std::nullopt) {
         const auto label = pull::LabelOf(stock.hoverName);
         auto& item = *hover;
         item.name = itemsorter::Of(nullptr, label.text).name;
@@ -2714,7 +2739,7 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
         item.unique = mark.unique;
         item.tagged = stock.hoverTagged;
         if (item.condition < 0) item.condition = stock.hoverCondition;
-        item.crime = CrimeToActivate();
+        item.crime = PromptCrime();
         item.statsCard = itemHoverStats;
         item.valuePerWeight = cardValuePerWeight;
         if (!cardAmmo) item.ammo.clear();
@@ -2735,19 +2760,24 @@ overlay::Extras BuildExtras(Value& root, float delta, bool holding, bool frameSh
         if (stock.hoverHint || stock.hoverSecondHint) item.extra = RolloverExtras();
         extras.itemHover = std::move(item);
         leases.rollover = itemPromptUp = true;
+        itemPromptName = stock.hoverName;
+        itemPromptAction = stock.hoverHint ? stock.hoverHint->label : std::string{};
     } else {
         // FO4 fades its prompt out after the crosshair leaves the item; without this it shows as a bare name once the card is gone.
-        itemPromptUp = itemPromptUp && stock.hoverShown && !holding && !ActivatePick();
+        // The crosshair can be on something that is no item before FO4 drops the item's prompt, so only a new text is a new prompt.
+        const bool sameText = stock.hoverName == itemPromptName && (!stock.hoverHint || stock.hoverHint->label == itemPromptAction);
+        itemPromptUp = itemPromptUp && stock.hoverShown && !holding && !(stock.hoverUp && !sameText);
         leases.rollover = itemPromptUp;
     }
     const auto stockNotices = hudcapture::ReadNotices(root);
-    if (notificationsEnabled) StockMessages(stockNotices, frameShown, extras, leases);
+    if (notificationsEnabled) StockMessages(stockNotices, delta, frameShown, extras, leases);
+    else messagefeed::HandBack();
     stockQuestNotices = notificationsEnabled && stockNotices.questFound;
     if (notificationsEnabled && stockNotices.questFound) {
         const auto family = style::Family();
         auto current = questNotice.Current(noticePrefixes);
         if (current) providerWording.Dress(*current);
-        questNotice.Advance(stockNotices.questType, stockNotices.questTitle, stockNotices.questShown, delta,
+        questNotice.Advance(stockNotices.questType, itemsorter::Of(nullptr, stockNotices.questTitle).name, stockNotices.questShown, delta,
                             current ? hud::RewardLife(*current, family) : 0.0F);
         // A provider's quest notice (Tales) only lends its wording to FO4's, which keeps the engine's timeline (the one
         // its quest Vault Boy plays on); a provider's location notice replaces FO4's.
@@ -2877,6 +2907,7 @@ void Paint(RE::IMenu& menu, float delta = 0)
         overlays.reward = rewards::Advance(std::move(overlays.reward), featured ? itemPlays : gameplay, featured);
         if (auto popup = currency::AdvanceHUD(delta, gameplay)) overlays.currency = std::move(popup);
         if (enabled) {
+            rollover.promptCrime = StockPromptCrime(hudMenu, root);
             // Workshop mode hides the compass, but each object built gains XP while it plays.
             auto xp = shown || menurefs::IsOpen("WorkshopMenu") ? ExperienceNow(overlays.xp, delta) : std::nullopt;
             levelUpMovie = xp && xp->movie;
@@ -2888,13 +2919,18 @@ void Paint(RE::IMenu& menu, float delta = 0)
                 const bool armor = powerArmor && PowerArmorCompass(armorCompass);
                 if (auto capture = hudcapture::Read(root, armor ? &armorCompass : nullptr, true, leases.found,
                                                     EngineCompassRadius(hudMenu, root))) {
-                    capture->redEffects = RedEffects(hudMenu, root);
+                    capture->redEffects = RedEffects(hudMenu);
                     frame = BuildFrame(*capture, root, overlays.holdProgress, delta, std::exchange(xp, std::nullopt), enemyWorld);
                     if (scoped) {
                         const auto& stock = capture->fades;
-                        frame->fades = hudrules::ScopeFades(frame->fades, {.hp = stock.hp, .rads = stock.rads, .ap = stock.ap, .ammo = stock.ammo,
+                        frame->fades = hudrules::ScopeFades(frame->fades, {.hp = stock.hp, .rads = stock.rads, .ammo = stock.ammo,
                                                                            .explosives = stock.explosives, .effects = stock.effects,
                                                                            .enemy = stock.enemy, .stealth = stock.stealth, .crit = stock.crit});
+                        // The Fallout 76 read-out's breath bar is this AP bar, so Contextual HUD must not fade it out in between.
+                        if (style::Family() == fusionui::modern::theme::Family::Fallout76 && settings::Effective()->GetBool("Scope", "bEnabled", true)) {
+                            std::scoped_lock lock(contextualMutex);
+                            if (contextualSettings.modes[contextual::Index(contextual::Element::ActionPoints)] != contextual::Mode::Hidden) frame->fades.ap = 1;
+                        }
                     }
                 }
             }
@@ -2982,7 +3018,10 @@ void Paint(RE::IMenu& menu, float delta = 0)
     // FO4's pause menu leaves the HUD in PauseMode a frame after menu mode ends; dropping readiness there sent Tales'
     // waiting featured items to FO4's Inspect instead of their banners.
     const bool covered = (ui && ui->menuMode > 0) || InHUDMode(static_cast<RE::HUDMenu&>(menu), "PauseMode");
-    rewardsShown = rewards::RewardsShown(rewardsShown, extrasDrawing, covered);
+    // Hidden in the layout editor, the banner's piece draws nothing: the popup is then FO4's to show.
+    namespace fo4hud = fusionui::fo4::hud;
+    const bool bannerDrawing = extrasDrawing && fo4hud::layout::Saved(fo4hud::layout::CurrentFamily())[fo4hud::LayoutId::Notifications].visible;
+    rewardsShown = rewards::RewardsShown(rewardsShown, bannerDrawing, covered);
     pull::Drawing(drawing, extrasDrawing);
     if (!extrasDrawing) leases = {.found = std::move(leases.found)};
     messagesDrawn = leases.messages;
@@ -3014,7 +3053,8 @@ void Paint(RE::IMenu& menu, float delta = 0)
     markers::ReachPastView(hiding && leases.frame && !leases.powerArmor && ClassicCompass());
     if (root.IsDisplayObject())
         HideStockBoxes(static_cast<RE::HUDMenu&>(menu), root, hiding && leases.frame && !leases.powerArmor, hiding && leases.tutorial);
-    if (hiding) menu.uiMovie->Capture();
+    const bool arranged = root.IsDisplayObject() && hudwidgets::Arrange(root);
+    if (hiding || arranged) menu.uiMovie->Capture();
     // A FusionUI modal hides this HUD (kHidesHud) but no game menu hides FO4's, which showed through (B21_Vehicles' salvage
     // menu). Another mod's screen is the same. The Console case matches kHidesHud's: FusionTools' console keeps the HUD up.
     const bool modal = loaded && !menurefs::IsOpen("Console") &&
@@ -3023,6 +3063,14 @@ void Paint(RE::IMenu& menu, float delta = 0)
         root.SetMember("visible", Value{!modal});
         modalHid = modal;
         menu.uiMovie->Capture();
+    }
+    if (static Clock::time_point due{}; root.IsDisplayObject() && Clock::now() >= due) {
+        due = Clock::now() + std::chrono::seconds(1);
+        static std::string last;
+        if (auto line = hudwidgets::Describe(root); line != last) {
+            last = std::move(line);
+            spdlog::info("status HUD: HUDFramework {}", last);
+        }
     }
     {
         // Logged on a change, and built only then: this runs every frame. Mode names are interned, so their pointers compare.
@@ -3054,6 +3102,7 @@ void StandDown(RE::IMenu& menu)
     const auto armor = menurefs::Get("PowerArmorHUDMenu");
     Restore(armorLeases, Generation(armor ? armor->uiMovie.get() : nullptr, armorRoot, false));
     Restore(hudLeases, Generation(menu.uiMovie.get(), root, false));
+    hudwidgets::Restore(root);
     if (root.IsDisplayObject()) {
         PlayLevelUpMovie(root, false);
         PlaceVaultBoys(static_cast<RE::HUDMenu&>(menu), *menu.uiMovie, root, std::nullopt);
@@ -3065,6 +3114,7 @@ void StandDown(RE::IMenu& menu)
     rewardsShown = false;
     stockQuestNotices = false;
     messagesDrawn = false;
+    messagefeed::HandBack();
     rewards::Advance(std::nullopt, false);
     overlay::Publish({}, {});
     pull::Drawing(false, false);
@@ -3095,6 +3145,7 @@ void HUDAdvance(RE::IMenu* menu, float seconds, std::uint64_t time)
     // stock alphas go back before FO4's update; restored after it, the rads counter never faded in.
     Value root;
     Restore(hudLeases, Generation(menu->uiMovie.get(), root));
+    hudwidgets::Restore(root);
     originalAdvance(menu, seconds, time);
     if (loaded) QueueSample();
     Paint(*menu, seconds);
@@ -3179,6 +3230,7 @@ void Install()
     static HudCloseWatch closeWatch;
     if (auto* ui = RE::UI::GetSingleton()) ui->RegisterSink<RE::MenuOpenCloseEvent>(&closeWatch);
     overlay::Register();
+    messagefeed::Install();
     mwb::Install();
     if (auto* settings = RE::GameSettingCollection::GetSingleton()) {
         const auto text = [&](const char* name) {
@@ -3198,6 +3250,7 @@ void BeforeLoad()
 {
     mwb::Drawing(false);
     nameplates::Clear();
+    messagefeed::Clear();
     loaded = false;
     damage::SetEnabled(false);
     damage::Clear();
@@ -3275,6 +3328,7 @@ void RegisterScript()
 }
 void PreviewEquipment(fusionui::screens::hud::Right& right)
 {
+    right.weaponLabel = mwb::SampleLabel();
     std::scoped_lock lock(weaponIconMutex);
     right.weaponIcon = "hud.condition";
     right.weaponRuns = weaponRuns;

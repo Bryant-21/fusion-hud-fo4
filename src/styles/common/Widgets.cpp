@@ -112,7 +112,7 @@ namespace fusionui::styles::overlays {
         constexpr float kSize = 22 / 1.5F, kPitch = kSize + 5;
         const float a = alpha * tutorial.alpha;
         const auto text = sf::Upper(tutorial.text);
-        const float rows = std::max(1.0F, std::round(WrappedHeight(kSize, kWidth, text, true) / (kSize + 5)));
+        const float rows = std::max(1.0F, std::round(PadWrappedHeight(kSize, kWidth, text, true) / (kSize + 5)));
         const float height = 50 / 1.5F + (rows - 1) * kPitch;
         Box(kLeft, kTop, kTile, height, Fade(sf::Ink(sf::kGrey, palette.hud), a));
         Box(kLeft + kTile + 1, kTop, kTotal - kTile - 1, height, Fade(fusionui::modern::theme::SchemeFill(IM_COL32_BLACK), a * 0.5F));
@@ -122,7 +122,7 @@ namespace fusionui::styles::overlays {
         Line(kLeft + kTile / 2, kTop + 50 / 3.0F - 5.5F, kLeft + kTile / 2, kTop + 50 / 3.0F + 1.5F, mark, 1.6F);
         kit::Canvas()->AddCircleFilled(At(kLeft + kTile / 2, kTop + 50 / 3.0F + 4.5F), Px(1), mark);
         const float y = kTop + (50 / 1.5F - kSize * core::styles::FontEm(Family::Starfield, true)) / 2;
-        Wrapped(kLeft + kText, y, kSize, kWidth, text, Fade(sf::Ink(sf::kGrey, palette.hud), a), true, Align::Left);
+        PadWrapped(kLeft + kText, y, kSize, kWidth, text, Fade(sf::Ink(sf::kGrey, palette.hud), a), true, Align::Left);
     }
 
     void TutorialPopup(const Tutorial& tutorial, const Palette& palette, float alpha) {
@@ -132,7 +132,7 @@ namespace fusionui::styles::overlays {
         const bool classic = FamilyNow() == Family::Fallout3 || FamilyNow() == Family::NewVegas;
         const float x = fo4 ? 71.0F : classic ? 53.0F : 45.0F, head = fo4 ? 63.0F : 40.0F, gap = fo4 ? 82.0F : 50.0F;
         const float width = fo4 ? 248.0F : 320.0F, size = fo4 ? 19.0F : 15.0F;
-        const float height = std::max(head, WrappedHeight(size, width, tutorial.text, false)) + 4;
+        const float height = std::max(head, PadWrappedHeight(size, width, tutorial.text, false)) + 4;
         Shadowed([&] {
             Anchor(Edge::Left);
             const auto ink = Fade(palette.hud, alpha * tutorial.alpha);
@@ -144,7 +144,7 @@ namespace fusionui::styles::overlays {
             const auto pick = static_cast<std::size_t>(std::clamp(tutorial.head, 0, 2));
             const auto face = Art(kFo4Heads[pick], "skyrim.tales.book", "starfield.tales.book", "fo3.tales.person", kFaces[pick]);
             PackIcon(face, x + head / 2, top + head / 2, head, ink);
-            Wrapped(x + gap, top, size, width, tutorial.text, ink, false, Align::Left);
+            PadWrapped(x + gap, top, size, width, tutorial.text, ink, false, Align::Left);
         });
         ReserveNotice(top + height + 8);
     }

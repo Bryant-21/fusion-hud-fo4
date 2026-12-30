@@ -402,6 +402,7 @@ namespace fusionhud::ids::Face {
     inline constexpr REL::VariantID GetHairColor{ 1294745, 2207425 };      // TESNPC::GetHairColor()
     // BSTextureDB::Request(name, handle*, search, cube, load level, priority, replicate, srgb, allow degrade)
     inline constexpr REL::VariantID RequestTexture{ 721878, 2274874 };
+    inline constexpr REL::VariantID DestroyRenderTarget{ 940922, 2276999 };  // BSGraphics::Renderer::DestroyRenderTarget(target)
     inline constexpr REL::VariantID GetTextureDesc{ 160403, 2275469 };  // BSTextureStreamer: (const BSResource::ID*, NativeDesc*) -> bool
 }
 // SPECIALMenuEvent::NameChangedEvent's source.

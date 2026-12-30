@@ -6,7 +6,7 @@
 // Nothing here draws: Legends keeps the rules and the state, the UI asks and submits.
 #include <stdint.h>
 
-#define B21LOTW_SKILLS_API_VERSION 4u
+#define B21LOTW_SKILLS_API_VERSION 5u
 
 /* The ruleset the current character plays by: picked from the alternate start (legends.fnv / legends.fo3). NONE
    means the skill system is off for this character (vanilla start, [Features] bSkills = false, or FusionFramework
@@ -74,6 +74,9 @@ typedef struct B21LOTW_SkillsApi {
        and perk points are set aside, and the UI opens its Skills & Perks menu where Fallout 4's perk chart
        (LevelUpMenu) would open. */
     int32_t (*legacyPerksOnly)(void);
+    /* Version 5. The number Survival counts for a converted food or drink where Fallout 4 counts an item's price; -1 for
+       any other item. The item's keywords say what it counts for. */
+    int32_t (*survivalFoodValue)(uint32_t formID);
 } B21LOTW_SkillsApi;
 
 typedef const B21LOTW_SkillsApi* (*B21LOTW_GetSkillsApi_t)(void);

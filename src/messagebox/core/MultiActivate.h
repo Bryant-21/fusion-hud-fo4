@@ -1,6 +1,6 @@
 #pragma once
 // MultiActivateMenu: up to four choices for what the crosshair is on (a perk's Activate Choice, a commanded companion's
-// Talk / Trade). A cross, one per button: A on Down, B on Right, X on Left, Y on Up.
+// Talk / Trade). A cross, one per button: A on Down, B on Right, X on Left, Y on Up; or the dialogue's list, when that is on.
 #include <algorithm>
 #include <array>
 #include <span>

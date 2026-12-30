@@ -31,6 +31,7 @@ namespace fusionhud::dialogue {
         namespace menurefs = fusionui::fo4::menurefs;
         namespace cursor = inspect::cursor;
         constexpr std::string_view kMenu = "DialogueMenu";
+        constexpr auto kCovered = "another menu is open over the conversation";
 
         using Advance = void (*)(RE::IMenu*, float, std::uint64_t);
         using SetButtonTextFn = void* (*)(std::uint8_t, const RE::BSStringT<char>&, std::uint8_t, bool);
@@ -56,9 +57,11 @@ namespace fusionhud::dialogue {
             std::string historyKey;
             bool overHistory{};       // the cursor is over the panel, from the render thread
             FreshPress press;
+            std::string blocked;
         };
         std::mutex g_mutex;
         Shared g_shared;
+        ChoiceResult g_choice{.state = Chosen::Dropped};  // under g_mutex, kept across menus
         // Under g_mutex, across conversations (Reset keeps them).
         bool g_historyShown{};
         int g_historySteps{};  // scrolled since the overlay last drew
@@ -66,7 +69,7 @@ namespace fusionhud::dialogue {
         WheelNotches g_wheel;
 
         struct Slot {
-            std::string prompt, text;
+            std::string prompt, raw, text;  // raw: the text before its tags are filled in
             int difficulty{};
             bool said{}, endsScene{};
         };
@@ -282,19 +285,26 @@ namespace fusionhud::dialogue {
             g_hidden = !shown;
         }
 
+        // Holding the lock.
+        void DropPick() {
+            if (g_shared.pick) g_choice = {.state = Chosen::Dropped};
+            g_shared.pick.reset();
+        }
+
         void SetActive(bool active) {
             std::lock_guard lock(g_mutex);
             g_shared.active = active;
             if (!active) {
-                g_shared.pick.reset();
+                DropPick();
                 g_shared.press.Clear();
             }
         }
 
-        void Suspend() {
+        void Suspend(std::string why) {
             SetActive(false);
             std::lock_guard lock(g_mutex);
             g_shared.historyOn = false;
+            g_shared.blocked = std::move(why);
         }
 
         void Reset() {
@@ -311,6 +321,7 @@ namespace fusionhud::dialogue {
             g_options.clear();
             g_xdi = {};
             std::lock_guard lock(g_mutex);
+            DropPick();
             g_shared = {};
         }
 
@@ -367,7 +378,7 @@ namespace fusionhud::dialogue {
             const bool xdiMovie = root.IsObject() && root.HasMember("XDI_Init");
             const bool xdi = xdiMovie && Flag(root, "xdiinit");
             if (xdiMovie && !xdi) {
-                Suspend();
+                Suspend("Extended Dialogue Interface's DLL is not loaded; its own menu is shown");
                 ShowStock(menu, true);
                 fusionui::Close(g_overlay);
                 return;
@@ -381,8 +392,16 @@ namespace fusionhud::dialogue {
             }
             auto* topics = RE::MenuTopicManager::GetSingleton();
             const auto live = [&] { return topics && topics->menuOpen && topics->allowInput; };
-            if (pick && live() && *pick >= 0 && *pick < static_cast<int>(g_options.size()))
-                Select(menu, root, code, g_options[static_cast<std::size_t>(*pick)], xdi);
+            if (pick) {
+                ChoiceResult result{.state = Chosen::Dropped};
+                if (live() && *pick >= 0 && *pick < static_cast<int>(g_options.size())) {
+                    const auto& option = g_options[static_cast<std::size_t>(*pick)];
+                    Select(menu, root, code, option, xdi);
+                    result = {.state = Chosen::Taken, .text = option.text};
+                }
+                std::lock_guard lock(g_mutex);
+                g_choice = std::move(result);
+            }
 
             decltype(g_slots) slots;
             {
@@ -393,6 +412,8 @@ namespace fusionhud::dialogue {
             for (std::size_t i = 0; i < xdiList.options.size(); ++i)
                 if (const int slot = xdiList.optionIds[i]; slot >= 0 && slot < kSlots && slots[static_cast<std::size_t>(slot)]) {
                     auto& option = xdiList.options[i];
+                    // XDI fills in <Global=...> and the like only in scenes it runs. A slot may still hold an earlier scene's line.
+                    if (option.text == slots[static_cast<std::size_t>(slot)]->raw) option.text = slots[static_cast<std::size_t>(slot)]->text;
                     option.prompt = slots[static_cast<std::size_t>(slot)]->prompt;
                     FillText(option);
                     option.prompt.clear();
@@ -477,6 +498,7 @@ namespace fusionhud::dialogue {
                 std::lock_guard lock(g_mutex);
                 g_shared.ownWheelKeys = (xdi || !facts.told) && g_layout == Layout::Wheel;
                 g_shared.hotkeys = !xdi || g_xdi.hotkeys;
+                g_shared.blocked = show == Show::Stock ? "the choices have no text; the stock box is shown" : "";
                 g_shared.cursor = usesCursor;
                 auto& view = g_shared.view;
                 view.layout = g_layout;
@@ -496,7 +518,7 @@ namespace fusionhud::dialogue {
             }
 
             if (xdiOwn || facts.covered) {
-                Suspend();
+                Suspend(facts.covered ? kCovered : "XDI's own value picker is up");
                 cursor::Cover(cursor::kDialogue, false);
                 if (xdiOwn) ShowStock(menu, true);
                 fusionui::Close(g_overlay);
@@ -508,7 +530,7 @@ namespace fusionhud::dialogue {
             cursor::Cover(cursor::kDialogue, shown && usesCursor);
             if (g_opener.Step(g_overlay) == Opener::State::Failed) {
                 spdlog::warn("dialogue: FusionUI could not open the overlay; using the stock menu");
-                Suspend();
+                Suspend("Fusion HUD's dialogue box could not open; the stock menu is shown");
                 cursor::Cover(cursor::kDialogue, false);
                 ShowStock(menu, true);
                 fusionui::Close(g_overlay);
@@ -629,6 +651,7 @@ namespace fusionhud::dialogue {
         void* SetButtonText(std::uint8_t button, const RE::BSStringT<char>& text, std::uint8_t difficulty, bool said) {
             if (button < kSlots) {
                 Slot slot{.prompt = text.c_str() ? text.c_str() : "",
+                          .raw = journal::RawText(g_infos[button]),
                           .text = journal::FullText(g_infos[button]),
                           .difficulty = difficulty,
                           .said = said,
@@ -674,10 +697,10 @@ namespace fusionhud::dialogue {
                     g_historySteps = 0;
                 }
                 // The dialogue menu may not advance under the trade menu, pause menu or console, so Refresh would not see it open.
-                if (event.opening && g_menu &&
+                if (event.opening && g_menu && !g_skip &&
                     (event.menuName == RE::BarterMenu::MENU_NAME || event.menuName == RE::ContainerMenu::MENU_NAME ||
                      event.menuName == RE::PauseMenu::MENU_NAME || event.menuName == RE::Console::MENU_NAME)) {
-                    Suspend();  // their keys (H, Page Up / Down) are theirs again
+                    Suspend(kCovered);  // their keys (H, Page Up / Down) are theirs again
                     cursor::Cover(cursor::kDialogue, false);
                     fusionui::Close(g_overlay);
                     g_opener = {};
@@ -685,6 +708,33 @@ namespace fusionhud::dialogue {
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
+    }
+
+    Offer Offered() {
+        const bool enabled = Enabled();
+        std::lock_guard lock(g_mutex);
+        Offer offer{.ready = g_shared.active, .blocked = enabled ? g_shared.blocked : "Fusion HUD's dialogue box is off ([Dialogue] bEnabled)",
+                    .layout = g_shared.view.layout};
+        if (offer.ready) offer.options = g_shared.view.options;
+        return offer;
+    }
+
+    bool Choose(int index) {
+        std::lock_guard lock(g_mutex);
+        if (!g_shared.active || index < 0 || index >= static_cast<int>(g_shared.view.options.size())) return false;
+        g_shared.highlight = index;
+        g_shared.pick = index;
+        g_choice = {.state = Chosen::Waiting};
+        return true;
+    }
+
+    ChoiceResult LastChoice() {
+        std::lock_guard lock(g_mutex);
+        return g_choice;
+    }
+
+    bool ListsFourOptions() {
+        return Enabled() && LayoutChoice() == LayoutSetting::List;
     }
 
     void Install() {
@@ -712,5 +762,6 @@ namespace fusionhud::dialogue {
         REL::Relocation<std::uintptr_t> inputTable{*reinterpret_cast<std::uintptr_t*>(controls)};
         ArmAndWrite(inputTable, 0x0, g_input, &HandleInput);
         spdlog::info("dialogue: hooked to DialogueMenu ([Dialogue] bEnabled, [Dialogue] sLayout)");
+        InstallRemoteControl();
     }
 }

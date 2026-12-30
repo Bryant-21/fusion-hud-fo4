@@ -91,6 +91,7 @@ namespace fusionhud::menus {
         std::atomic_int hovered{-1};
         std::atomic_uint hoverMoves{};
         std::atomic_uint draws{};
+        std::atomic_bool consoleOpen{};  // FusionUI draws over every game menu, so the title and its rows make way for the console
         menupages::Topics topicsPage;
         menupages::Credits creditsPage;
         messagebox::View confirmBox;      // the stock ConfirmPanel_mc's question and hint buttons, or RemapPrompt_mc's line alone; empty when none is asked
@@ -175,6 +176,7 @@ namespace fusionhud::menus {
             }
             void Draw(const fusionui::FrameContext& frame) override {
                 fusionui::icons::Load(frame.d3d);
+                if (consoleOpen) return;
                 mm::List rows;
                 std::optional<float> loadingSeconds;
                 {
@@ -212,6 +214,10 @@ namespace fusionhud::menus {
             void Draw(const fusionui::FrameContext& frame) override {
                 fusionui::icons::Load(frame.d3d);
                 logoInk = fusionui::fo76::theme::MenuInk() | IM_COL32_A_MASK;
+                if (consoleOpen) {
+                    ++draws;
+                    return;
+                }
                 Screen shown;
                 bool title{};
                 mm::List rows;
@@ -630,8 +636,14 @@ namespace fusionhud::menus {
         // SaveLoadHolder_mc.Panel_mc: the selected save's details (vanilla's own text fields) in the left column.
         mm::SettingsPage SavePage(const Value& panel, const Value& listClip) {
             mm::SettingsPage page{.category = -1, .selected = Int(listClip, "selectedIndex", -1)};
-            for (const auto* name : {"PlayerInfo_tf", "LevelText_tf", "LocationText_tf", "SaveTime_tf"})
-                if (auto text = FieldText(Child(panel, {name})); !text.empty()) page.categories.push_back(std::move(text));
+            if (auto text = FieldText(Child(panel, {"PlayerInfo_tf"})); !text.empty()) {
+                page.categories.push_back(std::move(text));
+                // SaveLoadPanel.as writes the rest for a readable save alone: beside [New Save] or a damaged one they still hold
+                // the last save's, or the movie's own sample text.
+                if (const auto entry = Child(panel, {"List_mc", "selectedEntry"}); !Flag(entry, "corrupt") && !Flag(entry, "obsolete"))
+                    for (const auto* name : {"LevelText_tf", "LocationText_tf", "SaveTime_tf"})
+                        if (auto detail = FieldText(Child(panel, {name})); !detail.empty()) page.categories.push_back(std::move(detail));
+            }
             if (const auto mods = Child(panel, {"ModsLoaded_tf"}); Flag(mods, "visible"))
                 if (auto text = FieldText(mods); !text.empty()) page.categories.push_back(std::move(text));
             return page;
@@ -1433,6 +1445,7 @@ namespace fusionhud::menus {
         REL::Relocation<void (*)(RE::IMenu*, float, std::uint64_t)> advanceMain, advancePause, advanceCredits;
 
         Scaleform::GFx::Movie* newsHiddenIn{};
+        Scaleform::GFx::Movie* logoTintedIn{};
 
         // The stock movie draws the news whether or not the native menu is on. Alpha, as the message comes off the network
         // after the menu opens and SetMotd then shows its clip.
@@ -1451,17 +1464,16 @@ namespace fusionhud::menus {
 
         // The stock Bethesda logo stays in the movie; the engine tints it the HUD colour, so it takes the style's ink as the rows do.
         void TintLogo(RE::MainMenu& menu) {
-            static Scaleform::GFx::Movie* tinted{};
             static ImU32 applied{};
             const ImU32 ink = logoInk;
-            if (!ink || (tinted == menu.uiMovie.get() && applied == ink)) return;
+            if (!ink || (logoTintedIn == menu.uiMovie.get() && applied == ink)) return;
             for (auto* target : menu.shaderFXObjects) {
                 Value name;
                 if (!target || !target->IsDisplayObject() || !target->GetMember("name", &name) || !name.IsString() ||
                     std::string_view(name.GetString()) != "BethesdaLogo_mc")
                     continue;
                 target->CreateAndSetFiltersToColor(RE::NiColor{(ink & 0xFF) / 255.0F, (ink >> 8 & 0xFF) / 255.0F, (ink >> 16 & 0xFF) / 255.0F}, 1.0F);
-                tinted = menu.uiMovie.get();
+                logoTintedIn = menu.uiMovie.get();
                 applied = ink;
                 return;
             }
@@ -1640,6 +1652,7 @@ namespace fusionhud::menus {
             if (loaded && name && std::strcmp(name, "MainMenu") == 0) {
                 ApplyMedia();
                 newsHiddenIn = nullptr;
+                logoTintedIn = nullptr;
                 SyncNews(menu);
                 HideAtLoad(menu, mm::Kind::Title);
             }
@@ -1649,6 +1662,7 @@ namespace fusionhud::menus {
         }
 
         RE::BSEventNotifyControl Closed::ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) {
+            if (event.menuName == RE::Console::MENU_NAME) consoleOpen = event.opening;
             if (event.opening) return RE::BSEventNotifyControl::kContinue;
             // The load is in, or backed out to the title, whose next advance shows the menu again: the title's images never
             // draw over the world.

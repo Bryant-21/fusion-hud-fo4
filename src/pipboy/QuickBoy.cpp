@@ -880,8 +880,33 @@ void Open(Manager* manager, const RE::BSFixedString& menu)
     }
 }
 
+// FO4 drops every close once it counts the Pip-Boy as closed, so a menu still open then would never go away.
+bool OutlivedClose(Manager& manager)
+{
+    const auto menu = menurefs::Get<RE::PipboyMenu>();
+    return menu && menu->OnStack() && !manager.QPipboyActive() && !manager.pipboyOpening && !manager.pipboyClosing;
+}
+
+// A whole close at once, for a menu FO4 no longer closes itself. OnPipboyCloseAnim takes the open's blur, light and motion
+// blur back only while the Pip-Boy counts as active, and doesn't remove the menu in power armor on every runtime; the arm
+// lowers only with a close FO4 accepts.
+void RemoveMenu(Manager* manager)
+{
+    manager->pipboyActive.optionalValue = true;
+    originalCloseEvent(manager);
+    RE::BSUIMessageData::SendUIBoolMessage("PipboyMenu", RE::UI_MESSAGE_TYPE::kHide, true);
+    manager->OnPipboyClosed();
+    if (auto* controls = RE::PlayerControls::GetSingleton())
+        originalAction(controls, RE::DEFAULT_OBJECT::kActionPipboyClose, RE::ActionInput::ACTIONPRIORITY::kTry);
+}
+
 void Close(Manager* manager, bool noAnim)
 {
+    if (OutlivedClose(*manager)) {
+        RemoveMenu(manager);
+        spdlog::warn("Quick-Boy: the Pip-Boy menu outlived its close; removed");
+        return;
+    }
     if (!state.quick) { originalClose(manager, noAnim); return; }
     if (manager->pipboyClosing || !manager->QPipboyActive()) return;
     if (state.raising) {
@@ -1045,7 +1070,7 @@ public:
     {
         // Disabled: FusionUI holds the keyboard, or text entry (the list search clears on Esc itself).
         const bool focused = !event->disabled && !settings::MenuStandby() && !lists::typing::Active(lists::typing::Target::Pipboy) &&
-                             (state.raising || Focus());
+                             (state.raising || Focus() || OutlivedClose(*Manager::GetSingleton()));
         switch (key.On(focused, event->QJustPressed(), event->QReleased())) {
         case EscapeKey::Act::Pass: return;
         case EscapeKey::Act::Close:
@@ -1113,12 +1138,12 @@ void Advance(RE::PipboyMenu* menu, float delta, std::uint64_t time)
         if (std::exchange(state.closeQueued, false)) Close(manager, false);
     }
     // FO4 ends a close on the arm's "pipboyClosed" alone and takes no input until then: without it the menu stays for good.
-    // Finished here as that event does, not by a second close: OnPipboyCloseAnim already ran, and it undoes the open only once.
+    // OnPipboyCloseAnim removes the menu, so with the menu still here it has not run yet.
     // Counted in drawn frames, so a loading hitch doesn't cut a close short.
     closingFor = manager->pipboyClosing ? closingFor + std::min(delta, 0.1F) : 0.0F;
     if (closingFor > 4.0F) {
         closingFor = 0.0F;
-        manager->OnPipboyClosed();
+        RemoveMenu(manager);
         spdlog::warn("Quick-Boy: the arm never reported its close; Pip-Boy closed without it");
     }
     if (state.quick && !state.raising) {

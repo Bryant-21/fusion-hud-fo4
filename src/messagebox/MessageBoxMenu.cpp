@@ -165,6 +165,8 @@ namespace fusionhud::messagebox {
             g_native = false;
             SetStockShown(menu, false);
             code.Invoke("onButtonPress", nullptr, &yes, 1);
+            // The press frees the message, and one the answer itself opens can take its address: it must not count as answered.
+            if (static_cast<RE::MessageBoxMenu&>(menu).GetCurrentMessage() != message) g_quickSeen = nullptr;
             RE::UIUtils::PlayMenuSound("UIMenuOK");
             g_last = {};
             return true;
@@ -257,8 +259,9 @@ namespace fusionhud::messagebox {
         // The engine shows boxes over the title menu too (a save's missing content), where the stock one would sit
         // invisible under the title screen's art and still hold the input.
         // MessageBoxMenu sits above PauseMenu (kMessage depth), so the box shows over the pause menu as the stock one does.
-        fusionui::Register(g_box, {.name = "FusionHUDMessageBox", .modal = true, .pausesGame = false, .opensAtTitle = true,
-                                   .showsOverPauseMenu = true});
+        // padPointer off: once the right stick moved a cursor, A would click where it stands instead of pressing the button.
+        fusionui::Register(g_box, {.name = "FusionHUDMessageBox", .modal = true, .pausesGame = false, .padPointer = false,
+                                   .opensAtTitle = true, .showsOverPauseMenu = true});
         static CloseWatch watch;
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::MessageBoxMenu[0]};

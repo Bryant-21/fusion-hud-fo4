@@ -14,8 +14,6 @@
 #include "styles/HudHitMarkers.h"
 #include "styles/WeaponPart.h"
 #include "styles/fo76/HudDraw.h"
-#include "inspect/core/Card.h"
-#include "fusionframework/Translations.h"
 
 namespace fusionui::screens::hud {
     using detail::Fallback;
@@ -75,8 +73,7 @@ namespace fusionui::screens::hud {
     }
 
     void RightGroup(const Right& right, const Palette& palette, float alpha, const Fades& fades) {
-        if (fusionhud::weaponlayout::Current().editing) WeaponDetails("10mm  /  " +
-            fusionhud::inspect::StatLabel(fusionhud::inspect::FireModeKey({}), fusionframework::translations::Translate), palette.hud, alpha);
+        if (fusionhud::weaponlayout::Current().editing) WeaponDetails(right.weaponLabel, palette.hud, alpha);
         if (modern::theme::CurrentAppearance().family == modern::theme::Family::Fallout4)
             return fusionui::styles::fo4::RightGroup(right, palette, alpha, fades);
         if (modern::theme::CurrentAppearance().family == modern::theme::Family::Skyrim)
@@ -342,6 +339,7 @@ namespace fusionui::screens::hud {
     }
 
     void PromptPanelOverlay(const PromptPanel& panel, const Palette& palette, float alpha) {
+        fusionhud::weaponlayout::Part part(fusionhud::weaponlayout::Slot::ModePrompts, fusionui::fo4::hud::Edge::Center);
         if (NativeGameStyle()) return styles::overlays::PromptPanelOverlay(panel, palette, alpha);
         Fallback("Prompts");
         fusionui::fo76::hud::PromptPanelOverlay(panel, palette, alpha);

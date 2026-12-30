@@ -567,7 +567,7 @@ namespace fusionui::styles::skyrim {
         const float target = xp.levelUp ? 1.0F : xp.to;
         Engraved(561, 212, 220, settled ? target : xp.from + (target - xp.from) * filled, ink, 22);
         Text(785, 211, 20, std::to_string(leveled || !xp.levelUp ? xp.level : xp.level - 1), ink);
-        if (!xp.hint.empty()) Text(640, 246, 16, xp.hint, ink, Align::Center, false);
+        if (!xp.hint.empty()) PadText(640, 246, 16, xp.hint, ink, Align::Center, false);
         if (leveled && !settled && age - kIn - kFill < 28 * kFrame) {
             const float flash = 1 - (age - kIn - kFill) / (28 * kFrame);
             hudDraw::Box(561, 206, 220, 34, Fade(IM_COL32(200, 225, 255, 255), alpha * flash * 0.45F));

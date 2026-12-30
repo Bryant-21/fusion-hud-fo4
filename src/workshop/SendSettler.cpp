@@ -196,7 +196,7 @@ namespace fusionhud::sendsettler {
     void Install() {
         auto* ui = RE::UI::GetSingleton();
         if (!ui) return;
-        fusionui::Register(g_client, {.name = "FusionHUDSendSettler", .modal = true, .pausesGame = false});
+        fusionui::Register(g_client, {.name = "FusionHUDSendSettler", .modal = true, .pausesGame = false, .padPointer = false});
         static CloseWatch watch;
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::Workshop_CaravanMenu[0]};

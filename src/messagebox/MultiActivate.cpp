@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "hud/ButtonBar.h"
 #include "messagebox/MessageBoxMenu.h"
+#include "dialogue/DialogueMenu.h"
 #include "styles/common/MessageBox.h"
 #include "inspect/GameCursor.h"
 #include "fusionui/FusionUI.h"
@@ -28,6 +29,7 @@ namespace fusionhud::messagebox {
         struct Shared {
             std::vector<Choice> choices;
             std::array<Box, 4> boxes{};  // where each option last drew, from the render thread
+            bool list{};    // dialogue::ListsFourOptions
             bool cursor{};  // the stock menu shows the dialogue cursor (bUseDialogueCursor)
         };
         std::mutex g_mutex;
@@ -123,7 +125,7 @@ namespace fusionhud::messagebox {
                     shared = g_shared;
                 }
                 fusionui::fo4::BeginMenu("##fusionhud-multi-activate", 0.0F, fusionui::fo4::kFo76Stage);
-                const auto boxes = DrawChoices(shared.choices, fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD);
+                const auto boxes = DrawChoices(shared.choices, fusionui::common::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD, shared.list);
                 fusionui::fo4::EndMenu();
                 {
                     std::lock_guard lock(g_mutex);
@@ -165,6 +167,7 @@ namespace fusionhud::messagebox {
             {
                 std::lock_guard lock(g_mutex);
                 g_shared.choices = std::move(choices);
+                g_shared.list = dialogue::ListsFourOptions();
                 g_shared.cursor = usesCursor;
             }
             const bool console = menurefs::IsOpen<RE::Console>();

@@ -262,27 +262,36 @@ namespace fusionhud::pipboylist {
         } g_icon;
 
         // itemCondition(nodeID): the ITEM card's CND meter, a provider's condition (0..2) else its freshness; -1 none.
+        // itemConditionBarWidth / Height(nodeID): the size that provider wants for it; 0 the card's own.
         class ConditionHandler : public Scaleform::GFx::FunctionHandler {
-            bool threshold;
         public:
-            explicit ConditionHandler(bool marker) : threshold(marker) {}
+            enum class Part { Condition, Threshold, BarWidth, BarHeight };
+            explicit ConditionHandler(Part part) : part_(part) {}
             void Call(const Params& params) override {
                 if (!params.retVal) return;
-                *params.retVal = Value(threshold ? 0.0 : -1.0);
+                *params.retVal = Value(part_ == Part::Condition ? -1.0 : 0.0);
                 if (params.argCount < 1 || !params.args[0].IsNumber() || params.args[0].GetNumber() < 0) return;
                 const auto row = lists::PipboyRowOf(static_cast<std::uint32_t>(params.args[0].GetNumber()));
                 if (!row.stack) return;
                 const FUSIONHUD_ItemSubject subject{sizeof(FUSIONHUD_ItemSubject), row.item->object, row.stack->extra.get(), RE::PlayerCharacter::GetSingleton(),
                                                     nullptr, row.stackIndex, 0, FUSIONHUD_LIST_PIPBOY};
                 const auto provided = pull::ItemRowOf(subject);
-                if (threshold) {
+                if (part_ == Part::BarWidth || part_ == Part::BarHeight) {
+                    *params.retVal = Value(static_cast<double>(part_ == Part::BarWidth ? provided.conditionBarWidth : provided.conditionBarHeight));
+                    return;
+                }
+                if (part_ == Part::Threshold) {
                     const double t = provided.conditionThreshold;
                     *params.retVal = Value(provided.condition && t > 0 && t < 1 ? 1.0 - t : 0.0);
                     return;
                 }
                 *params.retVal = Value(static_cast<double>(provided.condition.value_or(provided.freshness.value_or(-1.0F))));
             }
-        } g_condition(false), g_threshold(true);
+
+        private:
+            Part part_;
+        } g_condition(ConditionHandler::Part::Condition), g_threshold(ConditionHandler::Part::Threshold), g_barWidth(ConditionHandler::Part::BarWidth),
+            g_barHeight(ConditionHandler::Part::BarHeight);
 
         // weaponDps(damage, fireRate): the ITEM card's DPS row.
         class WeaponDpsHandler : public Scaleform::GFx::FunctionHandler {
@@ -436,12 +445,14 @@ namespace fusionhud::pipboylist {
     }
 
     void Bind(Scaleform::GFx::Movie& movie, Value& code) {
-        const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 10> calls{{{"listRows", &g_rows},
+        const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 12> calls{{{"listRows", &g_rows},
                                                                                        {"listOptions", &g_options},
                                                                                        {"listIcon", &g_icon},
                                                                                        {"listRemember", &g_remember},
                                                                                        {"itemCondition", &g_condition},
                                                                                        {"itemConditionThreshold", &g_threshold},
+                                                                                       {"itemConditionBarWidth", &g_barWidth},
+                                                                                       {"itemConditionBarHeight", &g_barHeight},
                                                                                        {"itemCardRows", &g_cardRows},
                                                                                        {"weaponDps", &g_weaponDps},
                                                                                        {"listSearchStart", &g_searchStart},

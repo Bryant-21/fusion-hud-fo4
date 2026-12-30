@@ -2,6 +2,7 @@
 #include "hud/SettingsMenu.h"
 #include "hud/EngineSettings.h"
 #include "hud/HudLayoutMenu.h"
+#include "hud/HudWidgets.h"
 #include "hud/ItemIcons.h"
 #include "hud/ItemTint.h"
 #include "hud/Settings.h"
@@ -10,6 +11,7 @@
 #include "lists/IconLibraries.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Settings.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/modern/Theme.h"
 
@@ -28,11 +30,12 @@ namespace fusionhud::settingsmenu {
                 .engineRow = [](std::string_view label) { return enginesettings::RowFor(label); },
                 // The render thread draws this page; engine settings belong to the game thread.
                 .engineApply = [](const enginesettings::Choice& choice, bool save) {
-                    F4SE::GetTaskInterface()->AddTask([choice, save] { enginesettings::Apply(choice, save); });
+                    fusionui::QueueGameTask([choice, save] { enginesettings::Apply(choice, save); });
                 },
                 .engineColor = [](const enginesettings::ColorTarget& target) { return enginesettings::Color(target); },
                 .hudColorIgnored = [] { return style::Starfield() || fusionui::uicolors::Picked(fusionui::uicolors::Role::Main) || style::Scheme(style::Family()) == fusionui::fo76::theme::ColorScheme::Fo76; },
                 .engineUnsaved = [] { return enginesettings::UnsavedFile(); },
+                .hudWidgets = [] { return hudwidgets::Loaded(); },
             };
             return host;
         }

@@ -3,6 +3,7 @@
 #include "hud/ItemIcons.h"
 #include "hud/Providers.h"
 #include "pipboy/Parts.h"
+#include "pipboy/core/HotkeyPads.h"
 #include "pipboy/core/ProviderTabs.h"
 #include "hud/InputHandlers.h"
 
@@ -62,6 +63,7 @@ class TabHandler : public Scaleform::GFx::FunctionHandler {
             entry.SetMember("header", Value(row.header));
             entry.SetMember("equipped", Value(row.equipped));
             if (!row.icon.empty()) entry.SetMember("icon", Value(itemicons::GlyphKey(row.icon).c_str()));
+            entry.SetMember("model", Value(row.model));
             rows.PushBack(entry);
         }
         for (const auto& line : content.lines) {
@@ -101,12 +103,22 @@ class ActionHandler : public Scaleform::GFx::FunctionHandler {
     }
 } g_action;
 
+// As PipboyInventoryMenu::LoadCurrentItem3D shows an inventory item.
+class ModelHandler : public Scaleform::GFx::FunctionHandler {
+    void Call(const Params& params) override
+    {
+        auto* manager = RE::PipboyManager::GetSingleton();
+        auto* model = params.argCount > 0 ? RE::TESForm::GetFormByID(Index(params.args[0])) : nullptr;
+        if (!manager || !model || !model->As<RE::TESBoundObject>()) return;
+        manager->inv3DModelManager.EnableRendering("InventoryMenu");
+        manager->inv3DModelManager.LoadInventoryItem(model, nullptr, 1);
+    }
+} g_model;
+
 bool PadButton(RE::BS_BUTTON_CODE code)
 {
     using enum RE::BS_BUTTON_CODE;
     switch (code) {
-    case kDPAD_Up:
-    case kDPAD_Down:
     case kAButton:
     case kBButton:
     case kXButton:
@@ -132,16 +144,29 @@ public:
 
     void OnButtonEvent(const RE::ButtonEvent* event) override
     {
-        if (!event || event->disabled || !event->QPressed()) return;
+        if (!event || event->disabled) return;
+        const auto code = static_cast<std::uint32_t>(event->GetBSButtonCode());
+        // Events come every frame a button is held: the press acts once.
+        if (!held_.Take(code, event->QJustPressed(), event->QReleased())) {
+            if (!event->QJustPressed() || !Send(code)) return;
+            held_.Fired(code, false);
+        }
+        const_cast<RE::ButtonEvent*>(event)->disabled = true;
+    }
+
+private:
+    static bool Send(std::uint32_t code)
+    {
         const auto menu = RE::UI::GetSingleton() ? menurefs::Get<RE::PipboyMenu>() : nullptr;
         if (!menu || !menu->OnStack() || menu->disableInputCounter || menu->showingModalMessage || menu->pipboyHiddenByAnotherMenu ||
             !menu->IsMenuDisplayEnabled() || !menu->inputEventHandlingEnabled || !menu->uiMovie)
-            return;
-        Value factory, handled, arg(static_cast<std::uint32_t>(event->GetBSButtonCode()));
-        if (menu->uiMovie->GetVariable(&factory, kFactoryPath) && factory.IsObject() && factory.Invoke("ProviderTabPad", &handled, &arg, 1) &&
-            handled.IsBoolean() && handled.GetBoolean())
-            const_cast<RE::ButtonEvent*>(event)->disabled = true;
+            return false;
+        Value factory, handled, arg(code);
+        return menu->uiMovie->GetVariable(&factory, kFactoryPath) && factory.IsObject() && factory.Invoke("ProviderTabPad", &handled, &arg, 1) &&
+               handled.IsBoolean() && handled.GetBoolean();
     }
+
+    hotkeypads::Swallow held_;
 };
 }
 
@@ -172,8 +197,8 @@ std::vector<std::uint32_t> ShownPads() { return ShownCodes("padCode"); }
 
 void Bind(Scaleform::GFx::Movie& movie, Scaleform::GFx::Value& code)
 {
-    const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 3> calls{
-        {{"providerTabs", &g_tabs}, {"providerTab", &g_tab}, {"providerTabAction", &g_action}}};
+    const std::array<std::pair<const char*, Scaleform::GFx::FunctionHandler*>, 4> calls{
+        {{"providerTabs", &g_tabs}, {"providerTab", &g_tab}, {"providerTabAction", &g_action}, {"providerModel", &g_model}}};
     for (const auto& [name, handler] : calls) {
         Value function;
         movie.CreateFunction(&function, handler);

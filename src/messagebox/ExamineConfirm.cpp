@@ -360,7 +360,7 @@ namespace fusionhud::messagebox {
     void InstallExamineConfirm() {
         auto* ui = RE::UI::GetSingleton();
         if (!ui) return;
-        fusionui::Register(g_box, {.name = "FusionHUDExamineConfirm", .modal = true, .pausesGame = false});
+        fusionui::Register(g_box, {.name = "FusionHUDExamineConfirm", .modal = true, .pausesGame = false, .padPointer = false});
         static CloseWatch watch;
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE::ExamineConfirmMenu[0]};

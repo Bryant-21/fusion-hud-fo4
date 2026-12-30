@@ -47,6 +47,7 @@ namespace fusionhud::workshop::engine {
     bool SelectedRecipeMatches(const Entry& entry);
     bool CardMatchesSelection(const Entry& entry);
     Ratings RatingsOf(const Entry& entry);
+    Ratings RatingsOf(const RE::TESObjectREFR& ref);
 
     bool ModifyMode();
     bool EditingObject();
@@ -64,6 +65,7 @@ namespace fusionhud::workshop::engine {
         std::string label;
         std::uint32_t built{}, stored{};
         std::optional<Assignment> settler;
+        std::optional<std::string> worker;  // of an object a settler works: who has it, empty while nobody does
     };
     EditTarget ReadEditTarget(RE::TESObjectREFR* workshop);
     std::vector<std::pair<std::string, std::uint32_t>> ScrapRewards(const RE::TESObjectREFR& ref);

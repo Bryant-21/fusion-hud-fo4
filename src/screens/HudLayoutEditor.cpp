@@ -178,6 +178,7 @@ namespace fusionui::screens::hudlayout {
         LocationText(s.location, palette, 1);
         SubtitleText(s.subtitle, palette, 1);
         RevivePrompt(s.revive, 1);
+        PromptPanelOverlay(s.modePrompts, palette, 1);
         FatigueGain(s.fatigue, palette, 1);
         FlashlightIndicator(s.flashlight, palette, 1);
         PowerArmorWarningPlate(s.powerArmorWarning, palette, 1);

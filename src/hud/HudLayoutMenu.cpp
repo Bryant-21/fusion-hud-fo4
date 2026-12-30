@@ -6,6 +6,7 @@
 #include "hud/SettingsMenu.h"
 #include "fusionui/Common.h"
 #include "fusionui/Icons.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/fo4/Style.h"
 #include "fusionhud/HudLayoutEditor.h"
 
@@ -18,7 +19,7 @@ namespace {
 // fusionui::Open reports success even when the host refused, so IsOpen is the check.
 void OpenWhenClosed(fusionui::Client& closing, fusionui::Client& next, std::string_view what, int frames = 120)
 {
-    F4SE::GetTaskInterface()->AddTask([&closing, &next, what, frames] {
+    fusionui::QueueGameTask([&closing, &next, what, frames] {
         if (fusionui::IsOpen(closing) && frames > 0) return OpenWhenClosed(closing, next, what, frames - 1);
         if (fusionui::Open(next) && fusionui::IsOpen(next)) spdlog::info("HUD layout editor: {}", what);
         else spdlog::warn("HUD layout editor: {} failed, another window holds focus", what);

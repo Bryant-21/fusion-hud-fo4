@@ -25,6 +25,7 @@ namespace fusionhud::messagebox {
     bool AnswerKeyDown();
 
     // Draws only: the stock movie under it takes the keys, the pad and the mouse. The keyboard keys show as the stock
-    // arrows, a pad as its A / B / X / Y. Returns each button's box on the 1280 x 720 stage, for the stock hints to match.
-    std::array<Box, 4> DrawChoices(std::span<const Choice> choices, bool gamepad);
+    // arrows, a pad as its A / B / X / Y. `list`: as the dialogue's list, each row with its button, instead of the cross.
+    // Returns each button's box on the 1280 x 720 stage, for the stock hints to match.
+    std::array<Box, 4> DrawChoices(std::span<const Choice> choices, bool gamepad, bool list);
 }

@@ -127,6 +127,8 @@ std::vector<std::string> Dots(RE::Actor& actor)
         const auto& data = active->effect->effectSetting->data;
         if (data.primaryAV != values->health || !data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kHostile,
                 RE::EffectSetting::EffectSettingData::Flag::kDetrimental)) continue;
+        // A recovering effect lowers the maximum and gives it back when it ends: a penalty, not damage over time.
+        if (data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kRecover)) continue;
         int frame = 0;
         for (const auto& resistance : Resistances())
             if (resistance.value == data.resistVariable) frame = resistance.icon;

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "hud/Pull.h"
+#include "lists/ItemSorter.h"
 #include "lists/Parts.h"
 #include "pipboy/Parts.h"
 #include "pipboy/Scaleform.h"
@@ -191,12 +192,17 @@ public:
         params.movie->CreateObject(params.retVal);
         const auto claimed = pull::PipboyQuestCategory(quest);
         params.retVal->SetMember("category", Value(core::QuestTab(claimed, quest->data.questType)));
+        if (const auto heading = questgames::Of(*quest)) {
+            params.retVal->SetMember("game", Value(heading->order));
+            params.retVal->SetMember("gameName", Value(heading->name.c_str()));
+        }
+        // The movie strips the tag itself: a row's text has its <Alias=...> tokens resolved, this name has not.
+        const std::string name(RE::TESFullName::GetFullName(*quest));
+        params.retVal->SetMember("tagged", Value(itemsorter::Of(nullptr, name).name != name));
         // Miscellaneous-type quests reach DATA only as objectives of one engine row; the child
         // splits them into rows of their own, titled with this name or else their objective.
-        if (core::ShowsName(claimed.has_value(), quest->data.questType)) {
-            const std::string name(RE::TESFullName::GetFullName(*quest));
-            if (!name.empty()) params.retVal->SetMember("name", Value(name.c_str()));
-        }
+        if (core::ShowsName(claimed.has_value(), quest->data.questType) && !name.empty())
+            params.retVal->SetMember("name", Value(name.c_str()));
     }
 };
 

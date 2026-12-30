@@ -175,7 +175,8 @@ namespace fusionhud::lists {
         const auto* instance = InstanceOf(object, extra, built);
         Stats stats;
         stats.weight = RE::TESWeightForm::GetFormWeight(&object, instance);
-        stats.value = RE::TESValueForm::GetFormValue(&object, instance);
+        // The engine answers -1 for a form without a value (a creature); the header hands it on unsigned.
+        stats.value = static_cast<std::int32_t>(RE::TESValueForm::GetFormValue(&object, instance));
         if (auto* weapon = const_cast<RE::TESBoundObject&>(object).As<RE::TESObjectWEAP>()) {
             const auto* data = instance ? static_cast<const RE::TESObjectWEAP::InstanceData*>(instance) : &weapon->weaponData;
             if (const auto damage = DisplayDamage(*weapon, instance, extra); damage > 0) stats.damage = damage;

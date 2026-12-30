@@ -650,11 +650,68 @@ namespace fusionhud::settingsview {
             w::Heading(group.title.Shown());
             Rows(host, document, group.settings, hints);
         }
+        if (feature.id == "hud-widgets") DrawHudWidgets(host, document);
         if (!feature.engineRows.empty()) {
             EngineUnsaved(host);
             w::Heading(fusionhud::i18n::Text("$FusionHUD_OptInGameSettings", "In the game's Settings"));
             w::Muted(fusionhud::i18n::Text("$FusionHUD_OptInGameSettingsIntro", "Also in the game's own Settings menu; both change the same setting."));
             for (const auto label : feature.engineRows) EngineRow(host, label);
+        }
+    }
+
+    void View::DrawHudWidgets(const Host& host, const Document& document) {
+        const auto widgets = host.hudWidgets ? host.hudWidgets() : std::vector<hudwidgets::Widget>{};
+        if (widgets.empty()) {
+            w::EmptyState(fusionhud::i18n::Text("$FusionHUD_OptHudWidgetsNone", "No widgets are loaded. Load a save with a mod that uses HUDFramework."));
+            return;
+        }
+        // The HUD is hidden behind this window, so a small screen shows where each widget is.
+        const float width = std::min(ImGui::GetContentRegionAvail().x, theme::Px(380)), unit = width / hudwidgets::kMaxX;
+        const auto at = ImGui::GetCursorScreenPos();
+        const ImVec2 end{at.x + width, at.y + hudwidgets::kMaxY * unit};
+        ImGui::Dummy({width, end.y - at.y});
+        auto* list = ImGui::GetWindowDrawList();
+        list->PushClipRect(at, end, true);
+        for (const auto& widget : widgets) {
+            const ImVec2 min{at.x + widget.x * unit, at.y + widget.y * unit};
+            const ImU32 ink = hudwidgets::LookOf(document, widget.file).hidden ? ImGui::GetColorU32(ImGuiCol_TextDisabled) : ImGui::GetColorU32(ImGuiCol_Text);
+            list->AddRect(min, {min.x + std::max(widget.width * unit, theme::Px(4)), min.y + std::max(widget.height * unit, theme::Px(4))}, ink);
+            list->AddText({min.x + theme::Px(4), min.y + theme::Px(2)}, ink, widget.file.c_str());
+        }
+        list->PopClipRect();
+        list->AddRect(at, end, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+        for (const auto& widget : widgets) {
+            const auto& file = widget.file;
+            const auto look = hudwidgets::LookOf(document, file);
+            const auto edit = [&host, file](const std::function<void(hudwidgets::Look&)>& change) {
+                host.update([&](Document& saved) {
+                    auto changed = hudwidgets::LookOf(saved, file);
+                    change(changed);
+                    hudwidgets::SetLook(saved, file, changed);
+                });
+            };
+            const auto slider = [&](const char* id, const std::string& label, int hudwidgets::Look::*field, int low, int high, const char* format) {
+                const auto key = FocusId(file, id);
+                const auto held = held_.Held(key);
+                int value = held ? std::atoi(held->c_str()) : look.*field;
+                w::BeginRow(label, look.*field != hudwidgets::Look{}.*field);
+                if (w::SliderInt(id, value, low, high, format))
+                    held_.Hold(key, std::to_string(value), [edit, field](const std::string& v) {
+                        edit([&](hudwidgets::Look& changed) { changed.*field = std::atoi(v.c_str()); });
+                    });
+                if (ImGui::IsItemActive()) activeSlider_ = key;
+                w::EndRow();
+            };
+            ImGui::PushID(file.c_str());
+            w::Heading(file);
+            w::BeginRow(fusionhud::i18n::Text("$FusionHUD_LayerShow", "Show"), look.hidden);
+            if (w::Switch("##show", !look.hidden)) edit([](hudwidgets::Look& changed) { changed.hidden = !changed.hidden; });
+            w::EndRow();
+            slider("##x", fusionhud::i18n::Text("$FusionHUD_OptHudWidgetX", "Move Left / Right"), &hudwidgets::Look::x, -hudwidgets::kMaxX, hudwidgets::kMaxX, "%d");
+            slider("##y", fusionhud::i18n::Text("$FusionHUD_OptHudWidgetY", "Move Up / Down"), &hudwidgets::Look::y, -hudwidgets::kMaxY, hudwidgets::kMaxY, "%d");
+            slider("##size", fusionhud::i18n::Text("$FusionHUD_OptHudWidgetSize", "Size"), &hudwidgets::Look::percent, hudwidgets::kMinPercent, hudwidgets::kMaxPercent, "%d%%");
+            if (w::Button(fusionhud::i18n::Text("$FusionHUD_Reset", "Reset").c_str(), look != hudwidgets::Look{})) edit([](hudwidgets::Look& changed) { changed = {}; });
+            ImGui::PopID();
         }
     }
 

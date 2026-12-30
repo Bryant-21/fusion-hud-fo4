@@ -23,6 +23,7 @@ std::optional<std::string> readout;
 constexpr float kRefresh = 0.25F;
 float untilRefresh{};
 bool damageHidden{};
+double fillWidth{};
 
 constexpr auto kFieldName = "FusionHUD_Magicka";
 // Info_mc's stock layout. Its backgrounds keep their size: a timeline clip a script has resized stops following the
@@ -41,6 +42,17 @@ bool Find(Value& parent, const char* name, Value& child)
 {
     const std::array<Value, 1> lookup{Value{name}};
     return parent.Invoke("getChildByName", &child, lookup) && child.IsDisplayObject();
+}
+
+// Pipboy_Meter divides its fill by the meter's scale, so each of its redraws stretches the fill back to the full bar.
+void KeepFillInside(Value& meter)
+{
+    Value fill;
+    if (!meter.GetMember("Fill_mc", &fill) || !fill.IsDisplayObject()) return;
+    const double drawn = Number(fill, "width");
+    if (std::abs(drawn - fillWidth) < 0.1) return;
+    fill.SetMember("width", Value{drawn * Number(meter, "scaleX") / kXpMeterScale});
+    fillWidth = Number(fill, "width");
 }
 
 // embedFonts stays off: forced on, the Pip-Boy draws squares.
@@ -70,7 +82,10 @@ void Draw(Scaleform::GFx::Movie& movie, const std::optional<std::string>& text)
 
     double x = 0, width = 0;
     if (Value meter; page == "StatsPage" && Find(bar, "XPMeter_mc", meter) && std::abs(Number(meter, "x") - kXpMeterX) < 1) {
-        if (text) meter.SetMember("scaleX", Value{kShortXpMeterScale});
+        if (text) {
+            KeepFillInside(meter);
+            meter.SetMember("scaleX", Value{kShortXpMeterScale});
+        }
         else if (std::abs(Number(meter, "scaleX") - kShortXpMeterScale) < 0.01) meter.SetMember("scaleX", Value{kXpMeterScale});
         x = kStatX, width = kStatWidth;
     } else if (Value damage; page == "InvPage_Weapons" && Find(bar, "DMGDRWidget_mc", damage)) {

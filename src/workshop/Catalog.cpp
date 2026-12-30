@@ -237,6 +237,16 @@ namespace fusionhud::workshop::engine {
         };
         static_assert(sizeof(ExtraOwnership) == 0x28);
 
+        const ExtraOwnership* OwnershipOf(const RE::TESObjectREFR& object) {
+            return object.extraList ? static_cast<const ExtraOwnership*>(object.extraList->GetByType(RE::EXTRA_DATA_TYPE::kOwnership)) : nullptr;
+        }
+
+        // WorkshopWorkObject: crops, guard posts, stores and the rest a settler is assigned to.
+        bool IsWorkObject(const RE::TESObjectREFR& object) {
+            static auto* const keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x020592);
+            return keyword && object.HasKeyword(keyword);
+        }
+
         // As WorkshopObjectScript::GetAssignedActor and IsFactionOwner. Not TESObjectREFR::IsAnOwner: that says yes to
         // everything while the settler is being commanded.
         bool Owns(const RE::Actor& settler, const ExtraOwnership& object, bool bed) {
@@ -261,7 +271,6 @@ namespace fusionhud::workshop::engine {
         // None for an actor that takes no orders (brahmin, children).
         std::optional<Assignment> AssignmentOf(RE::TESObjectREFR& ref, RE::TESObjectREFR* workshop) {
             static auto* const allowCommand = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x12818F);
-            static auto* const workObject = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x020592);
             static auto* const caravanEnd = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x066EAF);
             static auto* const robot = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x12723F);  // WorkshopRatingPopulationRobots
             const auto* settler = ref.As<RE::Actor>();
@@ -273,10 +282,10 @@ namespace fusionhud::workshop::engine {
                 if (child.keyword != WorkshopItemKeyword()) continue;
                 const auto object = child.REFR.get();
                 if (!object || object->IsDisabled() || object->IsDeleted() || object->As<RE::Actor>()) continue;
-                const auto* owner = object->extraList ? static_cast<const ExtraOwnership*>(object->extraList->GetByType(RE::EXTRA_DATA_TYPE::kOwnership)) : nullptr;
+                const auto* owner = OwnershipOf(*object);
                 if (!owner) continue;
                 const bool bed = object->GetBaseActorValue(*values->resourceBed) > 0;
-                if ((!bed && !(workObject && object->HasKeyword(workObject))) || !Owns(*settler, *owner, bed)) continue;
+                if ((!bed && !IsWorkObject(*object)) || !Owns(*settler, *owner, bed)) continue;
                 const char* name = object->GetDisplayFullName();
                 (bed ? result.beds : result.work).push_back(itemsorter::Stripped(name ? name : ""));
             }
@@ -286,6 +295,17 @@ namespace fusionhud::workshop::engine {
                 result.supplyLine = location ? std::string(RE::TESFullName::GetFullName(*location)) : std::string{};
             }
             return result;
+        }
+
+        // None for an object that takes no worker.
+        std::optional<std::string> WorkerOf(const RE::TESObjectREFR& object) {
+            if (object.As<RE::Actor>() || !IsWorkObject(object)) return std::nullopt;
+            const auto* extra = OwnershipOf(object);
+            if (!extra) return std::string{};
+            const char* name{};
+            if (auto* settler = RE::TESForm::GetFormByID<RE::TESObjectREFR>(extra->ownerRef)) name = settler->GetDisplayFullName();
+            else if (const auto* npc = extra->owner ? extra->owner->As<RE::TESNPC>() : nullptr; npc && npc->IsUnique()) name = npc->GetFullName();
+            return itemsorter::Stripped(name ? name : "");
         }
 
         // Unbuildable ghosts: CreateNewReference makes a ghost only when the workshop holds the materials or
@@ -439,14 +459,18 @@ namespace fusionhud::workshop::engine {
         return SelectedNodeMatches(entry) && (!placement || RecipeBase(*placement) == entry.object);
     }
 
+    const RE::ActorValueInfo* HappinessBonus() {
+        static auto* setting = RE::TESForm::GetFormByID<RE::BGSDefaultObject>(0x249F0A);  // WorkshopBonusHappiness_DO
+        return setting ? setting->GetForm<RE::ActorValueInfo>() : nullptr;
+    }
+
     // The stock card reads these through a temporary reference, which falls back to the base object's property sheet.
     Ratings RatingsOf(const Entry& entry) {
         Ratings ratings;
         const auto* sheet = entry.object ? RE::fallout_cast<const RE::BGSPropertySheet*>(entry.object) : nullptr;
         const auto* values = RE::ActorValue::GetSingleton();
         if (!sheet || !sheet->properties || !values) return ratings;
-        static auto* happinessDefault = RE::TESForm::GetFormByID<RE::BGSDefaultObject>(0x249F0A);  // WorkshopBonusHappiness_DO
-        const auto* happiness = happinessDefault ? happinessDefault->GetForm<RE::ActorValueInfo>() : nullptr;
+        const auto* happiness = HappinessBonus();
         for (const auto& property : *sheet->properties) {
             const auto* form = property.first;
             const auto value = property.second.f;
@@ -459,6 +483,15 @@ namespace fusionhud::workshop::engine {
             else if (form == happiness) ratings.happiness = value;
         }
         return ratings;
+    }
+
+    // A placed object's own values, as the stock card reads them: scripts set them too (Sim Settlements 2's plots).
+    Ratings RatingsOf(const RE::TESObjectREFR& ref) {
+        const auto* values = RE::ActorValue::GetSingleton();
+        if (!values) return {};
+        const auto read = [&](const RE::ActorValueInfo* value) { return value ? ref.GetActorValue(*value) : 0.0F; };
+        return {read(values->powerRequired), read(values->powerGenerated), read(values->resourceFood),
+                read(values->resourceWater), read(values->resourceSafety), read(HappinessBonus())};
     }
 
     bool SendingButton() { return sending; }
@@ -549,7 +582,7 @@ namespace fusionhud::workshop::engine {
             // A leveled settler's recipe base is its nameless list.
             if (const char* name = ref->GetDisplayFullName(); name && *name) target.label = name;
             target.built = target.stored = 0;
-        }
+        } else target.worker = WorkerOf(*ref);
         target.canWire = !target.holding && RE::PowerUtils::ItemIsPowerConnection(ref.get());
         static REL::Relocation<bool (*)(const RE::TESObjectREFR*)> needsRepair{ids::Workshop::ItemNeedsRepair};
         static REL::Relocation<bool (*)(const RE::TESObjectREFR*)> canRepair{ids::Workshop::ItemCanBeRepaired};

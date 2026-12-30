@@ -36,11 +36,11 @@ namespace fusionhud::dialogue {
     };
     inline constexpr Rgb kEasyTint{240, 255, 57}, kMediumTint{240, 164, 22}, kHardTint{238, 86, 55};
     // The brightness SetClipColorByDifficulty gives an option already said.
-    inline constexpr float kSaidBrightness = 0.4F;
+    inline constexpr float kSaidBrightness = 0.65F;
 
     // XDI's DialogueListEntry icons (DLG_ICON_*); kDerive (XDI's 80000000) lets the option's flags pick one.
     // Special and Lie are ours, for a line's own check tag (TagOf); XDI never sends them.
-    enum class Icon { None = 0, Barter = 1, Exit, Quest, QuestInProgress, Speech, Loop, QuestionBubble, Back, Inventory, Special, Lie };
+    enum class Icon { None = 0, Barter = 1, Exit, Quest, QuestInProgress, Speech, Loop, QuestionBubble, Back, Inventory, Special, Lie, Key };  // Key: the button of `slot`
     inline constexpr int kDeriveIcon = 80000000;
 
     struct IconFacts {

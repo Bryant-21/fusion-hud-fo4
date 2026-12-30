@@ -64,6 +64,7 @@ struct Capture {
     bool radsShown{};
     std::string radsText, ammoClip, ammoReserve;
     std::string rolloverName, holdKey, holdAction, secondKey, secondAction;
+    bool rolloverUp{};  // hudrules::PromptUp
     std::uint32_t holdPad = 0xFFFFFFFFu, secondPad = 0xFFFFFFFFu;
 };
 
@@ -123,7 +124,7 @@ struct Extras {
     std::optional<std::vector<FloatingMarker>> floating;
     std::optional<QuickLoot> quickLoot;
     // The rollover (activate prompt) while it shows; whether an item is under the crosshair is hoveritem::Read's.
-    bool hoverShown{}, hoverTagged{};
+    bool hoverShown{}, hoverUp{}, hoverTagged{};  // hoverUp: hudrules::PromptUp
     float hoverCondition{-1};  // a condition mod's own bar in it
     std::string hoverName;
     std::optional<Hint> hoverHint, hoverSecondHint;
@@ -144,6 +145,7 @@ struct Notices {
         float alpha{1};
     };
     bool messagesFound{}, objectivesFound{}, questFound{}, locationFound{};
+    float groupAlpha{};  // the notification group's own fade
     std::vector<Message> messages;
     std::vector<Objective> objectives;
     std::string questType, questTitle;

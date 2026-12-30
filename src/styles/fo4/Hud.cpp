@@ -606,7 +606,7 @@ namespace fusionui::styles::fo4 {
         if (xp.levelUp) {
             Field(188, 308, 328, 30, fusionhud::i18n::Text("$LEVEL UP", "LEVEL UP"), hud, Align::Left, false);
             // XPMeter_mc has no Vault Boy: a level-up is LeveUpTextClip alone.
-            if (!xp.hint.empty()) Text(62, 358, 16, xp.hint, hud);
+            if (!xp.hint.empty()) PadText(62, 358, 16, xp.hint, hud);
         }
     }
 

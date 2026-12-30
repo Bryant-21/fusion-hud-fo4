@@ -8,11 +8,13 @@
 #include "inspect/GameCursor.h"
 #include "inspect/Rename.h"
 #include "inspect/Workbenches.h"
+#include "legends/Skills.h"
 #include "messagebox/MessageBoxMenu.h"
 #include "inspect/core/Card.h"
 #include "core/ItemMark.h"
 #include "core/StockNotices.h"
 #include "GameIDs.h"
+#include "fusionframework/SurvivalFood.h"
 #include "fusionframework/Translations.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
@@ -329,7 +331,8 @@ namespace fusionhud::inspect {
                 const auto* value = RE::TESForm::GetFormByID<RE::ActorValueInfo>(id);
                 return value ? static_cast<int>(player->GetActorValue(*value)) : 0;
             };
-            const auto change = SustenanceOf({.price = static_cast<int>(std::max(lists::FormStats(aid, nullptr).value, 0.0)),
+            const int converted = fusionframework::survivalfood::Value(aid.GetFormID());
+            const auto change = SustenanceOf({.price = converted >= 0 ? converted : static_cast<int>(std::max(lists::FormStats(aid, nullptr).value, 0.0)),
                                               .food = any({0x055ECC}),
                                               .hungers = any({0x249F7A}),
                                               .quenches = any({0x055ECB, 0x000884}),
@@ -573,19 +576,24 @@ namespace fusionhud::inspect {
         }
 
         // What both use on a pad. Beside it Inspect takes RB and View for the next item, and a bench X and Y.
-        constexpr std::array kScreenPads{FUSIONUI_PAD_A, FUSIONUI_PAD_B, FUSIONUI_PAD_LB, FUSIONUI_PAD_LT, FUSIONUI_PAD_RT, FUSIONUI_PAD_START,
+        constexpr std::array kScreenPads{FUSIONUI_PAD_A, FUSIONUI_PAD_B, FUSIONUI_PAD_LB, FUSIONUI_PAD_START,
                                          FUSIONUI_PAD_DPAD_UP, FUSIONUI_PAD_DPAD_DOWN, FUSIONUI_PAD_DPAD_LEFT, FUSIONUI_PAD_DPAD_RIGHT};
 
         // Settles which of the providers' hints the host reads here (hintkeys::Winners); one that loses its key is left to the
         // mouse. `own` are Fusion HUD's.
-        std::vector<ReadHint> AssignKeys(std::vector<pull::InspectHint>& hints, const std::vector<hintbar::ExtraHint>& own, bool bench, bool alternate) {
+        std::vector<ReadHint> AssignKeys(std::vector<pull::InspectHint>& hints, const std::vector<hintbar::ExtraHint>& own,
+                                         const RE::ExamineMenu& menu, bool alternate) {
             if (std::ranges::none_of(hints, &pull::InspectHint::keyboard)) return {};
+            const bool bench = !menu.inspectMode;
             auto keys = hintkeys::MenuKeys();
             // Inspect uses V for rename. Keep actual screen bindings reserved below.
             if (!bench && ActivateCode() != 'T') std::erase(keys, static_cast<std::uint32_t>('T'));
             // Q filters recipes only in the mod list. Visible stock and extension hints still take priority.
-            if (bench && alternate && ActivateCode() != 'Q') std::erase(keys, static_cast<std::uint32_t>('Q'));
+            if (bench && ActivateCode() != 'Q') std::erase(keys, static_cast<std::uint32_t>('Q'));
             std::vector<std::uint32_t> pads(kScreenPads.begin(), kScreenPads.end());
+            // The triggers zoom in Inspect and move the camera at the power armor and robot benches.
+            if (!bench || !(workbenches::IsExamineMenu(menu) || workbenches::IsRecipeBench(menu)))
+                pads.append_range(std::array{FUSIONUI_PAD_LT, FUSIONUI_PAD_RT});
             if (bench) {
                 if (alternate) {
                     const auto activate = ActivateCode();
@@ -733,8 +741,7 @@ namespace fusionhud::inspect {
         };
         Overlay g_overlay;
 
-        void Hide(RE::ExamineMenu* menu) {
-            ClearBenchHints();
+        void HideCard(RE::ExamineMenu* menu) {
             if (!std::exchange(g_active, false)) return;
             fusionui::Close(g_overlay);
             buttonbar::OwnHints(RE::ExamineMenu::MENU_NAME, false);
@@ -745,6 +752,11 @@ namespace fusionhud::inspect {
                 SetStockVisible(*menu, true);
                 menu->menuObj.Invoke("RepositionCurrentModsList");
             }
+        }
+
+        void Hide(RE::ExamineMenu* menu) {
+            ClearBenchHints();
+            HideCard(menu);
         }
 
         // The card re-reads its item when it comes back (a provider's repair changes condition).
@@ -795,6 +807,29 @@ namespace fusionhud::inspect {
         } g_benchPress;
         bool g_listening{};
 
+        // The settled hints whose keys work from this frame on.
+        void ReadKeys(const RE::ExamineMenu& menu, std::vector<ReadHint> read, bool blocked) {
+            if (blocked || menu.textEntry || menu.virtualKeyboardPendingEvt || !menu.inputEventHandlingEnabled || Covered(menu)) read.clear();
+            hintkeys::MenuLetters::Keys assigned, fire;
+            if (!repair::Showing() && hintkeys::MenuLetters::Allowed() &&
+                !lists::typing::Active(lists::typing::Target::Workbench))
+                for (const auto& hint : read)
+                    if (hint.key >= 'A' && hint.key <= 'Z') assigned.set(hint.key);
+            std::vector<ReadHint> fallback;
+            {
+                std::lock_guard lock(g_mutex);
+                fire = g_letters.Sample(assigned);
+                if (fire.any())
+                    for (const auto& hint : read)
+                        if (hint.key < fire.size() && fire[hint.key]) fallback.push_back(hint);
+                g_readHints = std::move(read);
+            }
+            for (const auto& hint : fallback) {
+                spdlog::info("inspect key fallback {}: {} {}", static_cast<char>(hint.key), hint.provider, hint.id);
+                pull::PressInspectHint(hint.provider, hint.id);
+            }
+        }
+
         void Refresh(RE::ExamineMenu& menu) {
             if (!RE::UI::GetSingleton() || !Enabled() || (!menu.inspectMode && g_originalBench) || !menu.menuObj.IsObject() ||
                 !menu.itemList.IsObject()) {
@@ -816,7 +851,18 @@ namespace fusionhud::inspect {
             }
             auto* object = menu.GetCurrentObj();
             if (!CardItem(menu, object)) {
-                Hide(&menu);
+                if (menu.inspectMode) {
+                    Hide(&menu);
+                    return;
+                }
+                HideCard(&menu);
+                benchActive = benchAlternate = false;
+                benchView = {};
+                BenchLockHint(nullptr);
+                const bool blocked = Blocked();
+                auto hints = blocked ? std::vector<pull::InspectHint>{} : pull::BenchHintsOf(menu);
+                ReadKeys(menu, AssignKeys(hints, buttonbar::ExtraHintsBeside(kProviderHintSlot), menu, false), blocked);
+                BenchProviderHints(std::move(hints));
                 return;
             }
             g_active = true;
@@ -915,13 +961,16 @@ namespace fusionhud::inspect {
                                       .label = lists::Text("$RENAME", "Rename"), .enabled = true});
             BenchLockHint(blocked ? nullptr : &menu);
             auto provided = std::move(frame.hints);
-            if (!menu.inspectMode) std::erase_if(provided, [](const pull::InspectHint& hint) { return !hint.workbench; });
+            if (!menu.inspectMode) {
+                std::erase_if(provided, [](const pull::InspectHint& hint) { return !hint.workbench; });
+                provided.append_range(pull::BenchHintsOf(menu));
+            }
             auto own = buttonbar::ExtraHintsBeside(kProviderHintSlot);
             if (menu.inspectMode) {
                 own.clear();
                 for (const auto& hint : extraHints) own.push_back({hint.key, hint.label, hintbar::NamedPad(hint.gamepad)});
             }
-            auto read = AssignKeys(provided, own, !menu.inspectMode, !frame.bench.provider.empty());
+            auto read = AssignKeys(provided, own, menu, !frame.bench.provider.empty());
             benchActive = !menu.inspectMode && workbenches::IsExamineMenu(menu) && !blocked && !Covered(menu) &&
                           !menu.textEntry && !menu.virtualKeyboardPendingEvt && menu.inputEventHandlingEnabled && !repair::Showing();
             benchView = benchActive ? std::move(frame.bench) : pull::BenchMode{};
@@ -936,25 +985,7 @@ namespace fusionhud::inspect {
                 provided.push_back({benchView.provider, "bench.primary", ActivateLabel(), "Xenon_A", benchView.primary, benchView.primaryEnabled, true, 0});
                 provided.push_back({benchView.provider, "bench.secondary", SecondaryLabel(), "Xenon_Y", benchView.secondary, benchView.secondaryEnabled, true, 0});
             }
-            if (blocked || menu.textEntry || menu.virtualKeyboardPendingEvt || !menu.inputEventHandlingEnabled || Covered(menu)) read.clear();
-            hintkeys::MenuLetters::Keys assigned, fire;
-            if (!repair::Showing() && hintkeys::MenuLetters::Allowed() &&
-                !lists::typing::Active(lists::typing::Target::Workbench))
-                for (const auto& hint : read)
-                    if (hint.key >= 'A' && hint.key <= 'Z') assigned.set(hint.key);
-            std::vector<ReadHint> fallback;
-            {
-                std::lock_guard lock(g_mutex);
-                fire = g_letters.Sample(assigned);
-                if (fire.any())
-                    for (const auto& hint : read)
-                        if (hint.key < fire.size() && fire[hint.key]) fallback.push_back(hint);
-                g_readHints = std::move(read);
-            }
-            for (const auto& hint : fallback) {
-                spdlog::info("inspect key fallback {}: {} {}", static_cast<char>(hint.key), hint.provider, hint.id);
-                pull::PressInspectHint(hint.provider, hint.id);
-            }
+            ReadKeys(menu, std::move(read), blocked);
             extraHints.insert_range(extraHints.begin(), provided);
             BenchProviderHints(blocked || menu.inspectMode ? std::vector<pull::InspectHint>{} : std::move(provided));
             auto hints = menu.inspectMode ? ReadHints(menu, extraHints) : std::vector<HintText>{};

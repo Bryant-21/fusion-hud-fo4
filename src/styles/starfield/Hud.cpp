@@ -364,7 +364,8 @@ namespace fusionui::styles::starfield {
             float x = watchX + std::cos(angle) * 74, y = watchY + std::sin(angle) * 74;
             const auto color = Fade(compass.dial ? CompassInk(marker, palette) : MarkerInk(marker, palette), alpha * marker.alpha * UndiscoveredAlpha(marker));
             constexpr auto style = fusionhud::hudrules::CompassStyle::kStarfield;
-            const float size = (marker.icon == "compass.enemy" ? 1.0F : grow) * (marker.isLocation ? 11 * marker.scale
+            const bool dot = marker.icon == "compass.enemy";
+            const float size = dot ? fusionhud::hudrules::CompassSizes(style).enemy : grow * (marker.isLocation ? 11 * marker.scale
                                : marker.frame == "Corpse" ? fusionhud::hudrules::CompassSizes(style).icon * fusionhud::hudrules::CorpseMarkerScale(style)
                                                           : fusionhud::hudrules::CompassSizes(style).icon);
             if (compass.dial) {
@@ -372,6 +373,7 @@ namespace fusionui::styles::starfield {
                 x = at.x, y = at.y - 13;
             }
             if (const auto mark = CompassMarkKey(marker); !mark.empty()) icons::Draw(list, mark, At(x, y), Px(compass.dial ? 22.0F : 18.0F), color);
+            else if (dot) list->AddCircleFilled(At(x, y), Px(size / 2), color);
             else MarkerIcon(marker.icon, x, y, size, color);
             if (!marker.isLocation) HeightArrow(list, At, x, y - size / 2, y + size / 2, marker.height, 2, color);
         }
@@ -640,7 +642,7 @@ namespace fusionui::styles::starfield {
         const float noteWidth = TextWidth(12, note) + 12;
         if (plateOn) Box(kCx - noteWidth / 2, kCy + 118 / 1.5F - 8, noteWidth, 35 / 1.5F, Fade(kit::Black, alpha * 0.7F * (1 - ramp(156, 170))));
         Text(kCx, kCy + 118 / 1.5F - 4, 12, note, Fade(palette.hud, alpha * skill), Align::Center);
-        if (!xp.hint.empty()) Text(kCx, kCy + 118 / 1.5F + 19, 11, xp.hint, Fade(palette.hud, alpha * skill), Align::Center);
+        if (!xp.hint.empty()) PadText(kCx, kCy + 118 / 1.5F + 19, 11, xp.hint, Fade(palette.hud, alpha * skill), Align::Center);
     }
 
     void HoldPrompt(const Hold& hold, const Palette& palette, float alpha) {

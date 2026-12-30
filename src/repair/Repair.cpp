@@ -27,6 +27,7 @@
 #include "fusionhud/Codec.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/Client.h"
@@ -69,9 +70,8 @@ namespace fusionhud::repair {
         }
 
         void Preview(std::uint64_t session, std::uint64_t revision, int index, const legends::view::Input& input) {
-            auto* tasks = F4SE::GetTaskInterface();
-            if (!tasks || (index >= 0 && input.modelSize <= 0) || g_pending.exchange(true)) return;
-            tasks->AddTask([session, revision, index, input] {
+            if ((index >= 0 && input.modelSize <= 0) || g_pending.exchange(true)) return;
+            fusionui::QueueGameTask([session, revision, index, input] {
                 g_pending = false;
                 {
                     std::lock_guard lock(g_mutex);
@@ -94,7 +94,7 @@ namespace fusionhud::repair {
 
         // The provider hears the action on the main thread, outside the lock.
         void Send(std::string owner, std::uint64_t revision, std::string action, std::uint32_t row) {
-            F4SE::GetTaskInterface()->AddTask([owner = std::move(owner), revision, action = std::move(action), row] {
+            fusionui::QueueGameTask([owner = std::move(owner), revision, action = std::move(action), row] {
                 for (const auto& entry : providers::Snapshot())
                     if (entry.name == owner && FUSIONHUD_HAS(FUSIONHUD_Provider, &entry.provider, repairAction) && entry.provider.repairAction) {
                         providers::Call<&FUSIONHUD_Provider::repairAction>(entry, "repairAction", revision, action.c_str(), row);
@@ -104,7 +104,7 @@ namespace fusionhud::repair {
         }
 
         void ServiceAction(std::string owner, std::uint64_t revision, std::vector<std::size_t> rows, bool toggleLock) {
-            F4SE::GetTaskInterface()->AddTask([owner, revision, rows = std::move(rows), toggleLock] {
+            fusionui::QueueGameTask([owner, revision, rows = std::move(rows), toggleLock] {
                 {
                     std::lock_guard guard(g_mutex);
                     if (!g_shared.open || g_shared.frame.revision != revision || g_shared.owner != owner) return;
@@ -301,7 +301,7 @@ namespace fusionhud::repair {
                 }
                 fusionui::fo4::EndMenu();
                 if (armed && valid(old) && valid(selected_) && old != selected_ && !ImGui::GetIO().WantTextInput)
-                    F4SE::GetTaskInterface()->AddTask([] { RE::UIUtils::PlayMenuSound("UIMenuFocus"); });
+                    fusionui::QueueGameTask([] { RE::UIUtils::PlayMenuSound("UIMenuFocus"); });
                 state.source = selected_;
                 Preview(session_, frame_.revision, selected_, input);
                 if (!armed || ImGui::GetIO().WantTextInput) return;

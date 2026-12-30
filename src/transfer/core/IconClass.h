@@ -156,6 +156,7 @@ inline Glyph ArmorGlyph(const ItemFacts& item)
 {
     const auto slots = item.bipedSlots;
     if (item.powerArmor) return Glyph::PowerArmor;
+    if (item.Has("B21_TES_ShieldEquipment")) return Glyph::Armor;  // Skyrim's and Oblivion's shields
     if (item.Has("VaultSuitKeyword")) return Glyph::Jumpsuit;
     // Underarmor: worn only in the [U] slots (36-40), under armor pieces.
     constexpr auto under = Slot(36) | Slot(37) | Slot(38) | Slot(39) | Slot(40);

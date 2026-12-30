@@ -3,6 +3,7 @@
 #include "skyrim/B21NorthernFablesProgressionAPI.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/Client.h"
 #include "hud/ProviderApi.h"
@@ -86,7 +87,7 @@ void Refresh(int frames, std::uint64_t submit)
 template <class Call>
 void Submit(std::uint64_t submit, Call call)
 {
-    F4SE::GetTaskInterface()->AddTask([submit, call] {
+    fusionui::QueueGameTask([submit, call] {
         call();
         Refresh(kSettleFrames, submit);
     });
@@ -211,7 +212,11 @@ public:
         if (event.opening && event.menuName == "PipboyMenu") F4SE::GetTaskInterface()->AddTask(OpenLevelUp);
         // FusionFramework [PerkSystem] skyrim = "own": Fallout 4's perk chart gives way to the skills menu.
         if (event.opening && event.menuName == "LevelUpMenu" && g_api->ownsPerkChart()) {
-            if (auto* queue = RE::UIMessageQueue::GetSingleton()) queue->AddMessage(RE::BSFixedString{"LevelUpMenu"}, RE::UI_MESSAGE_TYPE::kHide);
+            if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+                queue->AddMessage(RE::BSFixedString{"LevelUpMenu"}, RE::UI_MESSAGE_TYPE::kHide);
+                // Advance opens the skills menu in gameplay only: left open, the Pip-Boy would make its LEVEL UP key look dead.
+                queue->AddMessage(RE::PipboyMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide);
+            }
             g_chartOpened = true;
         }
         return RE::BSEventNotifyControl::kContinue;

@@ -57,6 +57,7 @@
 #include "minigames/Minigames.h"
 #include "skyrim/Progression.h"
 #include "oblivion/Progression.h"
+#include "starfield/Background.h"
 #include "pipboy/Pipboy.h"
 #include "sleepwait/SleepWaitMenu.h"
 #include "sleepwait/WaitKey.h"
@@ -165,6 +166,7 @@ namespace {
             fusionhud::minigames::Install();
             fusionhud::skyrim::Install();
             fusionhud::oblivion::Install();
+            fusionhud::starfield::Install();
             fusionhud::fnvui::Install();
             fusionhud::inspect::cursor::Install();
             break;

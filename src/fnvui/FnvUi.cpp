@@ -10,6 +10,7 @@
 #include "fusionui/Common.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Paths.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/Texture.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/Client.h"
@@ -193,6 +194,7 @@ namespace fusionhud::fnvui {
                 std::lock_guard lock(g_mutex);
                 auto* hud = g_bridge.Menu("HUDMainMenu");
                 if (!hud || hud->children.empty()) return;
+                fusionui::DrawsHud();
                 const auto screen = BeginFrame(frame);
                 auto items = g_bridge.Layout(*hud);
                 fnvui::Draw(*ImGui::GetBackgroundDrawList(), screen, items);
@@ -332,7 +334,7 @@ namespace fusionhud::fnvui {
                                 close = true;
                                 if (modal.done)
                                     submit = [done = modal.done, udf = modal.udf, text = modal.text] {
-                                        F4SE::GetTaskInterface()->AddTask([=] { done(udf.c_str(), text.c_str()); });
+                                        fusionui::QueueGameTask([=] { done(udf.c_str(), text.c_str()); });
                                     };
                             }
                         }

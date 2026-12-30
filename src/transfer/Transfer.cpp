@@ -106,6 +106,7 @@ namespace fusionhud::transfer {
             std::vector<std::pair<std::string, std::string>> labels;
             std::string playerWeight, otherWeight, playerCaps, otherCaps, status;
             std::string notice;  // a provider's line after the container's name (transferNotice)
+            float otherCapacity{};  // a provider's weight limit for the container (containerCapacity)
             std::optional<ModButton> modButton;
             std::int64_t playerCapsValue{}, otherCapsValue{};
             bool offers{};  // [Transfer] sTrade = barter when the vendor opened
@@ -652,10 +653,9 @@ namespace fusionhud::transfer {
             return entry;
         }
 
-        std::string Weight(RE::TESObjectREFR* ref) {
+        std::string Weight(RE::TESObjectREFR* ref, float capacity = 0.0F) {
             if (!ref) return {};
-            auto* actor = ref->As<RE::Actor>();
-            const float capacity = actor ? actor->GetActorValue(*RE::ActorValue::GetSingleton()->carryWeight) : 0.0F;
+            if (auto* actor = ref->As<RE::Actor>()) capacity = actor->GetActorValue(*RE::ActorValue::GetSingleton()->carryWeight);
             return WeightText(ref->GetWeightInContainer(), capacity);
         }
 
@@ -690,7 +690,7 @@ namespace fusionhud::transfer {
             const auto playerCaps = Caps(player);
             snapshot.playerCaps = std::to_string(playerCaps);
             snapshot.playerCapsValue = playerCaps;
-            snapshot.otherWeight = Weight(container.get());
+            snapshot.otherWeight = Weight(container.get(), snapshot.otherCapacity);
             snapshot.otherCaps.clear();
             snapshot.mode = static_cast<Mode>(std::clamp(static_cast<int>(menu.menuMode.underlying()), 0, 6));
             snapshot.playerHasJunk = Flag(menu.menuObj, "PlayerHasJunk");
@@ -739,6 +739,16 @@ namespace fusionhud::transfer {
             return {};
         }
 
+        float Capacity(RE::ContainerMenuBase& menu) {
+            const auto container = menu.containerRef.get();
+            if (!container) return 0.0F;
+            for (const auto& entry : providers::Snapshot())
+                if (const auto limit = providers::Call<&FUSIONHUD_Provider::containerCapacity>(entry, "containerCapacity", static_cast<const void*>(container.get()));
+                    limit && *limit > 0.0F)
+                    return *limit;
+            return 0.0F;
+        }
+
         // A transfer invalidates both lists until the engine's queued update; meanwhile every row resolves to no item.
         bool ListsPending(const RE::ContainerMenuBase& menu) { return menu.playerInv.entriesInvalid || menu.containerInv.entriesInvalid; }
 
@@ -776,7 +786,10 @@ namespace fusionhud::transfer {
                 snapshot.offers = barter && settings::Effective()->GetString("Transfer", "sTrade", "instant") == "barter";
                 snapshot.quick = messagebox::quick::Read();
                 const auto name = ContainerName(menu, barter);
-                if (!barter) snapshot.notice = Notice(menu);
+                if (!barter) {
+                    snapshot.notice = Notice(menu);
+                    snapshot.otherCapacity = Capacity(menu);
+                }
                 for (std::size_t tab = 0; tab < kTabs.size(); ++tab) {
                     snapshot.tabs.push_back(TabLabel(tab, Translate));
                     snapshot.playerTitles.push_back(PlayerTitle(tab, Translate));
@@ -837,6 +850,10 @@ namespace fusionhud::transfer {
                         item.unique = base.unique;
                         item.equipped = base.equipped;
                         item.favorite = base.favorite;
+                        item.favoriteKey = base.favoriteKey;
+                        item.tagged = base.tagged;
+                        item.quest = base.quest;
+                        item.radBadge = base.radBadge;
                         item.locked = base.locked;
                         item.disabled = base.disabled;
                         item.rowMeter = base.rowMeter;

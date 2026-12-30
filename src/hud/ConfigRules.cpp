@@ -116,7 +116,7 @@ namespace fusionhud::config {
             Toggle("Status", "bShowEquippedWeapon", Text("$FusionHUD_OptShowEquippedWeapon", "Show Equipped Weapon"), Text("$FusionHUD_OptStatus_bShowEquippedWeapon_Help", "A picture of the equipped gun, modded weapons too, beside the clip and reserve counts. Needs no durability mod."), false),
             Toggle("Status", "bShowAmmoName", Text("$FusionHUD_OptShowAmmoType", "Show Ammo Type"), Text("$FusionHUD_OptStatus_bShowAmmoName_Help", "The name of the rounds your gun loads, beside the clip and reserve counts. It follows weapon mods that change the ammo."), false),
             Toggle("Status", "bShowGrenadeName", Text("$FusionHUD_OptShowGrenadeName", "Show Grenade Name"), Text("$FusionHUD_OptStatus_bShowGrenadeName_Help", "The name of the equipped grenade or mine, beside its count."), false),
-            Toggle("Status", "bReverseBars", Text("$FusionHUD_OptReverseBars", "Reverse Bar Direction"), Text("$FusionHUD_OptStatus_bReverseBars_Help", "The AP, needs and weapon condition bars fill from the opposite end, so they empty in the other direction. The Pip-Boy's condition bars follow it. Native Equipment Condition's \"Flip Weapon CND bar\" sets the condition bar too."), false),
+            Toggle("Status", "bReverseBars", Text("$FusionHUD_OptReverseBars", "Reverse AP and Needs Bars"), Text("$FusionHUD_OptStatus_bReverseBars_Help", "The AP, needs and weapon condition bars fill from the opposite end, so they empty in the other direction. The Pip-Boy's condition bars follow it. Native Equipment Condition's \"Flip Weapon CND bar\" sets the condition bar too."), false),
             Pick("Status", "sMagickaBar", Text("$FusionHUD_OptMagickaBar", "Magicka Bar"), Text("$FusionHUD_OptStatus_sMagickaBar_Help", "A magicka bar beside health and AP for mods with a magic system."),
                  "auto", autoOnOff),
             Pick("Status", "sHygieneMeter", Text("$FusionHUD_OptHygieneMeter", "Hygiene Meter"), Text("$FusionHUD_OptStatus_sHygieneMeter_Help", "Advanced Needs 76's hygiene, or any mod's, as a meter beside hunger and thirst. Automatic: shown unless HUDFramework is installed, which needs mods use for widgets of their own."),
@@ -218,7 +218,7 @@ namespace fusionhud::config {
         constexpr std::array weaponCondition{
             Pick("WeaponCondition", "sStyle", Text("$FusionHUD_OptConditionDisplay", "Condition Display"), Text("$FusionHUD_OptWeaponCondition_sStyle_Help", "Show a bar or a weapon image that darkens as condition drops. New Vegas uses a continuous bar with a threshold notch in the Fallout 3 / New Vegas HUD. Other HUD styles use their normal bar."),
                  "bar", conditionStyles),
-            Pick("WeaponCondition", "sDirection", Text("$FusionHUD_OptConditionDirection", "Condition Bar Direction"), Text("$FusionHUD_OptWeaponCondition_sDirection_Help", "Which end the condition bar fills from, separate from the other bars. Automatic follows the HUD style and Reverse Bar Direction. A weapon picture darkens from the other end."),
+            Pick("WeaponCondition", "sDirection", Text("$FusionHUD_OptConditionDirection", "Condition Bar Direction"), Text("$FusionHUD_OptWeaponCondition_sDirection_Help", "Which end the condition bar fills from, separate from the other bars. Automatic follows the HUD style and Reverse AP and Needs Bars. A weapon picture darkens from the other end."),
                  "auto", conditionDirections),
             Pick("WeaponCondition", "sLabel", Text("$FusionHUD_OptConditionLabel", "Bar Label"), Text("$FusionHUD_OptConditionLabelHelp", "Choose the icon and text shown with the condition bar."), "style", conditionLabels),
             Toggle("WeaponCondition", "bShowPercent", Text("$FusionHUD_OptCndPercent", "Show Percentage"), Text("$FusionHUD_OptCndPercentHelp", "Show remaining condition, including values above 100%."), false),
@@ -591,6 +591,7 @@ namespace fusionhud::config {
         };
         constexpr std::array pipboyTabs{
             Toggle("PipboyTabs", "bQuestTabs", Text("$FusionHUD_OptQuestTabs", "Quest Tabs"), Text("$FusionHUD_OptPipboyTabs_bQuestTabs_Help", "Fallout 76's quest category tabs on DATA. Off, DATA keeps the game's own tabs."), true, Applies::Restart),
+            Toggle("PipboyTabs", "bQuestGames", Text("$FusionHUD_OptQuestGames", "Group Quests by Game"), Text("$FusionHUD_OptPipboyTabs_bQuestGames_Help", "With quests of several games loaded, each quest list has a heading per game. Needs Quest Tabs."), true, Applies::NextUse),
             Int("PipboyTabs", "iNewItemCount", Text("$FusionHUD_OptItemsListedOnNEW", "Items Listed on NEW"), Text("$FusionHUD_OptPipboyTabs_iNewItemCount_Help", "How many recent pickups the NEW tab lists."), "20", 1,
                 100, Applies::Restart),
         };
@@ -624,7 +625,7 @@ namespace fusionhud::config {
             Pick("PipboyList", "sConditionNumberAlign", Text("$FusionHUD_CndAlign", "Condition Percentage Alignment"),
                  Text("$FusionHUD_CndAlignHelp", "Align the percentage inside condition bars independently of the fill direction."),
                  "center", numberAlignments),
-            Pick("PipboyList", "sConditionDirection", Text("$FusionHUD_OptConditionDirection", "Condition Bar Direction"), Text("$FusionHUD_OptPipboyList_sConditionDirection_Help", "Which end the Pip-Boy's condition bars fill from: the selected item's and the paperdoll's. Automatic follows Reverse Bar Direction."),
+            Pick("PipboyList", "sConditionDirection", Text("$FusionHUD_OptConditionDirection", "Condition Bar Direction"), Text("$FusionHUD_OptPipboyList_sConditionDirection_Help", "Which end the Pip-Boy's condition bars fill from: the selected item's and the paperdoll's. Automatic follows Reverse AP and Needs Bars."),
                  "auto", conditionDirections),
         };
         constexpr std::array pipboyListGroups{Group{Text("$FusionHUD_OptKeys", "Keys"), pipboyListKeys, true},
@@ -921,6 +922,8 @@ namespace fusionhud::config {
         constexpr std::array menuTheme{
             Pick("MainMenu", "sMenuMusic", Text("$FusionHUD_OptTitleTheme", "Title Theme"), Text("$FusionHUD_OptMainMenu_sMenuMusic_Help", "Which converted game's title music and background the title menu uses. Ignored without a conversion that ships one."),
                  "", menuThemes),
+            Toggle("MainMenu", "bTitlePicture", Text("$FusionHUD_OptTitlePicture", "Title Picture"), Text("$FusionHUD_OptMainMenu_bTitlePicture_Help", "The converted game's title picture and logo. Off shows Fallout 4's title video; the music stays."),
+                   true),
         };
         constexpr std::array menuNews{
             Toggle("MainMenu", "bHideNews", Text("$FusionHUD_OptHideNews", "Hide News"), Text("$FusionHUD_OptMainMenu_bHideNews_Help", "Hide the news message at the title menu's top right."), true),
@@ -949,7 +952,7 @@ namespace fusionhud::config {
                    true, Applies::NextUse),
         };
         constexpr std::array deathScreenMaster{
-            Toggle("DeathScreen", "bEnabled", Text("$FusionHUD_OptDeathScreen", "Death Screen"), Text("$FusionHUD_OptDeathScreen_bEnabled_Help", "A death screen in the HUD's style, counting down to the reload."),
+            Toggle("DeathScreen", "bEnabled", Text("$FusionHUD_OptDeathScreen", "Death Screen"), Text("$FusionHUD_OptDeathScreen_bEnabled_Help", "A death screen in the HUD's style."),
                    true, Applies::NextUse),
         };
         constexpr std::array messageBoxMaster{
@@ -1041,6 +1044,7 @@ namespace fusionhud::config {
             Feature{"xp-bar", "Experience", Text("$FusionHUD_OptXPBar", "XP Bar"), Text("$FusionHUD_OptExperience_Summary", "XP gains and level-ups in the HUD's style."), "hud", experienceMaster, {}},
             Feature{"clock", "Clock", Text("$FusionHUD_OptClock", "Day, Date & Time"), Text("$FusionHUD_OptClock_Summary", "The game's weekday, date and time in an upper corner."), "hud", clockMaster, clockGroups},
             Feature{"death-tracker", "DeathTracker", Text("$FusionHUD_OptDeathTracker", "Death Tracker"), Text("$FusionHUD_OptDeathTracker_Summary", "How many times your character died, and was knocked down. Move or resize it with Edit HUD Layout."), "hud", {}, deathTrackerGroups},
+            Feature{"hud-widgets", "", Text("$FusionHUD_OptHudWidgets", "Widgets from Other Mods"), Text("$FusionHUD_OptHudWidgets_Summary", "Move, resize or hide what other mods show with HUDFramework."), "hud", {}, {}},
             Feature{"advanced-compass", "Compass", Text("$FusionHUD_OptCompass", "Compass"), Text("$FusionHUD_OptCompass_Summary", "Distances, labels, height arrows, coloured dots and lootable corpses."), "compass", advancedCompassMaster, advancedCompassGroups, {}, "Compass"},
             Feature{"quest-tracker", "Status", Text("$FusionHUD_OptQuestTracker", "Quest Tracker"), Text("$FusionHUD_OptQuestTracker_Summary", "Objectives on screen, their timers and popups."), "compass", {}, questTrackerGroups},
             Feature{"world-markers", "WorldMarkers", Text("$FusionHUD_OptWorldMarkers", "World Markers"), Text("$FusionHUD_OptWorldMarkers_Summary", "Quest, location, companion and enemy markers in the world."), "compass", worldMarkers, worldMarkerGroups, {}, "World Markers"},
@@ -1084,7 +1088,7 @@ namespace fusionhud::config {
             Feature{"main-menu", "MainMenu", Text("$FusionHUD_OptMainMenu", "Main Menu"), Text("$FusionHUD_OptMainMenu_Summary", "The title menu with its save list and settings pages."), "screens", mainMenuMaster, mainMenuGroups},
             Feature{"pause-menu", "PauseMenu", Text("$FusionHUD_OptPauseMenu", "Pause Menu"), Text("$FusionHUD_OptPauseMenu_Summary", "The pause menu with its save / load list and settings pages."), "screens", pauseMenuMaster, pauseMenuGroups},
             Feature{"load-screen", "LoadScreen", Text("$FusionHUD_OptLoadScreen", "Load Screen"), Text("$FusionHUD_OptLoadScreen_Summary", "The loading tip, level and spinner."), "screens", loadScreenMaster, {}},
-            Feature{"death-screen", "DeathScreen", Text("$FusionHUD_OptDeathScreen", "Death Screen"), Text("$FusionHUD_OptDeathScreen_Summary", "A death screen with the reload or respawn countdown."), "screens", deathScreenMaster, {}},
+            Feature{"death-screen", "DeathScreen", Text("$FusionHUD_OptDeathScreen", "Death Screen"), Text("$FusionHUD_OptDeathScreen_Summary", "A death screen, with the respawn countdown of a mod that has one."), "screens", deathScreenMaster, {}},
             Feature{"game-options", "", Text("$FusionHUD_OptGraphicsAndMouse", "Graphics & Mouse"), Text("$FusionHUD_OptGameGraphics_Summary", "Field of view, resolution, shadows and other settings of the game itself."), "screens", {}, {}, gameOptions},
         };
 
@@ -1104,6 +1108,7 @@ namespace fusionhud::config {
             std::pair<std::string_view, std::string_view>{"ContextualHUD/sQuests", "hide objectives"},
             std::pair<std::string_view, std::string_view>{"xp-bar", "experience level up"},
             std::pair<std::string_view, std::string_view>{"clock", "clock hour calendar day am pm watch"},
+            std::pair<std::string_view, std::string_view>{"hud-widgets", "hudframework widget swf position scale sim settlements"},
             std::pair<std::string_view, std::string_view>{"advanced-compass", "radar"},
             std::pair<std::string_view, std::string_view>{"Compass/bShowDistances", "hide remove numbers metres meters range radar markers"},
             std::pair<std::string_view, std::string_view>{"quest-tracker", "objectives missions"},

@@ -4,6 +4,7 @@
 #include "inspect/core/QuantityRules.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/fo4/Style.h"
 #include "fusionui/screens/InventoryModals.h"
@@ -274,7 +275,7 @@ namespace fusionhud::inspect::quantity {
                     if (!g_shared.open || g_shared.session != session_) return;
                     g_shared.open = false;
                 }
-                F4SE::GetTaskInterface()->AddTask([count] { Answer(count); });
+                fusionui::QueueGameTask([count] { Answer(count); });
             }
 
         private:
@@ -356,7 +357,7 @@ namespace fusionhud::inspect::quantity {
     void Install() {
         auto* ui = RE::UI::GetSingleton();
         if (!ui) return;
-        fusionui::Register(g_picker, {.name = "FusionHUDWorkbenchQuantity", .modal = true, .pausesGame = false});
+        fusionui::Register(g_picker, {.name = "FusionHUDWorkbenchQuantity", .modal = true, .pausesGame = false, .padPointer = false});
         static CloseWatch watch;
         ui->RegisterSink<RE::MenuOpenCloseEvent>(&watch);
         workbenches::HookAdvance<RefreshAll>();

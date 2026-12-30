@@ -31,7 +31,7 @@ namespace fusionui::fo76::hud {
 
         // Flash text field placed by its top edge and font size: 2-unit gutter, then the ascender.
         void Field(float x, float top, float size, std::string_view text, ImU32 color, bool bold, Align align, Fx fx = {}) {
-            Caps(x, top + 2.0F + kCapTopEm * size, size * kCapEm, text, color, bold, align, 0.0F, fx);
+            PadCaps(x, top + 2.0F + kCapTopEm * size, size * kCapEm, text, color, bold, align, 0.0F, fx);
         }
 
         template <std::size_t N>
@@ -475,7 +475,9 @@ namespace fusionui::fo76::hud {
         constexpr NoticeIcon kNoticeQuest{"hud.quest", 22, 28, 26, 51};
 
         float NoticeCard(float y, std::string_view text, const Palette& palette, float a, const NoticeIcon& icon = {}) {
-            const auto lines = Wrap(text, kNoticeSize * kCapEm, kNoticeWidth - icon.textX - kNoticeRightInset);
+            const auto lines = core::linebreak::Lines(text, kNoticeWidth - icon.textX - kNoticeRightInset, [](const char* from, const char* to) {
+                return PadCapsWidth(kNoticeSize * kCapEm, {from, static_cast<std::size_t>(to - from)});
+            });
             const float height = std::max(static_cast<float>(lines.size()) * kNoticePitch, icon.size) + 2 * kNoticePadY, bottom = y + height;
             Window(kNoticeLeft, y, kNoticeLeft + kNoticeWidth, bottom, a);
             Box(kNoticeLeft - 1, y - 1, kNoticeLeft, bottom, Fade(palette.hud, a));

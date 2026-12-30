@@ -14,6 +14,7 @@
 #include "fusionui/Common.h"
 #include "core/HudElements.h"
 #include "fusionui/Icons.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/Texture.h"
 #include "fusionui/fo4/Hud.h"
 #include "fusionui/fo4/HudGame.h"
@@ -119,12 +120,11 @@ void ChallengeSounds(const hud::ChallengeDone& done)
     static float last = -1.0F;
     using fusionui::fo76::hud::challenge::Cue;
     fusionui::fo76::hud::challenge::Cues(done.age < last ? -1.0F : last, done.age, !done.rewardValue.empty(), [](const Cue& cue) {
-        if (const auto* tasks = F4SE::GetTaskInterface())
-            tasks->AddTask([cue = &cue] {
-                auto* data = RE::TESDataHandler::GetSingleton();
-                const bool fo76 = data && data->LookupForm<RE::BGSSoundDescriptorForm>(cue->fo76Id, "SeventySix.esm");
-                RE::UIUtils::PlayMenuSound(fo76 ? cue->fo76 : cue->fo4);
-            });
+        fusionui::QueueGameTask([cue = &cue] {
+            auto* data = RE::TESDataHandler::GetSingleton();
+            const bool fo76 = data && data->LookupForm<RE::BGSSoundDescriptorForm>(cue->fo76Id, "SeventySix.esm");
+            RE::UIUtils::PlayMenuSound(fo76 ? cue->fo76 : cue->fo4);
+        });
     });
     last = done.age;
 }

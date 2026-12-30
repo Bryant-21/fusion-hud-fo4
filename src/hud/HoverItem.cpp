@@ -101,7 +101,7 @@ namespace fusionhud::hoveritem {
         auto* object = reference ? reference->GetObjectReference() : nullptr;
         if (!object || !Item(*object)) return std::nullopt;
         // The prompt stays up for many frames on one item; it is read once per pick.
-        static const RE::TESObjectREFR* lastReference{};
+        static std::uint32_t lastReference{};  // by form id: a dropped item can take the address of one picked up
         static const RE::ExtraDataList* lastExtra{};
         static const RE::TESBoundObject* lastObject{};
         static std::uint64_t lastRevision{};
@@ -112,11 +112,11 @@ namespace fusionhud::hoveritem {
         const auto* extra = reference->extraList.get();
         const auto* health = extra ? extra->GetByType<RE::ExtraHealth>() : nullptr;
         const float healthNow = health && std::isfinite(health->health) ? health->health : -1.0F;
-        if (reference.get() != lastReference || reference->extraList.get() != lastExtra || object != lastObject ||
+        if (reference->GetFormID() != lastReference || reference->extraList.get() != lastExtra || object != lastObject ||
             itemicons::Revision() != lastRevision || healthNow != lastHealth) {
             lastRevision = itemicons::Revision();
             last = Facts(*reference, *object, lastStats);
-            lastReference = reference.get();
+            lastReference = reference->GetFormID();
             lastExtra = reference->extraList.get();
             lastObject = object;
             lastHealth = healthNow;

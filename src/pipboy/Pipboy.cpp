@@ -1,11 +1,10 @@
 #include "pch.h"
 #include "pipboy/Pipboy.h"
+#include "fusionframework/FileSize.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
 #include "pipboy/Parts.h"
 #include "pipboy/core/NewItemTracker.h"
-
-#include <RE/B/BSResourceNiBinaryStream.h>
 
 #include <algorithm>
 #include <array>
@@ -36,6 +35,7 @@ void Install()
     }
     itemtabs::Install();
     effecticons::Install();
+    questgames::Install();
     newitems::Install(static_cast<int>(ini->GetInt("PipboyTabs", "iNewItemCount", core::kDefaultNewItemCount)));
     providertabs::Install();
 }
@@ -63,7 +63,7 @@ void WarnIfFilesMissing()
         constexpr std::array files{"Interface/Fusion/PipboyTabs.swf", "Interface/Fusion/PipboyHotkeys.swf",
                                    "Interface/Fusion/QuickBoyHost.swf", "Meshes/Fusion/QuickBoyScreen.nif"};
         for (const auto* file : files) {
-            if (RE::BSResourceNiBinaryStream(file)) continue;
+            if (fusionframework::files::Size(file)) continue;
             spdlog::error("install: {} is missing; reinstall Fusion HUD with FusionHUD - Main.ba2", file);
             filesMissing = true;
         }

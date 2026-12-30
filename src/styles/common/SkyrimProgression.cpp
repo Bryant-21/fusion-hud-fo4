@@ -154,7 +154,11 @@ Intent Tree(const Data& data, State& state, bool armed, bool busy)
     for (int i = 1; i < count; ++i) source.push_back({nodes[static_cast<std::size_t>(i)].x, nodes[static_cast<std::size_t>(i)].y});
     auto placed = Fit(source, 180, 160, Width() - 360, 370);
     placed.insert(placed.begin(), Point{});
-    if (state.node < 1 || state.node >= count) state.node = count > 1 ? 1 : -1;
+    if (state.node < 1 || state.node >= count) {
+        state.node = count > 1 ? 1 : -1;
+        for (int i = count - 1; i > 0; --i)
+            if (nodes[static_cast<std::size_t>(i)].eligible) state.node = i;
+    }
 
     const auto nav = kit::ReadNav();
     if (armed && !state.confirmLegendary && state.node > 0 && (nav.dx != 0 || nav.dy != 0))

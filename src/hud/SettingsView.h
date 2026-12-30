@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/HeldEdits.h"
+#include "core/HudWidgetRules.h"
 #include "hud/ConfigRules.h"
 #include "hud/EngineSettings.h"
 
@@ -29,6 +30,7 @@ namespace fusionhud::settingsview {
         std::function<std::optional<std::array<float, 3>>(const enginesettings::ColorTarget&)> engineColor;
         std::function<bool()> hudColorIgnored;
         std::function<std::string()> engineUnsaved;  // the ini a game setting could not be saved to
+        std::function<std::vector<hudwidgets::Widget>()> hudWidgets;
     };
 
     std::vector<fusionui::SettingsEntry> SettingsIndex();
@@ -52,6 +54,7 @@ namespace fusionhud::settingsview {
         void FeatureRow(const Host& host, const Document& document, const config::Feature& feature);
         void Rows(const Host& host, const Document& document, std::span<const config::Setting> rows, config::Presets hints);
         void Row(const Host& host, const Document& document, const config::Setting& row, config::Presets hints, const std::string& name = {});
+        void DrawHudWidgets(const Host& host, const Document& document);
         void OpenGlobal(std::string_view key);
         bool Focused(std::string_view section, std::string_view key) const;
         void ShowPage(int category, const config::Feature* feature);

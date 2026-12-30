@@ -39,7 +39,7 @@ namespace fusionui::styles::overlays {
 
         std::vector<std::string_view> WrapLines(float size, float width, std::string_view text, bool bold) {
             std::vector<std::string_view> lines;
-            hudDraw::WrapLines(size, width, text, bold, [&](std::string_view line) { lines.push_back(line); });
+            hudDraw::PadLines(size, width, text, bold, [&](std::string_view line) { lines.push_back(line); });
             return lines;
         }
 
@@ -90,12 +90,12 @@ namespace fusionui::styles::overlays {
                 const auto lines = WrapLines(kSize, kWrap, text, true);
                 if (lines.empty()) continue;
                 float width = 0;
-                for (const auto line : lines) width = std::max(width, TextWidth(kSize, line, true));
+                for (const auto line : lines) width = std::max(width, PadTextWidth(kSize, line, true));
                 const float height = kPlate + kPitch * static_cast<float>(lines.size() - 1);
                 Box(kTextRight - width - 20, top, width + 26, height, Fade(fusionui::modern::theme::SchemeFill(sf::kBacker), a));
                 float y = CentredText(top, kPlate, kSize, true);
                 for (const auto line : lines) {
-                    Text(kTextRight, y, kSize, line, Fade(sf::Ink(sf::kWhite, palette.hud), a), Align::Right, true);
+                    PadText(kTextRight, y, kSize, line, Fade(sf::Ink(sf::kWhite, palette.hud), a), Align::Right, true);
                     y += kPitch;
                 }
                 top += height + 4;
@@ -327,7 +327,10 @@ namespace fusionui::styles::overlays {
                 const auto ink = Hostile(palette, alpha * warning.alpha * (0.65F + 0.35F * std::cos(warning.age * 6.73F)));
                 const auto key = warning.kind == Explosive::Mine ? "hud.explosive.mine" : warning.kind == Explosive::Car ? "hud.explosive.car" : "hud.explosive.grenade";
                 Icon(key, x, y, 23, ink);
-                Diamond(x, y, 19, ink);
+                const float sn = std::sin(warning.bearing), cs = std::cos(warning.bearing);
+                const auto at = [&](float along, float across) { return At(640 + sn * along + cs * across, 360 - cs * along + sn * across); };
+                const std::array chevron{at(120, -8), at(128, 0), at(120, 8)};
+                kit::Canvas()->AddPolyline(chevron.data(), static_cast<int>(chevron.size()), ink, 0, Px(3));
             }
         });
     }
@@ -771,9 +774,9 @@ namespace fusionui::styles::overlays {
             y = start;
             float messagesRight = x, messagesAlpha = 0;
             const auto row = [&](std::string_view text, ImU32 ink, float indent) {
-                const float height = std::max(size + 5, WrappedHeight(size, width - indent, text, false)) + 4;
-                const float right = x + indent + std::min(width - indent, TextWidth(size, text, false));
-                Wrapped(x + indent, y, size, width - indent, text, ink, false, Align::Left);
+                const float height = std::max(size + 5, PadWrappedHeight(size, width - indent, text, false)) + 4;
+                const float right = x + indent + std::min(width - indent, PadTextWidth(size, text, false));
+                PadWrapped(x + indent, y, size, width - indent, text, ink, false, Align::Left);
                 y += height + 4;
                 return right;
             };

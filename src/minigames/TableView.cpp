@@ -79,7 +79,7 @@ Intent Message(const Json& s, bool armed)
     const auto ink = fusionui::fo76::theme::MenuInk();
     const float w = 560, x = Width() / 2 - w / 2;
     frames::Panel(x, 250, w, 180, ink, true);
-    Wrapped(x + 24, 280, 19, w - 48, Str(s, "message"), ink, false, Align::Center);
+    Wrapped(Width() / 2, 280, 19, w - 48, Str(s, "message"), ink, false, Align::Center);
     const auto leave = fusionhud::i18n::Text("$FusionHUD_Leave", "Leave");
     const std::array<Hint, 1> hints{{{FUSIONUI_PAD_A, "Enter", leave.c_str()}}};
     const int hint = Frame(s, hints, {});
@@ -266,6 +266,20 @@ Intent Roulette(const Json& s, State& state, bool armed)
     return {};
 }
 
+// A reel symbol in words, for a conversion whose symbol pictures are missing.
+std::string SymbolName(int symbol)
+{
+    switch (symbol) {
+    case 0: return fusionhud::i18n::Text("$FusionHUD_SlotsBell", "Bell");
+    case 1: return fusionhud::i18n::Text("$FusionHUD_SlotsBar", "Bar");
+    case 2: return "7";
+    case 3: return fusionhud::i18n::Text("$FusionHUD_SlotsLemon", "Lemon");
+    case 4: return fusionhud::i18n::Text("$FusionHUD_SlotsGrapes", "Grapes");
+    case 5: return fusionhud::i18n::Text("$FusionHUD_SlotsOrange", "Orange");
+    default: return fusionhud::i18n::Text("$FusionHUD_SlotsCherry", "Cherry");
+    }
+}
+
 Intent Slots(const Json& s, State& state, float dt, bool armed)
 {
     const auto ink = fusionui::fo76::theme::MenuInk();
@@ -296,6 +310,7 @@ Intent Slots(const Json& s, State& state, float dt, bool armed)
             }
             const auto image = table::Image(symbols[static_cast<std::size_t>(symbol)].get<std::string>());
             if (image) kit::Canvas()->AddImage(image, At(x + 5, y + 2), At(x + cellW - 5, y + cellH - 2), {0, 0}, {1, 1}, IM_COL32(255, 255, 255, row == 0 ? 255 : 110));
+            else Text(x + cellW / 2, TextTop(y, cellH, 26), 26, SymbolName(symbol), Fade(ink, row == 0 ? 1.0F : 0.4F), Align::Center, true);
         }
     }
     Line(left - 10, top + cellH * 1.5F, left + cellW * 3 + 50, top + cellH * 1.5F, ink, 2);

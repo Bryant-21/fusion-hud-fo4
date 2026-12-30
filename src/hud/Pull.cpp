@@ -414,6 +414,8 @@ namespace fusionhud::pull {
             if ((fresh & FUSIONHUD_ITEM_CONDITION) && one.condition >= 0) {
                 merged.condition = std::min(one.condition, 2.0F);
                 merged.conditionThreshold = one.conditionThreshold;
+                if (one.conditionBarWidth > 0) merged.conditionBarWidth = std::clamp(one.conditionBarWidth, 40.0F, 160.0F);
+                if (one.conditionBarHeight > 0) merged.conditionBarHeight = std::clamp(one.conditionBarHeight, 14.0F, 30.0F);
             }
             if (fresh & FUSIONHUD_ITEM_STARS) merged.stars = std::clamp(one.stars, 0, 5);
             if (fresh & FUSIONHUD_ITEM_UNIQUE) merged.unique = one.unique != 0;
@@ -495,25 +497,38 @@ namespace fusionhud::pull {
             if (entry.name == provider) providers::Call<&P::deathAction>(entry, "deathAction", sequence);
     }
 
-    InspectFrame InspectFrameOf(const FUSIONHUD_InspectSubject& subject) {
-        static const std::vector<Field> fields{FUSIONHUD_FIELD(FUSIONHUD_InspectFrame, FUSIONHUD_INSPECT_HIDE, hide)};
-        struct Host {
+    namespace {
+        struct HintHost {
             std::vector<InspectHint> rows;
             std::string provider;
-        } host;
-        FUSIONHUD_InspectHintSink sink{&host, [](void* opaque, const FUSIONHUD_InspectHint* hint) {
-                                           auto& self = *static_cast<Host*>(opaque);
-                                           if (!codec::Readable(hint) || !hint->id || !*hint->id) return;
-                                           self.rows.push_back({self.provider, hint->id, Copy(hint->key), Copy(hint->gamepad),
-                                                                Copy(hint->label), hint->enabled != 0,
-                                                                FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, workbench) && hint->workbench != 0,
-                                                                FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, keyboard) ? hint->keyboard : 0});
-                                       }};
+            FUSIONHUD_InspectHintSink sink{this, [](void* opaque, const FUSIONHUD_InspectHint* hint) {
+                                               auto& self = *static_cast<HintHost*>(opaque);
+                                               if (!codec::Readable(hint) || !hint->id || !*hint->id) return;
+                                               self.rows.push_back({self.provider, hint->id, Copy(hint->key), Copy(hint->gamepad),
+                                                                    Copy(hint->label), hint->enabled != 0,
+                                                                    FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, workbench) && hint->workbench != 0,
+                                                                    FUSIONHUD_HAS(FUSIONHUD_InspectHint, hint, keyboard) ? hint->keyboard : 0});
+                                           }};
+        };
+    }
+
+    std::vector<InspectHint> BenchHintsOf(const RE::ExamineMenu& menu) {
+        HintHost host;
+        for (const auto& entry : providers::Snapshot()) {
+            host.provider = entry.name;
+            providers::Call<&P::benchHints>(entry, "benchHints", static_cast<const void*>(&menu), &host.sink);
+        }
+        return std::move(host.rows);
+    }
+
+    InspectFrame InspectFrameOf(const FUSIONHUD_InspectSubject& subject) {
+        static const std::vector<Field> fields{FUSIONHUD_FIELD(FUSIONHUD_InspectFrame, FUSIONHUD_INSPECT_HIDE, hide)};
+        HintHost host;
         BenchMode bench;
         const auto merged = providers::Merge<FUSIONHUD_InspectFrame>(providers::Snapshot(), fields, [&](const P& p, FUSIONHUD_InspectFrame& out) {
             if (!p.inspectFrame) return false;
             host.provider = Copy(p.name);
-            p.inspectFrame(p.user, &subject, &out, &sink);
+            p.inspectFrame(p.user, &subject, &out, &host.sink);
             if (subject.workbench && bench.provider.empty() && codec::Readable(out.bench)) {
                 const auto& b = *out.bench;
                 BenchMode mode{host.provider, Copy(b.corner), Copy(b.header), Copy(b.primary), Copy(b.secondary),
@@ -645,8 +660,10 @@ namespace fusionhud::pull {
         if (merged.music.empty() && merged.video.empty() && merged.art.empty()) {
             auto theme = menus::PickConversionTheme();
             merged.music = std::move(theme.music);
-            merged.background = std::move(theme.background);
-            merged.logo = std::move(theme.logo);
+            if (settings::Effective()->GetBool("MainMenu", "bTitlePicture", true)) {
+                merged.background = std::move(theme.background);
+                merged.logo = std::move(theme.logo);
+            }
             merged.shadeRows = theme.id == "fo3";
         }
         return merged;

@@ -34,6 +34,9 @@ namespace fusionhud::layoutsamples {
         hud::LocationName location;
         hud::Subtitle subtitle;
         hud::Revive revive;
+        hud::PromptPanel modePrompts{  // the longest row a provider sends: a larger size that cuts it off shows here
+            .title = "Horse",
+            .prompts = {{"E (hold)", "Dismount"}, {"L Shift", "Gallop"}, {"Space", "Jump"}, {"V", "View"}, {"R", "Draw, hold to sheathe"}, {"Mouse1", "Attack"}}};
         hud::FatigueWarning fatigue;
         hud::Flashlight flashlight;
         hud::PowerArmorWarning powerArmorWarning{.text = fusionhud::i18n::Text("$FusionHUD_PreviewPower", "No Power. Hold E to Exit.")};

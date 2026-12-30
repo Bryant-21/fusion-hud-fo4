@@ -25,6 +25,7 @@
 #include "hud/Client.h"
 #include "hud/Keybinds.h"
 #include "hud/Overlay.h"
+#include "hud/HudWidgets.h"
 #include "hud/Settings.h"
 #include "hud/UiText.h"
 #include "lockterm/Stock.h"
@@ -881,6 +882,12 @@ namespace fusionhud::workshop {
             auto& card = data.card;
             std::vector<camp::CardRow> assigned, requirements, inputs, produces, scrap;
             const auto supplyLine = data.Label("$WNPC_Caravan", "Supply Line");
+            const auto rate = [&](const Ratings& ratings) {
+                if (const auto power = PowerRequired(ratings))
+                    inputs.push_back({.icon = "camp.category.power", .label = GameSetting("sWorkshopRatingPower"), .value = std::to_string(power)});
+                for (const auto& row : ProducedRows(ratings))
+                    produces.push_back({.icon = row.power ? "camp.category.power" : "", .label = GameSetting(row.setting), .value = row.amount});
+            };
             if (settler.settler) {
                 card.name = settler.label;
                 assigned = AssignmentRows(*settler.settler, supplyLine);
@@ -890,6 +897,8 @@ namespace fusionhud::workshop {
                     if (s.target.built) card.built = std::to_string(s.target.built);
                     card.stored = static_cast<int>(s.target.stored);
                     if (s.target.settler) assigned = AssignmentRows(*s.target.settler, supplyLine);
+                    else if (s.target.worker) assigned = WorkerRows(*s.target.worker);
+                    if (text.target && !s.target.settler) rate(engine::RatingsOf(*text.target));
                     if (text.target)
                         for (auto& [component, count] : engine::ScrapRewards(*text.target))
                             scrap.push_back({.label = std::move(component), .value = std::to_string(count)});
@@ -903,11 +912,7 @@ namespace fusionhud::workshop {
                 }
                 card.stored = static_cast<int>(engine::StoredCount(entry->object));
                 requirements = RequirementRows(stock, *entry);
-                const auto ratings = engine::RatingsOf(*entry);
-                if (const auto power = PowerRequired(ratings))
-                    inputs.push_back({.icon = "camp.category.power", .label = GameSetting("sWorkshopRatingPower"), .value = std::to_string(power)});
-                for (const auto& row : ProducedRows(ratings))
-                    produces.push_back({.icon = row.power ? "camp.category.power" : "", .label = GameSetting(row.setting), .value = row.amount});
+                rate(engine::RatingsOf(*entry));
                 if (!entry->placementSupported && data.message.empty()) data.message = fusionhud::i18n::Text("$FusionHUD_UnsupportedBuildVariant", "This variant can't be placed.");
             } else if (providerCategory) {
                 if (const auto found = std::ranges::find(raw, s.tile, &provided::Tile::id); found != raw.end()) card.name = found->label;
@@ -1097,7 +1102,7 @@ namespace fusionhud::workshop {
                 if (thumbnails_.size() > kMaxThumbnails / 2) KeepOnly(view);
                 const auto shown = MessageShown(view.refusal, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - view.refusedAt).count(),
                                                 view.model.message, overlay::Messages());
-                view.model.message = shown.text;
+                view.model.message = fusionui::padtext::Plain(shown.text);
                 view.model.messageTitle = shown.title;
                 view.model.messageAlpha = shown.alpha;
                 // Its own hint bar takes the same place.
@@ -1356,32 +1361,9 @@ namespace fusionhud::workshop {
             return panels::MoveAside(menu, width, height);
         }
 
-        std::string Shown(Value& clip) {
-            Value visible, alpha;
-            const bool on = clip.GetMember("visible", &visible) && visible.IsBoolean() && visible.GetBoolean();
-            return std::format("{}@{:.2f}", on ? "shown" : "hidden", clip.GetMember("alpha", &alpha) && alpha.IsNumber() ? alpha.GetNumber() : -1.0);
-        }
-
-        // HUDFramework parents every widget into the stock compass bar, so a widget shows only while that whole chain does.
-        std::string HudFrameworkWidgets() {
+        std::string HudWidgetsLine() {
             const auto hud = menurefs::Get("HUDMenu");
-            Value root, framework, container, bottom, compass, bar;
-            if (!hud || !hud->menuObj.IsObject() || !hud->menuObj.GetMember("HUDFramework", &framework) || !framework.IsDisplayObject()) return "absent";
-            root = hud->menuObj;
-            std::string line = std::format("HUDMenu {}", Shown(root));
-            if (root.GetMember("BottomCenterGroup_mc", &bottom) && bottom.GetMember("CompassWidget_mc", &compass) && compass.GetMember("CompassBar_mc", &bar))
-                line += std::format(", BottomCenterGroup_mc {}, CompassWidget_mc {}, CompassBar_mc {}", Shown(bottom), Shown(compass), Shown(bar));
-            if (!framework.GetMember("widgetContainer", &container) || !container.IsDisplayObject()) return line + ", no widget container";
-            line += std::format(", widgets {}:", Shown(container));
-            Value count;
-            const auto widgets = !container.GetMember("numChildren", &count) ? 0U : count.IsInt() ? static_cast<std::uint32_t>(count.GetInt()) : count.IsNumber() ? static_cast<std::uint32_t>(count.GetNumber()) : 0U;
-            for (std::uint32_t i = 0; i < widgets; ++i) {
-                Value child, name;
-                const Value index{i};
-                if (!container.Invoke("getChildAt", &child, &index, 1) || !child.IsDisplayObject()) continue;
-                line += std::format(" {} {}", child.GetMember("name", &name) && name.IsString() ? name.GetString() : "?", Shown(child));
-            }
-            return line;
+            return hud ? hudwidgets::Describe(hud->menuObj) : "absent";
         }
 
         // What else hides FO4's resource panel or a HUDFramework widget in workshop mode, once per visit.
@@ -1399,7 +1381,7 @@ namespace fusionhud::workshop {
             const auto* hide = RE::TESForm::GetFormByID<RE::ActorValueInfo>(0x249E91);  // Fallout4.esm WorkshopHideHappinessBarAV
             spdlog::info("workshop: at {:08X} with our menu {}: FO4's resource panel {}, WorkshopHideHappinessBarAV {}; HUDFramework {}", ref->GetFormID(),
                          Enabled() ? "on" : "off (FO4's menu runs untouched)", panel ? "shown" : "hidden", hide ? ref->GetActorValue(*hide) : -1.0F,
-                         HudFrameworkWidgets());
+                         HudWidgetsLine());
         }
 
         void Update(RE::WorkshopMenu& menu) {
@@ -1672,19 +1654,37 @@ namespace fusionhud::workshop {
             }
             if (adjusting && name == "LShoulder") return true;
             if (name != "Accept" && name != "Activate") return std::nullopt;
+            static REL::Relocation<bool (*)()> holding{ids::Workshop::HasActiveEditItem};
+            static REL::Relocation<bool (*)()> newItem{ids::Workshop::NewItemMode};
+            // Stock FO4 picks up everything joined to an object once Accept is held a second over it. The rest of that hold
+            // is the stock menu's too: it neither adjusts the group nor puts it down.
+            static bool grouping{};
+            if (event.QJustPressed()) grouping = false;
+            if (grouping && holding()) {
+                std::lock_guard lock(g_inputMutex);
+                std::erase(g_pressedHere, std::pair{event.device.get(), event.idCode});
+                if (event.QReleased()) {
+                    grouping = false;
+                    g_session.dirty = true;
+                }
+                return true;
+            }
             if (adjusting) {
                 if (event.QReleased()) SetAdjusting(user, false);
                 return false;
             }
             if (event.QReleased() || event.QHeldDownSecs() <= 0.25F) return std::nullopt;
+            bool editing{};
             {
                 std::lock_guard lock(g_inputMutex);
                 const auto& view = g_inputView;
                 if (!view.leased || view.hidden || view.blocked || view.covered || view.passInput) return std::nullopt;
+                editing = view.editing && !view.panel;
             }
-            static REL::Relocation<bool (*)()> holding{ids::Workshop::HasActiveEditItem};
-            static REL::Relocation<bool (*)()> newItem{ids::Workshop::NewItemMode};
-            if (!holding() && !newItem()) return std::nullopt;
+            if (!holding() && !newItem()) {
+                if (!editing || event.QHeldDownSecs() <= 1.0F) return std::nullopt;
+                return grouping = true;
+            }
             SetAdjusting(user, true);
             return false;
         }

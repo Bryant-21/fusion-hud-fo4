@@ -871,6 +871,11 @@ namespace fusionhud::workshop {
         std::vector<std::string> work, beds;    // the names of the objects the settler owns
         bool sleeps{};                          // robots need no bed
     };
+    inline camp::CardRow UnassignedRow() { return {.label = fusionhud::i18n::Text("$FusionHUD_SettlerUnassigned", "Unassigned"), .missing = true}; }
+    // An object a settler works: who has it, empty while nobody does.
+    inline std::vector<camp::CardRow> WorkerRows(std::string worker) {
+        return {worker.empty() ? UnassignedRow() : camp::CardRow{.label = std::move(worker)}};
+    }
     inline std::vector<camp::CardRow> AssignmentRows(const Assignment& settler, std::string supplyLine) {
         std::vector<camp::CardRow> rows;
         // Its own row: a settlement's name beside the label overlaps it on the narrow FO76 card.
@@ -883,7 +888,7 @@ namespace fusionhud::workshop {
             else counted.emplace_back(name, 1);
         }
         for (const auto& [name, count] : counted) rows.push_back({.label = std::string(name), .value = count > 1 ? std::to_string(count) : std::string{}});
-        if (rows.empty()) rows.push_back({.label = fusionhud::i18n::Text("$FusionHUD_SettlerUnassigned", "Unassigned"), .missing = true});
+        if (rows.empty()) rows.push_back(UnassignedRow());
         for (const auto& name : settler.beds) rows.push_back({.label = name});
         if (settler.beds.empty() && settler.sleeps) rows.push_back({.label = fusionhud::i18n::Text("$FusionHUD_SettlerNoBed", "No Bed"), .missing = true});
         return rows;

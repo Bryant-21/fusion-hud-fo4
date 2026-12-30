@@ -1544,8 +1544,7 @@ namespace fusionhud::looks {
 
         // Remake: the whole face and body, without the new character's change of sex and naming.
         bool EditActor(RE::Actor* actor) {
-            auto* ui = RE::UI::GetSingleton();
-            if (!CanEditActor(actor) || !ui || ui->GetMenuOpen(kMenu)) return false;
+            if (!CanEditActor(actor) || !RE::UI::GetSingleton() || menurefs::IsOpen(kMenu)) return false;
             using Fn = void (*)(RE::TESObjectREFR*, std::uint32_t, RE::TESObjectREFR*, RE::TESObjectREFR*, RE::TESObjectREFR*);
             REL::Relocation<Fn> show{ids::LooksMenu::Show};
             show(actor, static_cast<std::uint32_t>(EditMode::Remake), nullptr, nullptr, nullptr);

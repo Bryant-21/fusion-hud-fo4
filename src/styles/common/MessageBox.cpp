@@ -1,4 +1,5 @@
 #include "styles/common/MessageBox.h"
+#include "styles/common/Dialogue.h"
 #include "styles/common/MenuParts.h"
 #include "styles/starfield/Palette.h"
 #include "hud/Keybinds.h"
@@ -210,9 +211,24 @@ namespace fusionhud::messagebox {
         }
     }
 
-    std::array<Box, 4> DrawChoices(std::span<const Choice> choices, bool gamepad) {
+    std::array<Box, 4> DrawChoices(std::span<const Choice> choices, bool gamepad, bool list) {
         std::array<Box, 4> boxes{};
         if (choices.empty()) return boxes;
+        if (list) {
+            // Ends where the cross does, above the subtitles.
+            dialogue::View view{.layout = dialogue::Layout::List, .gamepad = gamepad, .bottom = kCrossY + kCrossPitch + kCrossKey / 2 + kCrossLabel + 10};
+            int lit = -1;
+            for (const int button : dialogue::kListOrder)
+                for (const auto& choice : choices) {
+                    if (choice.button != button) continue;
+                    if (choice.pressed && choice.enabled) lit = static_cast<int>(view.options.size());
+                    view.options.push_back({.id = button, .slot = button, .text = choice.label, .said = !choice.enabled, .icon = dialogue::Icon::Key});
+                }
+            const auto rows = dialogue::DrawList(view, lit);
+            for (std::size_t i = 0; i < rows.size(); ++i)
+                boxes[static_cast<std::size_t>(view.options[i].slot)] = {rows[i].x - (Width() - 1280) / 2, rows[i].y, rows[i].z, rows[i].w};
+            return boxes;
+        }
         constexpr float kSize = 16, kMaxLabel = 260;
         const auto ink = fusionui::fo76::theme::MenuInk();
         const float dx = (Width() - 1280) / 2;

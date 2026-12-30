@@ -17,6 +17,8 @@ namespace fusionhud::dialogue::journal {
     inline constexpr std::uint32_t kRecord = 'CONV';
 
     // An info's spoken text: its responses, or those of the info holding its lines.
+    std::string RawText(RE::TESTopicInfo* info);
+    // The same with its <Global=...> and <Alias=...> tags filled in.
     std::string FullText(RE::TESTopicInfo* info);
 
     // A line said by `speaker` (the player or `partner`, whom the player talks to).

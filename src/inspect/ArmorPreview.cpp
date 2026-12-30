@@ -19,8 +19,7 @@ namespace fusionhud::inspect {
         // An armor whose default addon wears this mesh and that has a world model (the converted Pipboy2 has none; its
         // Mk VII and paint skins carry PipBoy2000_InventoryObject.nif). A temporary STAT with the model drew nothing in
         // game. Only the default addon counts: FO4's Pip-Boy lists the 2000 addon at index 1 beside its own world
-        // model. A donor whose look takes several addons is skipped: converted backpacks share a layout mesh and differ
-        // by the attached parts.
+        // model. A donor whose look takes several addons is skipped.
         std::size_t AddonsAt(const RE::TESObjectARMO& armor, std::uint16_t index) {
             return static_cast<std::size_t>(std::ranges::count(armor.modelArray, index, &RE::TESObjectARMO::ArmorAddon::index));
         }
@@ -57,6 +56,17 @@ namespace fusionhud::inspect {
             return data ? static_cast<RE::TESObjectARMO::InstanceData*>(data.get())->index : armor.armorData.index;
         }
 
+        // A donor shows the worn mesh alone. Backpack skins share a few strap meshes and are an attached part's model, so
+        // one showed as whichever item also wears those straps. Fusion Framework swaps their world model instead.
+        bool HasAttachedModel(RE::ExamineMenu& menu) {
+            const auto* extra = menu.GetObjectInstanceExtra();
+            if (!extra || !extra->values) return false;
+            return std::ranges::any_of(extra->GetIndexData(), [](const auto& entry) {
+                const auto* mod = entry.disabled ? nullptr : RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(entry.objectID);
+                return mod && !mod->model.empty();
+            });
+        }
+
         void SwapQueuedModel(RE::ExamineMenu& menu) {
             auto& manager = menu.inv3DModelManager;
             auto* armor = menu.moddedInventoryItem.object ? menu.moddedInventoryItem.object->As<RE::TESObjectARMO>() : nullptr;
@@ -66,6 +76,7 @@ namespace fusionhud::inspect {
                               manager.itemBase == armor);
                 return;
             }
+            if (HasAttachedModel(menu)) return;
             const auto instanceIndex = InstanceIndex(menu, *armor);
             const auto* addon = core::SwappedAddon<RE::TESObjectARMO::ArmorAddon>(
                 {armor->modelArray.data(), armor->modelArray.size()}, armor->armorData.index, instanceIndex);

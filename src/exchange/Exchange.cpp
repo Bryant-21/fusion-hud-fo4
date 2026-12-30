@@ -5,6 +5,7 @@
 #include "fusionhud/Codec.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/fo4/Style.h"
 #include "fusionui/screens/Inventory.h"
 #include "fusionui/screens/InventoryModals.h"
@@ -71,7 +72,7 @@ namespace fusionhud::exchange {
 
         // The provider hears the action on the main thread, outside the lock.
         void Send(std::string owner, std::uint64_t revision, std::string action, std::uint32_t row) {
-            F4SE::GetTaskInterface()->AddTask([owner = std::move(owner), revision, action = std::move(action), row] {
+            fusionui::QueueGameTask([owner = std::move(owner), revision, action = std::move(action), row] {
                 for (const auto& entry : providers::Snapshot())
                     if (entry.name == owner && FUSIONHUD_HAS(FUSIONHUD_Provider, &entry.provider, exchangeAction) && entry.provider.exchangeAction) {
                         providers::Call<&FUSIONHUD_Provider::exchangeAction>(entry, "exchangeAction", revision, action.c_str(), row);
@@ -289,7 +290,7 @@ namespace fusionhud::exchange {
                                 break;
                             }
                             case Command::Exit:
-                                if (std::exchange(closeAsked_, true)) F4SE::GetTaskInterface()->AddTask([owner = owner_] { CloseFor(owner, true); });
+                                if (std::exchange(closeAsked_, true)) fusionui::QueueGameTask([owner = owner_] { CloseFor(owner, true); });
                                 else Send(owner_, frame_.revision, "close", 0);
                                 break;
                         }
@@ -317,7 +318,7 @@ namespace fusionhud::exchange {
                     preview = frame_.rows[listed[column_][static_cast<std::size_t>(selected)]].preview;
                 if (preview || shownPreview_) {
                     const auto slot = result.preview.value_or(screens::PreviewSlot{});
-                    F4SE::GetTaskInterface()->AddTask([session = session_, preview, slot] { ShowPreview(session, preview, slot); });
+                    fusionui::QueueGameTask([session = session_, preview, slot] { ShowPreview(session, preview, slot); });
                 }
                 shownPreview_ = preview != nullptr;
             }

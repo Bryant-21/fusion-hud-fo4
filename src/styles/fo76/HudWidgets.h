@@ -5,6 +5,7 @@
 #include "core/IconRuns.h"
 #include "styles/ConditionArt.h"
 #include "fusionui/fo76/Markers.h"
+#include "fusionui/PadText.h"
 
 #include <span>
 
@@ -46,6 +47,23 @@ namespace fusionui::fo76::hud::draw {
             }
             KeyCaps(x, capTop, cap, {}, pads[i], color, Align::Left, fx);
             x += KeyCapsWidth(cap, {}, pads[i]);
+        }
+    }
+
+    // Text with pad buttons in it (fusionui/PadText.h).
+    inline float PadCapsWidth(float cap, std::string_view text, bool bold = false) {
+        if (text.find(padtext::kMark) == std::string_view::npos) return CapsWidth(cap, text, bold);
+        float width = 0;
+        for (const auto& run : padtext::Split(text)) width += run.pad == padtext::kNoPad ? CapsWidth(cap, run.text, bold) : KeyCapsWidth(cap, run.text, run.pad);
+        return width;
+    }
+    inline void PadCaps(float x, float capTop, float cap, std::string_view text, ImU32 color, bool bold, Align align, float spacing, Fx fx) {
+        if (text.find(padtext::kMark) == std::string_view::npos) return Caps(x, capTop, cap, text, color, bold, align, spacing, fx);
+        if (align != Align::Left) x -= PadCapsWidth(cap, text, bold) * (align == Align::Center ? 0.5F : 1.0F);
+        for (const auto& run : padtext::Split(text)) {
+            if (run.pad == padtext::kNoPad) Caps(x, capTop, cap, run.text, color, bold, Align::Left, 0.0F, fx);
+            else KeyCaps(x, capTop, cap, run.text, run.pad, color, Align::Left, fx);
+            x += run.pad == padtext::kNoPad ? CapsWidth(cap, run.text, bold) : KeyCapsWidth(cap, run.text, run.pad);
         }
     }
 

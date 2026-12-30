@@ -2,6 +2,7 @@
 #include "hud/HintKeys.h"
 
 #include "client/InputMap.h"
+#include "fusionui/fo4/MenuRefs.h"
 #include "fusionui/fo4/Style.h"
 #include <RE/C/ControlMap.h>
 #include <RE/U/UI.h>
@@ -48,8 +49,7 @@ namespace fusionhud::hintkeys {
     bool MenuLetters::Allowed() {
         DWORD pid{};
         ::GetWindowThreadProcessId(::GetForegroundWindow(), &pid);
-        const auto* ui = RE::UI::GetSingleton();
-        return pid == ::GetCurrentProcessId() && ui && !ui->GetMenuOpen("DearModdingUI_Menu") &&
+        return pid == ::GetCurrentProcessId() && RE::UI::GetSingleton() && !fusionui::fo4::menurefs::IsOpen("DearModdingUI_Menu") &&
                !Typing() && !(::GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
                !(::GetAsyncKeyState(VK_MENU) & 0x8000) && !(::GetAsyncKeyState(VK_SHIFT) & 0x8000);
     }

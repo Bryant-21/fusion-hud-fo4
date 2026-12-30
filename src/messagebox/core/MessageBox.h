@@ -45,13 +45,14 @@ namespace fusionhud::messagebox {
     }
 
     // A $Controller_Buttons letter as the button it draws (UIUtils::GetButtonHTMLFromUserEvent's ButtonCodeToCharMap:
-    // Xbox upper case, PlayStation lower case, the D-pad t-w); empty for a letter the font has no button for.
+    // Xbox upper case, PlayStation lower case, the D-pad t-w, arrow keys T-W); empty for a letter the font has no button for.
     inline std::string_view ControllerButtonName(char glyph) {
         static constexpr std::pair<char, std::string_view> kNames[]{
             {'A', "A"}, {'B', "B"}, {'C', "X"}, {'D', "Y"}, {'E', "Back"}, {'F', "LS"}, {'G', "LB"}, {'H', "LS"},
             {'I', "LT"}, {'K', "RS"}, {'L', "RB"}, {'M', "RS"}, {'N', "RT"}, {'O', "Start"},
             {'a', "Cross"}, {'b', "Triangle"}, {'c', "Square"}, {'d', "Circle"}, {'f', "L3"}, {'g', "L1"}, {'i', "L3"},
             {'j', "L2"}, {'l', "R3"}, {'m', "R1"}, {'n', "R3"}, {'o', "R2"}, {'p', "Options"}, {'z', "Touchpad"},
+            {'T', "Left"}, {'U', "Right"}, {'V', "Down"}, {'W', "Up"},
             {'t', "D-pad Left"}, {'u', "D-pad Right"}, {'v', "D-pad Down"}, {'w', "D-pad Up"}};
         for (const auto& [letter, name] : kNames)
             if (letter == glyph) return name;

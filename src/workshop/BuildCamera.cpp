@@ -120,9 +120,8 @@ bool ReadVolumes(RE::TESObjectREFR& ref)
         BuildVolume volume;
         volume.center = Convert(trigger->GetPosition());
         volume.radii = {primitive->radii.x * scale, primitive->radii.y * scale, primitive->radii.z * scale};
-        volume.axes = {{{matrix.entry[0].x, matrix.entry[1].x, matrix.entry[2].x},
-            {matrix.entry[0].y, matrix.entry[1].y, matrix.entry[2].y},
-            {matrix.entry[0].z, matrix.entry[1].z, matrix.entry[2].z}}};
+        // The rows are the box's own axes, as TESObjectREFR::IsLocationInsidePrimitive reads them.
+        for (int axis = 0; axis < 3; ++axis) volume.axes[axis] = {matrix.entry[axis].x, matrix.entry[axis].y, matrix.entry[axis].z};
         volume.shape = shape == RE::BGSPrimitive::PRIMITIVE_TYPE::kBox ? VolumeShape::Box : VolumeShape::Ellipsoid;
         if (!Valid(volume, 1) || !RE::Workshop::IsLocationWithinBuildableArea(ref, Convert(volume.center))) continue;
         volumes.push_back(volume);

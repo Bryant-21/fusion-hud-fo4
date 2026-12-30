@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "looks/FacePacks.h"
 #include "GameIDs.h"
+#include "fusionframework/FileSize.h"
 #include "fusionframework/FormLookup.h"
 #include "fusionframework/Hooks.h"
 #include "hud/Settings.h"
@@ -11,6 +12,7 @@
 #include <RE/B/BGSChargenUtils.h>
 #include <RE/B/BSFaceGenNiNode.h>
 #include <RE/B/BSGeometry.h>
+#include <RE/B/BSGraphics.h>
 #include <RE/B/BSLightingShaderMaterialBase.h>
 #include <RE/B/BSLightingShaderProperty.h>
 #include <RE/B/BSResourceNiBinaryStream.h>
@@ -70,14 +72,18 @@ namespace fusionhud::looks::face {
 
         bool TextureExists(const std::string& path) {
             const auto full = "textures\\" + path;
-            return RE::BSResourceNiBinaryStream(full.c_str()) || ArchivedInfo(full);
+            return fusionframework::files::Size(full.c_str()) || ArchivedInfo(full);
         }
 
         std::optional<TextureShape> ShapeOf(const std::string& path) {
             const auto full = "textures\\" + path;
             if (RE::BSResourceNiBinaryStream stream(full.c_str()); stream) {
                 std::array<std::uint8_t, kDdsBytes> header{};
-                return ReadDds(std::span(header).first(stream.binary_read(header.data(), header.size())));
+                const auto shape = ReadDds(std::span(header).first(stream.binary_read(header.data(), header.size())));
+                // Closed half way, a packed file's background read would still write to the freed buffer.
+                if (stream.stream->DoGetIsFromArchive())
+                    for (std::array<std::uint8_t, 16384> rest; stream.binary_read(rest.data(), rest.size());) {}
+                return shape;
             }
             constexpr std::uint64_t kCube = 1ull << 48;
             const auto info = ArchivedInfo(full);
@@ -153,17 +159,27 @@ namespace fusionhud::looks::face {
 
         bool IsPackMakeup(const RE::TESNPC& npc, std::uint16_t id) { return g_makeup.contains({npc.formRace, npc.IsFemale(), id}); }
 
-        // The face's three render targets, side by side in the renderer's table. The game sets its own size back with the resolution.
+        // The game makes the face's three render targets at start and again with each new resolution, always at its own size.
+        // With only the numbers in its table changed, it paints a quarter of the face over all of it: the textures must be made anew.
         void SizeFace() {
-            constexpr std::size_t kTargets = 3, kStride = 0x20 / sizeof(std::uint32_t);
-            auto* const size = &RE::BSFaceGenUtils::CustomizationTextureWidth();
-            for (std::size_t i = 0; i < kTargets; ++i)
-                if (const auto width = size[i * kStride]; width != size[i * kStride + 1] || (width != kGameFaceSize && width != g_faceSize)) {
+            constexpr std::uint32_t kFirst = 16, kTargets = 3;
+            const std::span table{reinterpret_cast<RE::BSGraphics::RenderTargetProperties*>(&RE::BSFaceGenUtils::CustomizationTextureWidth()), kTargets};
+            for (const auto& face : table)
+                if (face.width != face.height || (face.width != kGameFaceSize && face.width != g_faceSize)) {
                     static std::once_flag once;
                     std::call_once(once, [] { spdlog::warn("looks menu: another mod sets the face texture size; left alone"); });
                     return;
                 }
-            for (std::size_t i = 0; i < kTargets; ++i) size[i * kStride] = size[i * kStride + 1] = g_faceSize;
+            if (table[0].width == g_faceSize) return;
+            static REL::Relocation<void (*)(RE::BSGraphics::Renderer*, std::uint32_t)> destroy{ids::Face::DestroyRenderTarget};
+            auto* const targets = RE::BSGraphics::RenderTargetManager::GetSingleton();
+            for (std::uint32_t i = 0; i < kTargets; ++i) {
+                auto wanted = table[i];
+                wanted.width = wanted.height = g_faceSize;
+                destroy(RE::BSGraphics::Renderer::GetSingleton(), targets->GetRenderTargetPlatformID(kFirst + i));
+                targets->CreateRenderTarget(static_cast<RE::BSGraphics::RenderTargetID>(kFirst + i), &wanted, RE::BSGraphics::RenderTargetCreationMode::kPersistent);
+            }
+            spdlog::info("looks menu: faces are painted at {0}x{0}", g_faceSize);
         }
 
         // Each face shape paints skin of its own over the face's, through a mask and without a colour. The shape itself is a morph.

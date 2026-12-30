@@ -174,6 +174,7 @@ namespace fusionhud::pull {
         BenchMode bench;
     };
     InspectFrame InspectFrameOf(const FUSIONHUD_InspectSubject& subject);
+    std::vector<InspectHint> BenchHintsOf(const RE::ExamineMenu& menu);
     void PressInspectHint(const std::string& provider, const std::string& id);
 
     struct FavoritesSlot {
@@ -195,6 +196,7 @@ namespace fusionhud::pull {
         std::optional<float> previewSize;
         std::optional<float> condition;
         float conditionThreshold{};
+        float conditionBarWidth{}, conditionBarHeight{};  // 0: the card's own size
         int stars{};
         bool unique{};
     };

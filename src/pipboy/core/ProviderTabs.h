@@ -30,6 +30,7 @@ struct TabRow {
     bool header{};
     std::uint32_t equipped{};
     std::string icon;
+    std::uint32_t model{};
 };
 struct TabLine {
     std::string text;
@@ -96,6 +97,7 @@ inline TabContent CollectTab(const std::vector<providers::Entry>& entries, const
                                      TabRow out{row->id, codec::Text(row->text), std::max(row->indent, 0), row->header != 0};
                                      if (FUSIONHUD_HAS(FUSIONHUD_PipboyTabRow, row, equipped)) out.equipped = row->equipped;
                                      if (FUSIONHUD_HAS(FUSIONHUD_PipboyTabRow, row, icon)) out.icon = codec::Text(row->icon);
+                                     if (FUSIONHUD_HAS(FUSIONHUD_PipboyTabRow, row, model)) out.model = row->model;
                                      self.rows.push_back(std::move(out));
                                  },
                                  [](void* host, const FUSIONHUD_PipboyTabLine* line) {

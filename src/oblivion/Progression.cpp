@@ -6,6 +6,7 @@
 #include "fusionframework/AlternateStart.h"
 #include "fusionui/FusionUI.h"
 #include "fusionui/Icons.h"
+#include "fusionui/Tasks.h"
 #include "fusionui/fo4/Style.h"
 #include "hud/Client.h"
 #include "hud/ProviderApi.h"
@@ -244,7 +245,7 @@ private:
         if (input.accept && data.attributes[static_cast<std::size_t>(index)].base < 100.0F) Toggle(s_.picks, static_cast<std::int32_t>(index), needed);
         if ((input.next || input.hint == 1) && valid && !s_.submitted) {
             s_.submitted = true;
-            F4SE::GetTaskInterface()->AddTask([picks = s_.picks] {
+            fusionui::QueueGameTask([picks = s_.picks] {
                 if (!g_api->chooseAttributes(picks.data(), static_cast<std::uint32_t>(picks.size()))) spdlog::warn("Imperial City: attribute picks refused");
                 Refresh();
             });
@@ -379,7 +380,7 @@ private:
             std::ranges::copy(s_.favored, custom.favored);
             std::ranges::copy(s_.majors, custom.majors);
         }
-        F4SE::GetTaskInterface()->AddTask([custom, s = s_, this] {
+        fusionui::QueueGameTask([custom, s = s_, this] {
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* npc = player ? player->GetNPC() : nullptr;
             const std::uint32_t sex = npc && npc->GetSex() == RE::SEX::kFemale ? 1 : 0;

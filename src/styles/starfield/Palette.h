@@ -1,4 +1,5 @@
 #pragma once
+#include "fusionui/PadText.h"
 #include <imgui.h>
 
 #include <string>
@@ -36,8 +37,10 @@ namespace fusionui::styles::starfield {
 
     inline std::string Upper(std::string_view text) {
         std::string out(text);
+        bool button = false;  // a pad button's token (fusionui/PadText.h) names it in lower case
         for (auto& c : out)
-            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+            if (c == padtext::kMark) button = !button;
+            else if (!button && c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
         return out;
     }
 }
